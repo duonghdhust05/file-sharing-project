@@ -28,7 +28,7 @@ add_library(fsp_common STATIC
 target_include_directories(fsp_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fsp_common PUBLIC Threads::Threads)
 
-# Server core (M1 & M2): dispatcher + server + auth/user/perm. M3 thêm file .c vào đây.
+# Server core (M1-M3): dispatcher + server + auth/user/perm + VFS.
 add_library(fsp_server_core STATIC
     src/server/fsp_dispatcher.c
     src/server/fsp_server.c
@@ -36,6 +36,7 @@ add_library(fsp_server_core STATIC
     src/server/fsp_session.c
     src/server/fsp_perm.c
     src/server/fsp_auth_handler.c
+    src/server/fsp_vfs.c
 )
 target_link_libraries(fsp_server_core PUBLIC fsp_common)
 
@@ -55,6 +56,10 @@ target_link_libraries(fsp_client_api PUBLIC fsp_common)
 # Kiểm thử CTest
 # ---------------------------------------------------------------------------
 enable_testing()
+
+add_executable(fsp_test_vfs tests/test_vfs.c)
+target_link_libraries(fsp_test_vfs PRIVATE fsp_server_core)
+add_test(NAME FSP_Probe5_VFS COMMAND fsp_test_vfs)
 
 add_executable(fsp_test_protocol tests/test_protocol.c)
 target_link_libraries(fsp_test_protocol PRIVATE fsp_common)
