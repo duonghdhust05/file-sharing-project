@@ -66,7 +66,7 @@
   - [~] **M2.4**: Xử lý `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT` (`fsp_auth_handler.c`): đã tạo quyền `/home/<username>` (`0755`, `PRIVATE`). **Còn thiếu:** tạo thư mục vật lý `./storage/server_root/home/<username>` khi đăng ký (`UC01`, `FR-1.2` — phối hợp M3) và trả kèm `cwd` khi login (`UC02`).
   - [x] **M2.5**: Bộ máy phân quyền 9-bit Linux + Mức chia sẻ (`fsp_can_access`): đúng bảng quyết định bước 0–7 (`NFR-E2`).
   - [~] **M2.6**: `PERM_GET` và `PERM_SET` (`fsp_perm.c` đã hỗ trợ `grant`/`revoke` và `recursive=true` không chạm `/a-b` khi sửa `/a`). **Còn thiếu ở handler JSON (`fsp_auth_handler.c`):** `handle_perm_get` chưa trả `share_list` theo `username`; `handle_perm_set` chưa đọc `share_list`/`grant_user`/`revoke_user` từ JSON (`UC13`).
-  - [x] **M2.7**: Bộ test CTest Probe 2 & Probe 3 (`tests/test_auth_permissions.c`). *(Cần bổ sung test tích hợp qua TCP thật giữa `fsp_auth_handler.c` và `fsp_client_api.c`.)*
+  - [x] **M2.7**: Bộ test CTest Probe 2 & Probe 3 (`tests/test_auth_permissions.c`), kèm test tích hợp qua TCP thật giữa `fsp_auth_handler.c` và `fsp_client_api` / CLI / `client_net` / GUI login (`tests/test_client_api.c`, `test_client_cli.c`, `test_client_net.c`, `test_gui_login.c`).
 
 ---
 
@@ -103,9 +103,9 @@
 > **Trọng tâm:** Tầng `fsp_client_api`, CLI client (`NFR-H2`), Desktop GUI GTK 3 (2 ngăn kiểu FileZilla, `pthread` + `g_idle_add()` không treo — `NFR-F1`), hộp thoại Quyền & Tìm kiếm, tích hợp & kiểm thử E2E.
 
 * **Tập tin chịu trách nhiệm:**
-  * Header: `include/client/fsp_client_api.h`, `include/client/client_net.h`, `include/client/gui.h`
-  * Source: `src/client_api/fsp_client_api.c`, `src/client_net.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_dialogs.c`, `src/client_cli/cli_main.c`
-  * Test: `tests/test_concurrency.c`, test tích hợp wire `fsp_client_api`, kịch bản E2E qua CLI
+  * Header: `include/client/fsp_client_api.h`, `include/client/fsp_cli.h`, `include/client/client_net.h`, `include/client/gui_login_logic.h`, `include/client/gui.h`
+  * Source: `src/client_api/fsp_client_api.c`, `src/client_cli/cli_cmd.c`, `src/client_cli/cli_main.c`, `src/client_net.c`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_dialogs.c`
+  * Test: `tests/test_client_api.c`, `tests/test_client_cli.c`, `tests/test_client_net.c`, `tests/test_gui_login.c`, `tests/test_concurrency.c`, kịch bản E2E qua CLI
 * **Checklist Nhiệm vụ Chi tiết:**
   - [x] **M4.0**: Quản trị tài liệu dự án (`SRS.md` v3.1, `SDD.md` v2.1, `WBS.md` v2.1, `UC-CHECKLIST.md`, `NFR-CHECKLIST.md`, 13 đặc tả `uc-details/` v1.0, `LEARNING-ROADMAP.md`, `AGENTS.md`), cấu hình CI/CD (`ci.yml` có `ASan+UBSan` & `TSan`).
   - [x] **M4.0b**: Hoàn thiện Client SDK (`src/client_api/fsp_client_api.c`, đã scaffold ở `df70bf5`):
@@ -114,7 +114,8 @@
     - Đã hoàn thành `fsp_cli.h`, `cli_cmd.c`, `cli_main.c` hỗ trợ đủ 18 lệnh (`register`, `login`, `logout`, `ping`, `ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `getperm`, `help`, `quit`), bộ test 3 tầng `tests/test_client_cli.c` sạch Release/ASan+UBSan/TSan và smoke test E2E qua pipe với `fsp_server`.
   - [x] **M4.2**: Xây dựng kiến trúc Client đa luồng an toàn (`client_net.c`):
     - Đã hoàn thành `include/client/client_net.h` & `src/client_net.c` (hàng đợi FIFO + worker `pthread` + progress throttling `%` + callback seam cho GTK `g_idle_add()`), kèm bộ test 3 tầng `tests/test_client_net.c` sạch Release/ASan+UBSan/TSan.
-  - [ ] **M4.3**: Màn hình Đăng nhập & Đăng ký GTK (`gui_login.c`): khóa nút khi chờ phản hồi (`NFR-F3`), thông báo lỗi tiếng Việt rõ nghĩa (`NFR-F2`).
+  - [x] **M4.3**: Màn hình Đăng nhập & Đăng ký GTK (`gui_login.c`): khóa nút khi chờ phản hồi (`NFR-F3`), thông báo lỗi tiếng Việt rõ nghĩa (`NFR-F2`):
+    - Đã hoàn thành `include/client/gui.h`, `include/client/gui_login_logic.h`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_main.c` (`g_idle_add()` + khung phiên tối thiểu cho M4.4), build có điều kiện `fsp_client_gui` (GTK 3) trong `CMakeLists.txt` và bộ test headless `tests/test_gui_login.c` (`FSP_M4_GUI_Login`) sạch Release/ASan+UBSan/TSan.
   - [ ] **M4.4**: Màn hình chính 2 ngăn (`gui_main.c`): Local (`opendir`/`readdir`), Remote (tên, kích thước, quyền, mức), thanh địa chỉ, `[↑]`, Upload/Download, vùng nhật ký (`NFR-F4`).
   - [ ] **M4.5**: Bảng Hàng đợi truyền tải (`GtkCellRendererProgress` cập nhật `%` theo chunk 64 KB — `NFR-F4`).
   - [ ] **M4.6**: Hộp thoại Phân quyền (`r/w/s`, mức chia sẻ, `share_list`, checkbox đệ quy) & Hộp thoại Tìm kiếm (từ khóa, đuôi file, nút Download trực tiếp — `UC12`).

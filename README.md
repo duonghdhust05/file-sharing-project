@@ -46,14 +46,16 @@ file-sharing-project/
 ├── include/                      # CÁC FILE HEADER & INTERFACE CONTRACTS (.h)
 │   ├── common/
 │   │   ├── FSPProtocol.h         # [QUAN TRỌNG NHẤT] Định nghĩa Frame 42B, Chunk 88B, Events, Bitmasks
-│   │   └── Config.h              # Hằng số cấu hình hệ thống & CRC32 IEEE 802.3
+│   │   └── Config.h              # Hằng số cấu hình hệ thống (CRC32 nằm ở fsp_crc32.h)
 │   ├── server/                   # Headers dành riêng cho Server (Auth, Perm, VFS, Transfer)
-│   └── client/                   # Headers dành riêng cho Client (CLI & GTK GUI)
+│   └── client/                   # Headers dành riêng cho Client (SDK, CLI, client_net & GTK GUI)
 ├── src/                          # MÃ NGUỒN THỰC THI
-│   ├── common/                   # Thư viện cốt lõi dùng chung (Socket, Framing, CRC32, SHA-256)
-│   ├── server/                   # FSP Server Daemon (ThreadPool, Auth, Permission, VFS, Search)
+│   ├── common/                   # Thư viện cốt lõi dùng chung (Socket, Framing, CRC32, JSON, SHA-256)
+│   ├── server/                   # FSP Server Daemon (1 thread/client, Dispatcher, Auth, Permission; VFS/Transfer/Search ở M3)
+│   ├── client_api/               # Client SDK dùng chung cho CLI và GTK GUI (`fsp_client_api.c`)
 │   ├── client_cli/               # Công cụ dòng lệnh CLI phục vụ kiểm thử tự động/thủ công
-│   └── client_gui/               # Ứng dụng Desktop GUI (C11 + GTK)
+│   ├── client_net.c              # Tầng mạng đa luồng Client (FIFO queue + worker pthread + callback seam)
+│   └── client_gui/               # Ứng dụng Desktop GUI (C11 + GTK 3)
 ├── tests/                        # HỆ THỐNG KIỂM THỬ TỰ ĐỘNG (UNIT & ADVERSARIAL TESTS)
 └── storage/                      # VÙNG LƯU TRỮ SANDBOX (Được gitignore)
     ├── server_root/              # Thư mục gốc lưu trữ cô lập của Server
@@ -84,15 +86,17 @@ file-sharing-project/
 ### 4.2 Hướng dẫn Build trên Linux / WSL2 (Terminal):
 ```bash
 # 1. Cài đặt các gói thư viện cần thiết (Ubuntu/Debian)
-sudo apt update && sudo apt install -y build-essential cmake clang-format libgtk-3-dev
+sudo apt update && sudo apt install -y build-essential cmake pkg-config libgtk-3-dev python3-pip
+
+# Cài clang-format đúng phiên bản ghim trên CI (.github/workflows/ci.yml)
+python3 -m pip install --user --break-system-packages clang-format==18.1.3
 
 # 2. Tạo thư mục build và biên dịch
-mkdir -p build && cd build
-cmake ..
-cmake --build . --parallel
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
 
 # 3. Chạy kiểm thử tự động
-ctest --output-on-failure
+ctest --test-dir build --output-on-failure
 ```
 
 ---
@@ -140,7 +144,7 @@ git push origin feat/m1-network-engine
 Dự án tích hợp sẵn hệ thống CI/CD tự động bằng **GitHub Actions** nhằm đảm bảo mã nguồn ổn định 100% trước khi merge:
 * **Kiểm tra định dạng (`clang-format`)**: Bắt buộc tuân thủ quy tắc trong `.clang-format` (thụt đầu dòng 4 spaces, tối đa 100 ký tự/dòng).
 * **Build & Kiểm thử tự động (`CTest`)**: Kiểm tra kích thước header 42 bytes, chunk header 88 bytes, thuật toán CRC32 IEEE 802.3 và ma trận quyền hạn.
-* **An toàn Bộ nhớ (`AddressSanitizer` & `UBSan`)**: Trên Linux Debug, CI tự động kích hoạt `-fsanitize=address,undefined` để bắt lỗi tràn bộ nhớ (Buffer Overflow) và rò rỉ bộ nhớ (Memory Leak) trong C.
+* **An toàn Bộ nhớ & Đồng thời (`AddressSanitizer`, `UBSan` & `ThreadSanitizer`)**: Trên Linux Debug, CI tự động kích hoạt `-fsanitize=address,undefined` và `-fsanitize=thread` để bắt lỗi tràn/rò rỉ bộ nhớ và data race trong C.
 
 👉 Xem chi tiết cấu trúc và hướng dẫn tại: [docs/archive/CICD.md](docs/archive/CICD.md).
 
