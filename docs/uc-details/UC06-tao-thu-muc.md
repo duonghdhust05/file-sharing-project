@@ -23,7 +23,7 @@
 ##### 1.2. Tính năng Cốt lõi
 - Kiểm tra quyền `WRITE` trên **thư mục cha** bằng `can_access`.
 - Chuẩn hóa đường dẫn thư mục cha bằng `realpath.)` .vì thư mục mới chưa tồn tại) để chống path traversal.
-- Tạo bản ghi quyền mặc định .`owner` = người tạo, `perm = 0755`, `level = PRIVATE`) trong `data/permissions.json`.
+- Tạo bản ghi quyền mặc định .`owner` = người tạo, `perm = 0755`, `level = PRIVATE`) trong `storage/permissions.json`.
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
 - **Upstream:** Cần `token` .`UC02`) và quyền `WRITE` trên thư mục cha.
@@ -48,7 +48,7 @@
 #### 4. Điều kiện Hậu nghiệm
 - **Success Guarantees:**
   - Thư mục mới tồn tại trên đĩa tại `./storage/server_root/...`.
-  - Bản ghi quyền `{path, owner, group, perm: 0755, level: PRIVATE}` được lưu bền vững vào `data/permissions.json`.
+  - Bản ghi quyền `{path, owner, group, perm: 0755, level: PRIVATE}` được lưu bền vững vào `storage/permissions.json`.
   - Ngăn Remote được làm mới .`UC04`).
 - **Failure Guarantees:** Không tạo thư mục trên đĩa hoặc bản ghi quyền rác nếu có lỗi.
 
@@ -75,7 +75,7 @@ stateDiagram-v2
 - **Bước 3 .Server VFS):** Xác thực `token`; tách đường dẫn cha và tên thư mục mới; gọi `realpath.)` trên thư mục cha để xác minh nằm trong `./storage/server_root`.
 - **Bước 4 .Server Perm):** Kiểm tra `perm_can_access.user, parent_path, FSP_ACCESS_WRITE)`.
 - **Bước 5 .Server Exec):** Kiểm tra tên hợp lệ và chưa tồn tại; tạo thư mục trên đĩa .`mkdir...., 0755)`).
-- **Bước 6 .Server Perm Save):** Tạo bản ghi quyền .`owner` = user, `group` = user.group, `perm = 0755`, `level = FSP_LEVEL_PRIVATE`) và lưu vào `data/permissions.json` .khóa mutex).
+- **Bước 6 .Server Perm Save):** Tạo bản ghi quyền .`owner` = user, `group` = user.group, `perm = 0755`, `level = FSP_LEVEL_PRIVATE`) và lưu vào `storage/permissions.json` .khóa mutex).
 - **Bước 7 .Server Response & Client UI):** Trả `200 OK` / `201 Created`; client làm mới ngăn Remote .`UC04`).
 
 ```mermaid
@@ -159,7 +159,7 @@ sequenceDiagram
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Tạo thư mục thật trong `./storage/server_root/` và thêm bản ghi vào `data/permissions.json`.
+- Tạo thư mục thật trong `./storage/server_root/` và thêm bản ghi vào `storage/permissions.json`.
 
 ---
 

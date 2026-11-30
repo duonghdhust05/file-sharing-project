@@ -22,7 +22,7 @@
 - Gắn kết nối TCP với một phiên làm việc có `session token` duy nhất và khởi tạo thư mục làm việc hiện tại .`cwd`) tại `/home/<username>`.
 
 ##### 1.2. Tính năng Cốt lõi
-- So khớp mật khẩu bằng cách băm `SHA-256.salt + password)` với giá trị lưu trong `data/users.json`.
+- So khớp mật khẩu bằng cách băm `SHA-256.salt + password)` với giá trị lưu trong `storage/users.json`.
 - Cấp phát `session token` và lưu vào bảng phiên .bảo vệ bằng `pthread_mutex_t`).
 - Đặt thư mục hiện tại của phiên = `/home/<username>`.
 - *.COULD)* Tự động hết hạn token sau 30 phút không hoạt động .FR-1.6) và khóa tạm tài khoản sau 5 lần sai mật khẩu liên tiếp .FR-1.7).
@@ -178,7 +178,7 @@ sequenceDiagram
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Bảng phiên trên RAM được bảo vệ bởi mutex; đọc thông tin user từ `data/users.json`.
+- Bảng phiên trên RAM được bảo vệ bởi mutex; đọc thông tin user từ `storage/users.json`.
 - Khi chuyển sang màn hình chính, vùng nhật ký ghi nhận dòng kết nối/đăng nhập thành công.
 
 ---

@@ -51,7 +51,7 @@
 #### 4. Điều kiện Hậu nghiệm
 - **Success Guarantees:**
   - File nằm trên server với nội dung giống hệt file gốc .`sha256sum`/`cmp` khớp).
-  - Bản ghi quyền được lưu trong `data/permissions.json` .`owner`, `perm = 0644`, `level = PRIVATE`).
+  - Bản ghi quyền được lưu trong `storage/permissions.json` .`owner`, `perm = 0644`, `level = PRIVATE`).
   - Hàng đợi truyền hiển thị `100%` — **"Thành công"**.
 - **Failure Guarantees .Fail-Closed):**
   - Nếu sai CRC32 hoặc mất kết nối giữa chừng: phiên truyền bị hủy, **file `.part` bị xóa sạch** khỏi đĩa, không để lại file rác .NFR-4).
@@ -81,7 +81,7 @@ stateDiagram-v2
 - **Bước 5 .Client Stream):** Đọc file nguồn từng khối ≤ 64 KB vào bộ đệm cố định, tính `chunk_crc = crc32.data)`, gửi frame `FSP_MSG_FILE_CHUNK` .header 42B + `FileChunkHeader` 88B + payload ≤ 64 KB), cập nhật % tiến trình lên GTK qua `g_idle_add.)`.
 - **Bước 6 .Server Write):** Dùng `recv_exact.)` đọc từng chunk, kiểm tra CRC32; nếu khớp thì ghi tuần tự vào `.part`.
 - **Bước 7 .Client Finish):** Gửi `FILE_UPLOAD_FINISH` kèm `transfer_id` .và SHA-256 toàn file nếu áp dụng FR-3.6 COULD).
-- **Bước 8 .Server Commit):** Đóng `.part`, `rename.)` thành file thật, tạo bản ghi quyền .`owner`, `perm = 0644`, `level = PRIVATE`) trong `data/permissions.json`, trả `200 OK`.
+- **Bước 8 .Server Commit):** Đóng `.part`, `rename.)` thành file thật, tạo bản ghi quyền .`owner`, `perm = 0644`, `level = PRIVATE`) trong `storage/permissions.json`, trả `200 OK`.
 - **Bước 9 .Client UI):** Cập nhật hàng đợi truyền thành `100%` — **"Thành công"** và làm mới ngăn Remote .`UC04`).
 
 ```mermaid
@@ -185,7 +185,7 @@ flowchart LR
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Ghi file tạm `.part` rồi `rename.)` sang `./storage/server_root/...`; cập nhật `data/permissions.json`.
+- Ghi file tạm `.part` rồi `rename.)` sang `./storage/server_root/...`; cập nhật `storage/permissions.json`.
 
 ---
 

@@ -158,11 +158,11 @@ sequenceDiagram
 ```
 storage/server_root/            ← gốc "/" ảo
   home/<username>/...           ← thư mục cá nhân (tạo khi đăng ký)
-data/users.json                 ← JSON-lines: id, username, full_name, salt, password_hash, group_id, created_at
-data/permissions.json           ← JSON-lines: path, owner_id, group_id, perm_bits, sharing_level, acl
+storage/users.json              ← JSON-lines: id, username, full_name, salt, password_hash, group_id, created_at
+storage/permissions.json        ← JSON-lines: path, owner_id, group_id, perm_bits, sharing_level, acl
 storage/client_downloads/       ← thư mục tải về mặc định của client
 ```
-File `data/*.json` ghi theo kiểu **ghi file tạm rồi `rename()`** để không bao giờ bị ghi dở.
+File `storage/*.json` ghi theo kiểu **ghi file tạm rồi `rename()`** để không bao giờ bị ghi dở.
 
 ### 2.5 Cấu trúc mã nguồn
 ```

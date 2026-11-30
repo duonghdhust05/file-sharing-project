@@ -37,7 +37,7 @@
 4. **UC05 (`fsp_client_api.c` vs M3):** `fsp_client_pwd()` đọc key JSON `"path"` — cần thống nhất khớp key này khi merge M3.
 5. **UC13 (`fsp_auth_handler.c` & `fsp_client_api.c`):** `PERM_GET`/`PERM_SET` đã có đủ `fsp_client_get_perm()`/`fsp_client_set_perm()` và thống nhất key `"perm_bits"`, nhưng cả server lẫn client API chưa truyền/nhận `share_list` (`grant`/`revoke` theo `username`) qua JSON.
 
-> **Các điểm từ đợt rà soát `2026-11-16` đã được xử lý trên `HEAD`:** đã hoàn thiện `fsp_client_rename()`, streaming 64 KB + `.part` + CRC32 trong `fsp_client_upload_file()` / `fsp_client_download_file()`, thống nhất key `"perm_bits"` ở `fsp_client_set_perm()`, và chốt đường dẫn DB `storage/users.json` & `storage/permissions.json` trong [WBS.md](../WBS.md) M2.1.
+> **Các điểm từ đợt rà soát `2026-11-16` đã được xử lý trên `HEAD`:** đã hoàn thiện `fsp_client_rename()`, streaming 64 KB + `.part` + CRC32 trong `fsp_client_upload_file()` / `fsp_client_download_file()`, thống nhất key `"perm_bits"` ở `fsp_client_set_perm()`, và chốt đường dẫn DB `storage/users.json` & `storage/permissions.json` trong [WBS.md](../WBS.md) M2.1, [SRS.md](../pdf-document/SRS.md) §8, [SDD.md](../pdf-document/SDD.md) §2.4 và `uc-details/`.
 
 ---
 

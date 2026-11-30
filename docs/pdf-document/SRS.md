@@ -468,8 +468,8 @@ flowchart TB
 ```
 storage/server_root/
   home/an/...               ← file thật của người dùng
-storage/users.json          ← hoặc data/users.json (cần thống nhất 1 đường dẫn)
-storage/permissions.json    ← hoặc data/permissions.json
+storage/users.json          ← JSON-lines: id, username, full_name, salt, password_hash, group_id, created_at
+storage/permissions.json    ← JSON-lines: path, owner_id, group_id, perm_bits, sharing_level, acl
 ```
 
 ---

@@ -55,7 +55,7 @@ flowchart LR
 #### 4. Điều kiện Hậu nghiệm
 - **Success Guarantees:**
   - Cấu trúc thư mục và nội dung toàn bộ file trên server giống hệt nguồn .FR-4.4).
-  - Mọi thư mục con .`0755`, `PRIVATE`) và mọi file .`0644`, `PRIVATE`) đều có bản ghi trong `data/permissions.json` .FR-6.2).
+  - Mọi thư mục con .`0755`, `PRIVATE`) và mọi file .`0644`, `PRIVATE`) đều có bản ghi trong `storage/permissions.json` .FR-6.2).
 - **Failure Guarantees:** Nếu một file lỗi CRC32 hoặc mất mạng, không để lại file `.part` của file đó.
 
 ---
@@ -78,7 +78,7 @@ stateDiagram-v2
 - **Bước 1 .Client):** Duyệt đệ quy thư mục nguồn .`manifest_build`), thu thập danh sách tương đối của thư mục con và file .FR-4.1).
 - **Bước 2 .Client Net):** Gửi `FOLDER_UPLOAD_REQ` kèm `token`, `dest_dir` ảo, tên thư mục gốc và manifest.
 - **Bước 3 .Server VFS & Perm):** Xác thực `token`, kiểm tra `vfs_resolve`, kiểm tra `can_access.user, dest_dir, FSP_ACCESS_WRITE)`, xác minh mọi đường dẫn trong manifest không chứa `..`.
-- **Bước 4 .Server Manifest Apply):** Tạo trước toàn bộ thư mục con trên đĩa .`manifest_apply`), ghi bản ghi quyền .`0755`, `PRIVATE`, `owner` = user) cho từng thư mục vào `data/permissions.json`.
+- **Bước 4 .Server Manifest Apply):** Tạo trước toàn bộ thư mục con trên đĩa .`manifest_apply`), ghi bản ghi quyền .`0755`, `PRIVATE`, `owner` = user) cho từng thư mục vào `storage/permissions.json`.
 - **Bước 5 .Server Response):** Trả `200 OK` sẵn sàng nhận file.
 - **Bước 6 .Client & Server Transfer):** Client lần lượt upload từng file trong manifest vào đúng đường dẫn con trên server theo luồng `UC08` .64 KB + CRC32 + `.part` + bản ghi quyền `0644` `PRIVATE`).
 - **Bước 7 .Client UI):** Cập nhật hàng đợi truyền và làm mới ngăn Remote .`UC04`).
@@ -148,7 +148,7 @@ flowchart TD
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Lưu cấu trúc thật tại `./storage/server_root/...` và cập nhật hàng loạt bản ghi trong `data/permissions.json`.
+- Lưu cấu trúc thật tại `./storage/server_root/...` và cập nhật hàng loạt bản ghi trong `storage/permissions.json`.
 
 ---
 

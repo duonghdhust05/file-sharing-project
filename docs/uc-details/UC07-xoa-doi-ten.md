@@ -25,7 +25,7 @@
 - `FS_RENAME`: Đổi tên file/thư mục **trong cùng thư mục**, giữ nguyên bản ghi quyền .chỉ cập nhật đường dẫn).
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
-- **Downstream:** Nếu đổi tên thư mục có chứa file con, cần cập nhật đường dẫn tương ứng trong `data/permissions.json` để tránh mất quyền truy cập các mục bên trong.
+- **Downstream:** Nếu đổi tên thư mục có chứa file con, cần cập nhật đường dẫn tương ứng trong `storage/permissions.json` để tránh mất quyền truy cập các mục bên trong.
 
 ---
 
@@ -45,7 +45,7 @@
 ---
 
 #### 4. Điều kiện Hậu nghiệm
-- **Success Guarantees .`FS_DELETE`):** File/thư mục rỗng bị xóa khỏi đĩa và khỏi `data/permissions.json`.
+- **Success Guarantees .`FS_DELETE`):** File/thư mục rỗng bị xóa khỏi đĩa và khỏi `storage/permissions.json`.
 - **Success Guarantees .`FS_RENAME`):** Đối tượng mang tên mới trong cùng thư mục; `owner`, `perm`, `level`, `share_list` được giữ nguyên.
 
 ---
@@ -69,8 +69,8 @@ stateDiagram-v2
 - **Bước 1 .Client):** Gửi `FS_DELETE` .`{token, path}`) hoặc `FS_RENAME` .`{token, old_path, new_name}`).
 - **Bước 2 .Server VFS & Perm):** Xác thực `token`, chuẩn hóa đường dẫn qua `vfs_resolve`, kiểm tra tồn tại và gọi `perm_can_access.user, path, FSP_ACCESS_WRITE)`.
 - **Bước 3 .Server Exec):**
-  - Với `FS_DELETE`: Nếu là file → `unlink.)`; nếu là thư mục → kiểm tra rỗng và gọi `rmdir.)`; xóa bản ghi trong `data/permissions.json`.
-  - Với `FS_RENAME`: Kiểm tra `new_name` nằm trong cùng thư mục và chưa tồn tại; gọi `rename.)` và cập nhật key đường dẫn trong `data/permissions.json` .khóa mutex).
+  - Với `FS_DELETE`: Nếu là file → `unlink.)`; nếu là thư mục → kiểm tra rỗng và gọi `rmdir.)`; xóa bản ghi trong `storage/permissions.json`.
+  - Với `FS_RENAME`: Kiểm tra `new_name` nằm trong cùng thư mục và chưa tồn tại; gọi `rename.)` và cập nhật key đường dẫn trong `storage/permissions.json` .khóa mutex).
 - **Bước 4 .Server & Client):** Trả `200 OK`; client làm mới ngăn Remote .`UC04`).
 
 ```mermaid
@@ -135,7 +135,7 @@ flowchart TD
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Đồng bộ cập nhật `./storage/server_root` và `data/permissions.json` dưới khóa mutex.
+- Đồng bộ cập nhật `./storage/server_root` và `storage/permissions.json` dưới khóa mutex.
 
 ```mermaid
 erDiagram
