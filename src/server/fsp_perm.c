@@ -354,18 +354,20 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
         return (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
     }
     memcpy(backup, g_metas, g_meta_count * sizeof(*backup));
+    size_t new_len = strlen(new_path);
     for (size_t i = 0; i < g_meta_count; ++i) {
         if (strcmp(g_metas[i].path, old_path) != 0 &&
             strncmp(g_metas[i].path, prefix, prefix_len) != 0)
             continue;
         size_t suffix_len = strlen(g_metas[i].path + old_len);
         char candidate[sizeof(g_metas[i].path)], escaped[sizeof(g_metas[i].path)];
-        if (strlen(new_path) + suffix_len >= sizeof(candidate)) {
+        if (new_len + suffix_len >= sizeof(candidate)) {
             free(backup);
             pthread_mutex_unlock(&g_perm_lock);
             return (int)FSP_STATUS_BAD_REQUEST;
         }
-        snprintf(candidate, sizeof(candidate), "%s%s", new_path, g_metas[i].path + old_len);
+        memcpy(candidate, new_path, new_len);
+        memcpy(candidate + new_len, g_metas[i].path + old_len, suffix_len + 1);
         if (fsp_json_escape(candidate, escaped, sizeof(escaped)) >= sizeof(escaped)) {
             free(backup);
             pthread_mutex_unlock(&g_perm_lock);
@@ -381,11 +383,13 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
     /* Thực hiện di chuyển đường dẫn */
     for (size_t i = 0; i < g_meta_count; ++i) {
         if (strcmp(g_metas[i].path, old_path) == 0) {
-            snprintf(g_metas[i].path, sizeof(g_metas[i].path), "%s", new_path);
+            memcpy(g_metas[i].path, new_path, new_len + 1);
         } else if (strncmp(g_metas[i].path, prefix, prefix_len) == 0) {
-            char target[512];
-            snprintf(target, sizeof(target), "%s%s", new_path, g_metas[i].path + old_len);
-            snprintf(g_metas[i].path, sizeof(g_metas[i].path), "%s", target);
+            char target[sizeof(g_metas[i].path)];
+            size_t suffix_len = strlen(g_metas[i].path + old_len);
+            memcpy(target, new_path, new_len);
+            memcpy(target + new_len, g_metas[i].path + old_len, suffix_len + 1);
+            memcpy(g_metas[i].path, target, new_len + suffix_len + 1);
         }
     }
 

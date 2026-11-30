@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "server/fsp_perm.h"
+#include "server/fsp_user.h"
 #include "server/fsp_vfs.h"
 #include "test_util.h"
 
@@ -93,6 +95,7 @@ static int expect_path(const char* cwd, const char* input, bool must_exist,
     return 0;
 }
 
+/* @covers: UC04, UC05, FR-2.1, FR-2.2, FR-2.3, NFR-E1, NFR-G1 */
 static int test_valid_paths(void) {
     CHECK(expect_path("/", "/", true, "/", "") == 0, "virtual root");
     CHECK(expect_path("/home/an", "docs/report.txt", true, "/home/an/docs/report.txt",
@@ -119,6 +122,7 @@ static int test_valid_paths(void) {
     return 0;
 }
 
+/* @covers: UC04, UC05, UC06, UC07, FR-2.1, FR-2.2, NFR-E1, NFR-G1 */
 static int test_rejected_paths(void) {
     const struct {
         const char* cwd;
@@ -161,6 +165,7 @@ static int test_rejected_paths(void) {
     return 0;
 }
 
+/* @covers: UC04, UC05, NFR-E1, NFR-G1 */
 static int test_buffer_bounds(void) {
     char vpath[FSP_PATH_MAX], disk[PATH_MAX], long_input[FSP_PATH_MAX + 1];
     memset(long_input, 'a', sizeof(long_input) - 1);
@@ -207,6 +212,7 @@ static int test_buffer_bounds(void) {
     return 0;
 }
 
+/* @covers: UC04, NFR-E1, NFR-D1 */
 static int test_missing_root(void) {
     char vpath[FSP_PATH_MAX], disk[PATH_MAX];
     CHECK(chdir("outside") == 0, "enter directory without server root");
@@ -216,21 +222,77 @@ static int test_missing_root(void) {
     return 0;
 }
 
+/* @covers: UC01, FR-1.2, NFR-E1, NFR-G1 */
+static int test_prepare_home_creates_missing_storage(void) {
+    char empty_dir[] = "/tmp/fsp_vfs_empty_XXXXXX";
+    CHECK(mkdtemp(empty_dir) != NULL, "create empty temp dir without ./storage");
+    if (chdir(empty_dir) != 0) {
+        rmdir(empty_dir);
+        CHECK(0, "enter empty temp dir");
+    }
+
+    int init_ok =
+        (fsp_user_db_init("users.json") == 0 && fsp_perm_db_init("permissions.json") == 0);
+    uint32_t uid = 0;
+    int reg_rc = init_ok ? fsp_user_register("freshuser", "password123", NULL, &uid) : -1;
+    char home[FSP_PATH_MAX] = {0};
+    fsp_status_t prep_st = (reg_rc == (int)FSP_STATUS_CREATED) ? fsp_vfs_prepare_home(uid, home)
+                                                               : FSP_STATUS_INTERNAL_SERVER_ERROR;
+
+    struct stat st;
+    int dir_ok = (stat("storage/server_root/home/freshuser", &st) == 0 && S_ISDIR(st.st_mode));
+    fsp_path_meta_t meta;
+    int meta_ok = (fsp_perm_get_meta("/home/freshuser", &meta) == 0 && meta.owner_id == uid &&
+                   meta.perm_bits == 0755 && meta.sharing_level == FSP_LEVEL_PRIVATE);
+
+    fsp_perm_db_destroy();
+    fsp_user_db_destroy();
+    unlink("users.json");
+    unlink("permissions.json");
+    rmdir("storage/server_root/home/freshuser");
+    rmdir("storage/server_root/home");
+    rmdir("storage/server_root");
+    rmdir("storage");
+    int chdir_ok = (chdir(fixture) == 0);
+    rmdir(empty_dir);
+
+    CHECK(init_ok, "initialize DBs in empty dir");
+    CHECK(reg_rc == (int)FSP_STATUS_CREATED, "register freshuser");
+    CHECK(prep_st == FSP_STATUS_OK, "prepare_home creates missing ./storage parent dirs");
+    CHECK(strcmp(home, "/home/freshuser") == 0, "prepare_home returns /home/freshuser");
+    CHECK(dir_ok, "physical /home/freshuser directory created");
+    CHECK(meta_ok, "home metadata registered as 0755 PRIVATE");
+    CHECK(chdir_ok, "restore fixture cwd");
+    return 0;
+}
+
 static int run_tests(void) {
+    int fds_before = fsp_test_count_open_fds();
     int count = 0;
     RUN_TEST(test_valid_paths, count);
     RUN_TEST(test_rejected_paths, count);
     RUN_TEST(test_buffer_bounds, count);
     RUN_TEST(test_missing_root, count);
+    RUN_TEST(test_prepare_home_creates_missing_storage, count);
+    CHECK_NO_FD_LEAK(fds_before);
     printf("VFS: %d test groups passed\n", count);
     return 0;
 }
 
 int main(void) {
+    int fds_before = fsp_test_count_open_fds();
     int result = setup();
     if (result == 0)
         result = run_tests();
     cleanup();
+    if (fds_before >= 0) {
+        int fds_after = fsp_test_count_open_fds();
+        if (fds_after >= 0 && fds_after != fds_before) {
+            fprintf(stderr, "[FAIL] File descriptor leak in main (%d -> %d)\n", fds_before,
+                    fds_after);
+            result = 1;
+        }
+    }
     if (cleanup_failed)
         fprintf(stderr, "[FAIL] fixture cleanup\n");
     return result != 0 || cleanup_failed;

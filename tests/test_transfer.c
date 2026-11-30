@@ -30,6 +30,14 @@
 #include "server/fsp_vfs.h"
 #include "test_util.h"
 
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define FSP_TEST_UNDER_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define FSP_TEST_UNDER_SANITIZER 1
+#endif
+#endif
+
 typedef struct {
     int fd;
     char token[65];
@@ -343,6 +351,7 @@ static int roundtrip(test_client* c, const char* name, uint64_t size) {
     return 0;
 }
 
+/* @covers: UC08, UC09, FR-3.1, FR-3.2, FR-3.4, FR-6.2, NFR-A1, NFR-A2, NFR-A3 */
 static int test_roundtrips(void) {
     const uint64_t sizes[] = {0, 1024, 65535, 65536, 65537, 10u * 1024 * 1024};
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
@@ -353,7 +362,9 @@ static int test_roundtrips(void) {
     return 0;
 }
 
+/* @covers: UC08, FR-3.1, FR-3.3, FR-3.4, NFR-A2, NFR-A3, NFR-D1 */
 static int test_corrupted_chunks(void) {
+    int fds_before = fsp_test_count_open_fds();
     uint8_t data[65537], payload[88 + 65537];
     memset(data, 0xA5, sizeof(data));
     for (int kind = 0; kind < 10; ++kind) {
@@ -394,9 +405,12 @@ static int test_corrupted_chunks(void) {
         CHECK(request(&alice, FSP_EV_DIR_PWD, NULL, NULL, 0, 200, NULL, 0) == 0,
               "connection remains usable after failed transfer");
     }
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
+    CHECK_NO_FD_LEAK(fds_before);
     return 0;
 }
 
+/* @covers: UC08, FR-3.4, FR-3.5, NFR-A3 */
 static int test_finish_and_no_overwrite(void) {
     char id[65];
     CHECK(begin(&alice, "incomplete", 65537, id) == 0 &&
@@ -430,9 +444,11 @@ static int test_finish_and_no_overwrite(void) {
           "a preexisting partial file is never overwritten or cleaned as another upload's file");
     CHECK(unlink("storage/server_root/home/alice/protected.part") == 0,
           "remove fixture partial file");
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
     return 0;
 }
 
+/* @covers: UC08, UC09, FR-3.1, FR-3.3, FR-3.4, NFR-A3 */
 static int test_pending_and_duplicate_chunk(void) {
     char id[65], listing[4096];
     uint8_t data[1024] = {0}, payload[88 + 1024];
@@ -453,6 +469,7 @@ static int test_pending_and_duplicate_chunk(void) {
     return 0;
 }
 
+/* @covers: UC08, UC09, FR-1.4, FR-6.1, NFR-E1, NFR-E2 */
 static int test_auth_permissions_and_paths(void) {
     char saved[65];
     snprintf(saved, sizeof(saved), "%s", alice.token);
@@ -494,6 +511,7 @@ static int test_auth_permissions_and_paths(void) {
     return 0;
 }
 
+/* @covers: UC08, FR-3.4, FR-6.1, NFR-A5, NFR-D1, NFR-E2 */
 static int test_revocation_and_database_failure(void) {
     char id[65];
     CHECK(begin(&alice, "revoked", 0, id) == 0 &&
@@ -523,6 +541,7 @@ static int test_revocation_and_database_failure(void) {
     return 0;
 }
 
+/* @covers: UC06, UC07, UC08, FR-3.5, NFR-C2 */
 static int test_vfs_conflicts(void) {
     char id[65];
     CHECK(request(&alice, FSP_EV_DIR_MKDIR, "folder", NULL, 0, 201, NULL, 0) == 0 &&
@@ -558,6 +577,7 @@ static int wait_clean(const char* name) {
     return 1;
 }
 
+/* @covers: UC03, UC08, FR-1.5, FR-3.3, FR-3.4, NFR-A3, NFR-D1 */
 static int test_disconnect_logout_and_outer_crc(void) {
     char id[65];
     CHECK(connect_client(&spare, "alice") == 0 && begin(&spare, "disconnect", 1024, id) == 0,
@@ -593,6 +613,7 @@ static int test_disconnect_logout_and_outer_crc(void) {
     CHECK(wait_clean("frame-crc") == 0 &&
               request(&alice, FSP_EV_DIR_PWD, NULL, NULL, 0, 200, NULL, 0) == 0,
           "packet-layer error cleans .part and other clients remain functional");
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
     return 0;
 }
 
@@ -622,6 +643,7 @@ static void* transfer_worker(void* arg) {
     return NULL;
 }
 
+/* @covers: UC08, UC09, FR-3.1, FR-3.2, NFR-A1, NFR-C1, NFR-C2, NFR-C3 */
 static int test_concurrent_transfers(void) {
     pthread_t threads[5];
     transfer_job jobs[5] = {{0}};
@@ -646,6 +668,124 @@ static int test_concurrent_transfers(void) {
     return 0;
 }
 
+/* @covers: UC08, UC09, FR-3.1, FR-3.3, FR-3.4, FR-6.1, NFR-A2, NFR-A3, NFR-D1, NFR-E1, NFR-E2 */
+static int test_adversarial_multichunk_and_download_edges(void) {
+    char id[65], output[1024];
+    uint8_t* data = calloc(1, 65536);
+    uint8_t* payload = calloc(1, 88 + 65536);
+    uint8_t* wire = calloc(1, 42 + 88 + 65536);
+    CHECK(data != NULL && payload != NULL && wire != NULL, "allocate test chunk buffers");
+    memset(data, 0x5A, 65536);
+
+    /* (a) Multi-chunk mid-stream CRC32 corruption on chunk 2 of 4 */
+    if (begin(&alice, "midcrc.bin", 4u * 65536u, id) != 0) {
+        free(data);
+        free(payload);
+        free(wire);
+        return 1;
+    }
+    for (uint64_t idx = 0; idx < 2; ++idx) {
+        make_chunk(payload, id, idx, 4, data, 65536);
+        if (fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) != 0) {
+            free(data);
+            free(payload);
+            free(wire);
+            return 1;
+        }
+    }
+    make_chunk(payload, id, 2, 4, data, 65536);
+    payload[88 + 42] ^= 1;
+    int bad_crc_ok =
+        (fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) == 0 &&
+         response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0);
+
+    /* (b) Mid-transfer TCP disconnect after writing chunk 0 + truncated chunk 1 frame */
+    int midcut_ok =
+        (connect_client(&spare, "alice") == 0 && begin(&spare, "midcut.bin", 3u * 65536u, id) == 0);
+    if (midcut_ok) {
+        make_chunk(payload, id, 0, 3, data, 65536);
+        midcut_ok =
+            (fsp_send_frame(spare.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) == 0);
+    }
+    if (midcut_ok) {
+        make_chunk(payload, id, 1, 3, data, 65536);
+        int packed = fsp_pack_frame(FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536, wire,
+                                    42 + 88 + 65536);
+        midcut_ok = (packed == 42 + 88 + 65536 && send_exact(spare.fd, wire, 42 + 10) == 0);
+    }
+    close_client(&spare);
+    free(data);
+    free(payload);
+    free(wire);
+
+    CHECK(bad_crc_ok, "chunk 2/4 1-bit flip rejected with 400");
+    CHECK(no_partial("midcrc.bin") == 0, "mid-stream CRC failure removes .part");
+    CHECK(midcut_ok, "send partial chunks then abruptly cut TCP");
+    CHECK(wait_clean("midcut.bin") == 0, "mid-stream TCP disconnect cleans .part");
+    CHECK(request(&alice, FSP_EV_DIR_PWD, NULL, NULL, 0, 200, NULL, 0) == 0,
+          "other clients remain unaffected after mid-stream cut");
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
+
+    /* (c) .part upload target and existing .part download both forbidden */
+    CHECK(request(&alice, FSP_EV_FILE_UPLOAD_REQ, "evil.part", NULL, 10, 403, NULL, 0) == 0,
+          "cannot upload target ending with .part");
+    CHECK(create_source("storage/server_root/home/alice/live.part", 16) == 0 &&
+              fsp_perm_register("/home/alice/live.part", alice_id, 0644, FSP_LEVEL_PRIVATE) == 201,
+          "create tracked .part file");
+    int dl_part_rc = request(&alice, FSP_EV_FILE_DOWNLOAD_REQ, "live.part", NULL, 0, 403, NULL, 0);
+    int rm_part_disk = unlink("storage/server_root/home/alice/live.part");
+    int rm_part_perm = fsp_perm_remove("/home/alice/live.part");
+    CHECK(dl_part_rc == 0 && rm_part_disk == 0 && rm_part_perm == 0,
+          "existing .part file download returns 403");
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
+
+    /* (d) Download on directory (400) and inside symlink (403) */
+    CHECK(request(&alice, FSP_EV_FILE_DOWNLOAD_REQ, "/home/alice", NULL, 0, 400, NULL, 0) == 0,
+          "cannot download a directory");
+    CHECK(symlink("roundtrip1.bin", "storage/server_root/home/alice/symfile") == 0 &&
+              fsp_perm_register("/home/alice/symfile", alice_id, 0644, FSP_LEVEL_PRIVATE) == 201,
+          "create tracked symlink");
+    int dl_sym_rc = request(&alice, FSP_EV_FILE_DOWNLOAD_REQ, "symfile", NULL, 0, 403, NULL, 0);
+    int rm_sym_disk = unlink("storage/server_root/home/alice/symfile");
+    int rm_sym_perm = fsp_perm_remove("/home/alice/symfile");
+    CHECK(dl_sym_rc == 0 && rm_sym_disk == 0 && rm_sym_perm == 0,
+          "download refuses symlink target");
+
+    /* (e) Mid-download permission revocation stops stream with 403 */
+    CHECK(fsp_perm_set_level(alice_id, "/home/alice/roundtrip5.bin", FSP_LEVEL_PUBLIC) == 200,
+          "temporarily publish 10 MB file");
+    CHECK(connect_client(&spare, "bob") == 0, "bob connects for download revocation test");
+    int rcvbuf = 16384;
+    CHECK(setsockopt(spare.fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)) == 0,
+          "shrink socket receive buffer");
+    CHECK(request(&spare, FSP_EV_FILE_DOWNLOAD_REQ, "/home/alice/roundtrip5.bin", NULL, 0, 200,
+                  output, sizeof(output)) == 0,
+          "bob starts downloading 10 MB public file");
+    fsp_frame_t frame;
+    CHECK(fsp_recv_frame(spare.fd, &frame) == 0 && frame.type == FSP_MSG_FILE_CHUNK,
+          "bob receives first chunk");
+    fsp_frame_free(&frame);
+    CHECK(fsp_perm_set_level(alice_id, "/home/alice/roundtrip5.bin", FSP_LEVEL_PRIVATE) == 200,
+          "alice revokes PUBLIC access mid-download");
+    int revoked_seen = 0;
+    for (int i = 0; i < 160; ++i) {
+        if (fsp_recv_frame(spare.fd, &frame) != 0)
+            break;
+        if (frame.type == FSP_MSG_ERROR_RESP) {
+            long long code = 0;
+            if (fsp_json_get_int((const char*)frame.payload, "status", &code) == 0 && code == 403)
+                revoked_seen = 1;
+            fsp_frame_free(&frame);
+            break;
+        }
+        CHECK(frame.type == FSP_MSG_FILE_CHUNK, "only chunk or 403 error expected");
+        fsp_frame_free(&frame);
+    }
+    close_client(&spare);
+    CHECK(revoked_seen == 1, "mid-download permission revocation stops stream with 403");
+    return 0;
+}
+
 static int run_tests(int large) {
     if (large) {
         struct rusage before, after;
@@ -655,6 +795,11 @@ static int run_tests(int large) {
         CHECK(getrusage(RUSAGE_SELF, &after) == 0, "measure large-file RSS");
         printf("[RSS] 10 MB file: %ld KiB; 500 MB file: %ld KiB (server and client combined)\n",
                before.ru_maxrss, after.ru_maxrss);
+#ifndef FSP_TEST_UNDER_SANITIZER
+        CHECK(after.ru_maxrss - before.ru_maxrss < 16384,
+              "500 MB roundtrip keeps RSS O(1) (< 16 MiB delta)");
+#endif
+        CHECK_NO_PART_FILES("storage/server_root/home/alice");
         return 0;
     }
     int count = 0;
@@ -667,6 +812,8 @@ static int run_tests(int large) {
     RUN_TEST(test_vfs_conflicts, count);
     RUN_TEST(test_disconnect_logout_and_outer_crc, count);
     RUN_TEST(test_concurrent_transfers, count);
+    RUN_TEST(test_adversarial_multichunk_and_download_edges, count);
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
     printf("M3.3: %d integration test groups passed\n", count);
     return 0;
 }
@@ -680,6 +827,7 @@ static int remove_entry(const char* path, const struct stat* st, int type, struc
 
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
+    int fds_before = fsp_test_count_open_fds();
     int result = setup();
     if (!result)
         result = run_tests(argc == 2 && !strcmp(argv[1], "--large"));
@@ -700,5 +848,6 @@ int main(int argc, char** argv) {
         result = 1;
     if (!strstr(fixture, "XXXXXX") && nftw(fixture, remove_entry, 16, FTW_DEPTH | FTW_PHYS) != 0)
         result = 1;
+    CHECK_NO_FD_LEAK(fds_before);
     return result;
 }

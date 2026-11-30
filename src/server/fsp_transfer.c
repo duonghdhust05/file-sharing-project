@@ -341,6 +341,8 @@ done:;
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
     fsp_jf_str(&jf, "path", u->path);
+    if (jf.overflow)
+        status = FSP_STATUS_INTERNAL_SERVER_ERROR;
     if (abort_locked(ctx) != 0)
         status = FSP_STATUS_INTERNAL_SERVER_ERROR;
     fsp_vfs_unlock();

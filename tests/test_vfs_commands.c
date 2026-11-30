@@ -164,7 +164,9 @@ static int setup(void) {
     return 0;
 }
 
+/* @covers: UC04, UC05, UC06, FR-2.1, FR-2.2, FR-2.3, FR-2.4, NFR-E2 */
 static int test_navigation_and_listing(void) {
+    int fds_before = fsp_test_count_open_fds();
     char output[4096], path[FSP_PATH_MAX];
     CHECK(command(alice_fd, alice_token, FSP_EV_DIR_PWD, NULL, NULL, 200, output, sizeof(output)) ==
               0,
@@ -217,9 +219,11 @@ static int test_navigation_and_listing(void) {
                   sizeof(output)) == 0 &&
               fsp_json_get_int(output, "count", &count) == 0 && count == 0,
           "explicit empty directory listing");
+    CHECK_NO_FD_LEAK(fds_before);
     return 0;
 }
 
+/* @covers: UC04, UC05, UC06, UC07, FR-1.4, FR-2.1, FR-6.1, NFR-E1, NFR-E2 */
 static int test_auth_permissions_and_bad_paths(void) {
     for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
         CHECK(command(alice_fd, NULL, events[i], "/home/alice", "renamed", 401, NULL, 0) == 0,
@@ -274,6 +278,16 @@ static int test_auth_permissions_and_bad_paths(void) {
               "new_name must be a safe single component");
     CHECK(command(alice_fd, alice_token, FSP_EV_FS_DELETE, "hidden.part", NULL, 403, NULL, 0) == 0,
           "partial uploads cannot be manipulated");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_RENAME, "file.txt", "evil.part", 403, NULL, 0) ==
+              0,
+          "cannot rename regular file to .part");
+    CHECK(command(alice_fd, alice_token, FSP_EV_DIR_MKDIR, "bad.part", NULL, 403, NULL, 0) == 0,
+          "cannot create directory ending with .part");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_RENAME, "file.txt", "evil.part", 403, NULL, 0) ==
+              0,
+          "cannot rename regular file to .part");
+    CHECK(command(alice_fd, alice_token, FSP_EV_DIR_MKDIR, "bad.part", NULL, 403, NULL, 0) == 0,
+          "cannot create directory ending with .part");
     CHECK(fsp_perm_chmod(alice_id, "/home/alice/docs", 0555) == 200, "make directory readonly");
     CHECK(command(alice_fd, alice_token, FSP_EV_DIR_MKDIR, "docs/denied", NULL, 403, NULL, 0) == 0,
           "mkdir checks WRITE on parent");
@@ -283,6 +297,7 @@ static int test_auth_permissions_and_bad_paths(void) {
     return 0;
 }
 
+/* @covers: UC06, UC07, FR-2.4, FR-2.5, FR-2.6, FR-6.5, NFR-A5 */
 static int test_rename_delete_and_persistence(void) {
     fsp_path_meta_t meta;
     CHECK(
@@ -328,6 +343,7 @@ static int test_rename_delete_and_persistence(void) {
     return 0;
 }
 
+/* @covers: UC06, UC07, FR-2.4, FR-2.5, FR-2.6, NFR-A5, NFR-D1 */
 static int test_database_failures(void) {
     CHECK(make_entry("/home/alice/keep.txt", 0, alice_id, 0644, FSP_LEVEL_PRIVATE) == 0,
           "file used for DB failure tests");
@@ -354,6 +370,7 @@ static int test_database_failures(void) {
     return 0;
 }
 
+/* @covers: UC06, UC07, FR-2.5, FR-2.6, FR-6.1, NFR-D1 */
 static int test_disk_failures_restore_metadata(void) {
     CHECK(make_entry("/home/alice/locked", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0 &&
               make_entry("/home/alice/locked/file", 0, alice_id, 0644, FSP_LEVEL_SHARED) == 0,
@@ -392,6 +409,7 @@ static int test_disk_failures_restore_metadata(void) {
     return 0;
 }
 
+/* @covers: UC01, UC02, UC05, UC06, FR-1.2, NFR-E4 */
 static int test_registration_and_malformed_requests(void) {
     extra_fd = fsp_connect("127.0.0.1", fsp_server_port(server));
     CHECK(extra_fd >= 0, "connect new account client");
@@ -431,6 +449,7 @@ static int test_registration_and_malformed_requests(void) {
     return 0;
 }
 
+/* @covers: UC07, FR-2.6, NFR-G1 */
 static int test_rename_path_length(void) {
     char component[181], first[FSP_PATH_MAX], child[FSP_PATH_MAX], longer[201];
     memset(component, 'a', sizeof(component) - 1);
@@ -488,6 +507,7 @@ static void* concurrent_work(void* arg) {
     return NULL;
 }
 
+/* @covers: UC03, UC04, UC05, UC06, UC07, FR-1.5, NFR-C1, NFR-C2, NFR-C3, NFR-D1 */
 static int test_five_clients(void) {
     pthread_t threads[5];
     concurrent_client clients[5] = {0};
@@ -523,6 +543,7 @@ static int test_five_clients(void) {
     return 1;
 }
 
+/* @covers: UC03, FR-1.4, FR-1.5, NFR-E2 */
 static int test_logout(void) {
     CHECK(command(bob_fd, bob_token, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
           "real logout");
@@ -532,6 +553,7 @@ static int test_logout(void) {
     return 0;
 }
 
+/* @covers: UC04, FR-2.1, NFR-B2 */
 static int test_large_listing(void) {
     CHECK(make_entry("/home/alice/large", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0,
           "large directory");
@@ -576,6 +598,7 @@ static int remove_fixture_entry(const char* path, const struct stat* st, int typ
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
+    int fds_before = fsp_test_count_open_fds();
     int result = setup();
     if (result == 0)
         result = run_tests();
@@ -612,5 +635,6 @@ int main(void) {
     if (strstr(fixture, "XXXXXX") == NULL &&
         nftw(fixture, remove_fixture_entry, 16, FTW_DEPTH | FTW_PHYS) != 0)
         result = 1;
+    CHECK_NO_FD_LEAK(fds_before);
     return result;
 }
