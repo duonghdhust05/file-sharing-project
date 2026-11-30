@@ -38,4 +38,14 @@ int fsp_vfs_register_handlers(void);
  * user_id must identify a real user; out_home must have FSP_PATH_MAX bytes. */
 fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]);
 
+/* Shared M3 filesystem critical section: VFS -> permission DB -> user DB.
+ * Do not hold while waiting for socket I/O. */
+void fsp_vfs_lock(void);
+void fsp_vfs_unlock(void);
+
+/* Open parent of an already normalized absolute virtual path, walking each
+ * component with O_NOFOLLOW. Caller owns the returned fd; -1 sets errno.
+ * leaf needs FSP_PATH_MAX bytes. Call while holding the VFS lock. */
+int fsp_vfs_open_parent(const char* vpath, char leaf[FSP_PATH_MAX]);
+
 #endif /* FSP_VFS_H */

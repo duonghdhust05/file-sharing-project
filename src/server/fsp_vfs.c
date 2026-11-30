@@ -18,6 +18,7 @@
 #include "server/fsp_dispatcher.h"
 #include "server/fsp_perm.h"
 #include "server/fsp_session.h"
+#include "server/fsp_transfer.h"
 #include "server/fsp_user.h"
 
 static fsp_status_t path_error(int error) {
@@ -82,6 +83,14 @@ static fsp_status_t normalize(const char* input, char path[FSP_PATH_MAX]) {
  * sending a response: a slow client must not block filesystem work for others. */
 static pthread_mutex_t vfs_lock = PTHREAD_MUTEX_INITIALIZER;
 
+void fsp_vfs_lock(void) {
+    pthread_mutex_lock(&vfs_lock);
+}
+
+void fsp_vfs_unlock(void) {
+    pthread_mutex_unlock(&vfs_lock);
+}
+
 static bool safe_text(const char* text) {
     for (const unsigned char* p = (const unsigned char*)text; *p; ++p)
         if (*p < 32 || *p == 127)
@@ -97,7 +106,7 @@ static bool temporary_name(const char* name) {
 /* Walk from a trusted root fd, rejecting symlinks at EVERY component. realpath
  * checks the sandbox first; openat/O_NOFOLLOW prevents a replacement symlink
  * being followed between that check and the operation. No process-wide chdir. */
-static int open_parent(const char* vpath, char leaf[FSP_PATH_MAX]) {
+int fsp_vfs_open_parent(const char* vpath, char leaf[FSP_PATH_MAX]) {
     char components[FSP_PATH_MAX];
     memcpy(components, vpath + 1, strlen(vpath));
     char* slash = strrchr(components, '/');
@@ -280,7 +289,7 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
         status = FSP_STATUS_FORBIDDEN;
         goto unlock;
     }
-    parent = open_parent(vpath, leaf);
+    parent = fsp_vfs_open_parent(vpath, leaf);
     if (parent < 0) {
         status = fs_error(errno);
         goto unlock;
@@ -296,6 +305,10 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
             *slash = '\0';
         if (!fsp_can_access(session.user_id, parent_path, FSP_ACCESS_WRITE)) {
             status = FSP_STATUS_FORBIDDEN;
+            goto unlock;
+        }
+        if (fsp_transfer_path_busy(vpath)) {
+            status = FSP_STATUS_CONFLICT;
             goto unlock;
         }
         fsp_path_meta_t existing;
@@ -336,6 +349,10 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
     if (!fsp_can_access(session.user_id, vpath,
                         (pwd || change || list) ? FSP_ACCESS_READ : FSP_ACCESS_WRITE)) {
         status = FSP_STATUS_FORBIDDEN;
+        goto unlock;
+    }
+    if (!pwd && !change && !list && fsp_transfer_path_busy(vpath)) {
+        status = FSP_STATUS_CONFLICT;
         goto unlock;
     }
     if (pwd || change || list) {
@@ -436,6 +453,10 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
             goto unlock;
         if (!strcmp(vpath, destination)) {
             status = FSP_STATUS_OK;
+            goto unlock;
+        }
+        if (fsp_transfer_path_busy(destination)) {
+            status = FSP_STATUS_CONFLICT;
             goto unlock;
         }
         struct stat existing;

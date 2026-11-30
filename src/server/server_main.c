@@ -15,6 +15,7 @@
 #include "server/fsp_perm.h"
 #include "server/fsp_server.h"
 #include "server/fsp_session.h"
+#include "server/fsp_transfer.h"
 #include "server/fsp_user.h"
 #include "server/fsp_vfs.h"
 
@@ -50,7 +51,9 @@ static int register_handlers(void) {
         fsp_perm_db_init("storage/permissions.json") != 0)
         return -1;
     fsp_auth_register_handlers();
-    return fsp_vfs_register_handlers();
+    if (fsp_vfs_register_handlers() != 0)
+        return -1;
+    return fsp_transfer_register_handlers();
 }
 
 int main(int argc, char **argv) {

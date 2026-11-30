@@ -37,6 +37,7 @@ add_library(fsp_server_core STATIC
     src/server/fsp_perm.c
     src/server/fsp_auth_handler.c
     src/server/fsp_vfs.c
+    src/server/fsp_transfer.c
 )
 target_link_libraries(fsp_server_core PUBLIC fsp_common)
 
@@ -65,6 +66,13 @@ add_executable(fsp_test_vfs_commands tests/test_vfs_commands.c)
 target_link_libraries(fsp_test_vfs_commands PRIVATE fsp_server_core)
 add_test(NAME FSP_M3_VFS_Commands COMMAND fsp_test_vfs_commands)
 set_tests_properties(FSP_M3_VFS_Commands PROPERTIES TIMEOUT 120)
+
+add_executable(fsp_test_transfer tests/test_transfer.c)
+target_link_libraries(fsp_test_transfer PRIVATE fsp_server_core)
+add_test(NAME FSP_Probe4_Transfer COMMAND fsp_test_transfer)
+set_tests_properties(FSP_Probe4_Transfer PROPERTIES TIMEOUT 120)
+add_test(NAME FSP_M3_Transfer_Large COMMAND fsp_test_transfer --large)
+set_tests_properties(FSP_M3_Transfer_Large PROPERTIES TIMEOUT 300)
 
 add_executable(fsp_test_protocol tests/test_protocol.c)
 target_link_libraries(fsp_test_protocol PRIVATE fsp_common)

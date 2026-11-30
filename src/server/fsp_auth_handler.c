@@ -9,6 +9,7 @@
 #include "common/fsp_packet.h"
 #include "server/fsp_perm.h"
 #include "server/fsp_session.h"
+#include "server/fsp_transfer.h"
 #include "server/fsp_user.h"
 #include "server/fsp_vfs.h"
 
@@ -91,6 +92,11 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
         return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
                               "Khong the dat thu muc hien tai");
     }
+    if (fsp_transfer_abort(ctx) != 0) {
+        fsp_session_destroy(token);
+        return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Khong the don dep upload cu");
+    }
     if (ctx->token[0])
         fsp_session_destroy(ctx->token);
     snprintf(ctx->cwd, sizeof(ctx->cwd), "%s", home_path);
@@ -126,6 +132,9 @@ static int handle_auth_logout(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Phien khong ton tai hoac da het han");
     }
 
+    if (fsp_transfer_abort(ctx) != 0)
+        return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Khong the don dep upload");
     fsp_session_destroy(token);
     ctx->token[0] = '\0';
     ctx->user_id = 0;
