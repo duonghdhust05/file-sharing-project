@@ -60,7 +60,7 @@
   * Source: `src/common/fsp_sha256.c`, `src/server/fsp_user.c`, `src/server/fsp_session.c`, `src/server/fsp_perm.c`, `src/server/fsp_auth_handler.c`
   * Test: `tests/test_auth_permissions.c`
 * **Checklist Nhiệm vụ Chi tiết:**
-  - [x] **M2.1**: Lưu trữ đĩa bền vững dạng JSON-lines (`users.json`, `permissions.json`) ghi nguyên tử qua file `.tmp` + `rename()` (`NFR-A5` — `SHOULD` đã chốt). *(Lưu ý tích hợp: thống nhất đường dẫn `storage/*.json` trong `server_main.c` hay `data/*.json` theo SDD §2.4.)*
+  - [x] **M2.1**: Lưu trữ đĩa bền vững dạng JSON-lines (`users.json`, `permissions.json`) ghi nguyên tử qua file `.tmp` + `rename()` (`NFR-A5` — `SHOULD` đã chốt). *(Đã thống nhất theo `server_main.c`, SRS §8 và SDD §2.4: `storage/users.json` và `storage/permissions.json`.)*
   - [x] **M2.2**: Băm mật khẩu Salted SHA-256 (FIPS 180-4) bằng C thuần: salt 16 bytes từ `/dev/urandom` (`NFR-E3`), so sánh hash thời gian hằng, khóa tạm 5 phút sau 5 lần sai (`NFR-E4` — `SHOULD` đã chốt).
   - [~] **M2.3**: Quản lý phiên trong RAM (`fsp_session.c`): cấp token 64 hex, mutex (`NFR-C2`), timeout 30 phút (`NFR-E4`). **Còn thiếu:** đăng ký `dispatcher_register_cleanup()` trong `fsp_auth_register_handlers()` để tự hủy token khi TCP ngắt đột ngột (`UC03`, `NFR-D1`).
   - [~] **M2.4**: Xử lý `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT` (`fsp_auth_handler.c`): đã tạo quyền `/home/<username>` (`0755`, `PRIVATE`). **Còn thiếu:** tạo thư mục vật lý `./storage/server_root/home/<username>` khi đăng ký (`UC01`, `FR-1.2` — phối hợp M3) và trả kèm `cwd` khi login (`UC02`).
@@ -110,8 +110,8 @@
   - [x] **M4.0**: Quản trị tài liệu dự án (`SRS.md` v3.1, `SDD.md` v2.1, `WBS.md` v2.1, `UC-CHECKLIST.md`, `NFR-CHECKLIST.md`, 13 đặc tả `uc-details/` v1.0, `LEARNING-ROADMAP.md`, `AGENTS.md`), cấu hình CI/CD (`ci.yml` có `ASan+UBSan` & `TSan`).
   - [x] **M4.0b**: Hoàn thiện Client SDK (`src/client_api/fsp_client_api.c`, đã scaffold ở `df70bf5`):
     - Đã có: `connect/disconnect/ping`, `login/register/logout`, `pwd/cd/mkdir/delete`, `set_perm` (`perm_bits`), streaming 64 KB `upload/download` (CRC32 + `.part`), `list`, `rename`, `get_perm`, `upload_folder/download_folder`, `search`, và bộ test 4 tầng `tests/test_client_api.c` sạch Release/ASan+UBSan/TSan.
-  - [ ] **M4.1**: Xây dựng CLI Client (`src/client_cli/cli_main.c`, `NFR-H2` — `SHOULD` đã chốt):
-    - Đọc lệnh (`register`, `login`, `ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`) để M2/M3 test độc lập và làm phương án demo dự phòng X11.
+  - [x] **M4.1**: Xây dựng CLI Client (`src/client_cli/cli_main.c`, `NFR-H2` — `SHOULD` đã chốt):
+    - Đã hoàn thành `fsp_cli.h`, `cli_cmd.c`, `cli_main.c` hỗ trợ đủ 18 lệnh (`register`, `login`, `logout`, `ping`, `ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `getperm`, `help`, `quit`), bộ test 3 tầng `tests/test_client_cli.c` sạch Release/ASan+UBSan/TSan và smoke test E2E qua pipe với `fsp_server`.
   - [ ] **M4.2**: Xây dựng kiến trúc Client đa luồng an toàn (`client_net.c`):
     - Luồng GTK chỉ vẽ widget; luồng mạng `pthread` chạy socket & streaming; đồng bộ bằng hàng đợi lệnh + `g_idle_add()` (`NFR-F1`).
   - [ ] **M4.3**: Màn hình Đăng nhập & Đăng ký GTK (`gui_login.c`): khóa nút khi chờ phản hồi (`NFR-F3`), thông báo lỗi tiếng Việt rõ nghĩa (`NFR-F2`).

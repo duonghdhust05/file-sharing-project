@@ -49,7 +49,17 @@ add_library(fsp_client_api STATIC
 target_include_directories(fsp_client_api PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fsp_client_api PUBLIC fsp_common)
 
-# M4 thêm ứng dụng đầu cuối ở đây: fsp_client_cli (src/client_cli/cli_main.c) và fsp_client_gui (GTK 3)
+# CLI Client (M4.1 - NFR-H2): không phụ thuộc GTK/X11
+add_library(fsp_cli_core STATIC
+    src/client_cli/cli_cmd.c
+)
+target_include_directories(fsp_cli_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fsp_cli_core PUBLIC fsp_client_api)
+
+add_executable(fsp_client_cli src/client_cli/cli_main.c)
+target_link_libraries(fsp_client_cli PRIVATE fsp_cli_core)
+
+# M4 thêm fsp_client_gui (GTK 3) ở đây
 
 # ---------------------------------------------------------------------------
 # Kiểm thử CTest
@@ -81,3 +91,8 @@ add_executable(fsp_test_client_api tests/test_client_api.c)
 target_link_libraries(fsp_test_client_api PRIVATE fsp_client_api fsp_server_core)
 add_test(NAME FSP_M4_Client_API COMMAND fsp_test_client_api)
 set_tests_properties(FSP_M4_Client_API PROPERTIES TIMEOUT 60)
+
+add_executable(fsp_test_client_cli tests/test_client_cli.c)
+target_link_libraries(fsp_test_client_cli PRIVATE fsp_cli_core fsp_server_core)
+add_test(NAME FSP_M4_Client_CLI COMMAND fsp_test_client_cli)
+set_tests_properties(FSP_M4_Client_CLI PROPERTIES TIMEOUT 60)
