@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "common/Config.h"
 #include "common/FSPProtocol.h"
@@ -23,5 +24,18 @@
  */
 fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, char* out_vpath,
                          size_t vpath_size, char* out_realpath, size_t realpath_size);
+
+/* Register DIR_PWD/CHANGE/LIST/MKDIR and FS_DELETE/RENAME before accepting clients.
+ * Returns 0 on success, -1 on registration failure (do not start the server).
+ * Requests require an explicit valid token. Symlinks are not followed by these
+ * handlers; cwd is stored in both the session and client context. Disconnect
+ * cleanup invalidates the connection's session token.
+ */
+int fsp_vfs_register_handlers(void);
+
+/* Auth integration (SDD 5.1): ensure the user's real home directory and default
+ * metadata exist. Existing permissions are preserved. Returns an FSP status.
+ * user_id must identify a real user; out_home must have FSP_PATH_MAX bytes. */
+fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]);
 
 #endif /* FSP_VFS_H */

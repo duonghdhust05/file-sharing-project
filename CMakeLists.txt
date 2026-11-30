@@ -61,6 +61,11 @@ add_executable(fsp_test_vfs tests/test_vfs.c)
 target_link_libraries(fsp_test_vfs PRIVATE fsp_server_core)
 add_test(NAME FSP_Probe5_VFS COMMAND fsp_test_vfs)
 
+add_executable(fsp_test_vfs_commands tests/test_vfs_commands.c)
+target_link_libraries(fsp_test_vfs_commands PRIVATE fsp_server_core)
+add_test(NAME FSP_M3_VFS_Commands COMMAND fsp_test_vfs_commands)
+set_tests_properties(FSP_M3_VFS_Commands PROPERTIES TIMEOUT 120)
+
 add_executable(fsp_test_protocol tests/test_protocol.c)
 target_link_libraries(fsp_test_protocol PRIVATE fsp_common)
 add_test(NAME FSP_Protocol_Contract COMMAND fsp_test_protocol)

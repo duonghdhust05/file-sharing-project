@@ -3,12 +3,22 @@
 
 #include "server/fsp_vfs.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+#include "common/fsp_json.h"
+#include "server/fsp_dispatcher.h"
+#include "server/fsp_perm.h"
+#include "server/fsp_session.h"
+#include "server/fsp_user.h"
 
 static fsp_status_t path_error(int error) {
     switch (error) {
@@ -66,6 +76,475 @@ static fsp_status_t normalize(const char* input, char path[FSP_PATH_MAX]) {
         }
     }
     return FSP_STATUS_OK;
+}
+
+/* VFS -> permission DB -> user DB is the lock order. Never hold this lock while
+ * sending a response: a slow client must not block filesystem work for others. */
+static pthread_mutex_t vfs_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool safe_text(const char* text) {
+    for (const unsigned char* p = (const unsigned char*)text; *p; ++p)
+        if (*p < 32 || *p == 127)
+            return false;
+    return true;
+}
+
+static bool temporary_name(const char* name) {
+    size_t n = strlen(name);
+    return n >= 5 && strcmp(name + n - 5, ".part") == 0;
+}
+
+/* Walk from a trusted root fd, rejecting symlinks at EVERY component. realpath
+ * checks the sandbox first; openat/O_NOFOLLOW prevents a replacement symlink
+ * being followed between that check and the operation. No process-wide chdir. */
+static int open_parent(const char* vpath, char leaf[FSP_PATH_MAX]) {
+    char components[FSP_PATH_MAX];
+    memcpy(components, vpath + 1, strlen(vpath));
+    char* slash = strrchr(components, '/');
+    snprintf(leaf, FSP_PATH_MAX, "%s", slash ? slash + 1 : components);
+    if (slash)
+        *slash = '\0';
+    int fd = open(FSP_DEFAULT_SERVER_STORAGE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    if (slash) {
+        char* state = NULL;
+        for (char* p = strtok_r(components, "/", &state); p; p = strtok_r(NULL, "/", &state)) {
+            int next = openat(fd, p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int error = errno;
+            close(fd);
+            if (next < 0) {
+                errno = error;
+                return -1;
+            }
+            fd = next;
+        }
+    }
+    return fd;
+}
+
+static fsp_status_t fs_error(int error) {
+    if (error == EEXIST || error == ENOTEMPTY)
+        return FSP_STATUS_CONFLICT;
+    return path_error(error);
+}
+
+/* Restore metadata if unlinkat fails after a successful permission removal.
+ * Calls real M2 APIs, including ACL/group restoration; any failure is surfaced. */
+static int restore_meta(const fsp_path_meta_t* meta) {
+    if (fsp_perm_register(meta->path, meta->owner_id, meta->perm_bits, meta->sharing_level) !=
+        FSP_STATUS_CREATED)
+        return -1;
+    fsp_path_meta_t current;
+    if (fsp_perm_get_meta(meta->path, &current) != 0)
+        return -1;
+    if (current.group_id != meta->group_id &&
+        fsp_perm_chown(FSP_ADMIN_USER_ID, meta->path, meta->owner_id, meta->group_id) !=
+            FSP_STATUS_OK)
+        return -1;
+    for (size_t i = 0; i < meta->acl_count; ++i)
+        if (fsp_perm_grant(meta->owner_id, meta->path, meta->acl[i].user_id, meta->acl[i].mask) !=
+            FSP_STATUS_OK)
+            return -1;
+    /* grant() in the current M2 API does not expose its save result; this final
+     * checked save persists the complete restored metadata, including ACLs. */
+    return fsp_perm_chmod(meta->owner_id, meta->path, meta->perm_bits) == FSP_STATUS_OK ? 0 : -1;
+}
+
+/* A single bounded response, per SDD 3.4. No silent truncation or fake count. */
+static fsp_status_t list_directory(int fd, const char* vpath, uint32_t user_id, char* lines,
+                                   size_t capacity, size_t* count) {
+    DIR* dir = fdopendir(fd);
+    if (!dir) {
+        int error = errno;
+        close(fd);
+        return fs_error(error);
+    }
+    fsp_status_t status = FSP_STATUS_OK;
+    size_t used = 0;
+    *count = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        if (!entry) {
+            if (errno != 0)
+                status = fs_error(errno);
+            break;
+        }
+        const char* name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || temporary_name(name) ||
+            !safe_text(name))
+            continue;
+        struct stat st;
+        if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT)
+                continue; /* concurrently removed outside this module */
+            status = fs_error(errno);
+            break;
+        }
+        if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))
+            continue;
+        char child[FSP_PATH_MAX];
+        int n = snprintf(child, sizeof(child), "%s%s%s", vpath, strcmp(vpath, "/") == 0 ? "" : "/",
+                         name);
+        if (n < 0 || (size_t)n >= sizeof(child)) {
+            status = FSP_STATUS_BAD_REQUEST;
+            break;
+        }
+        fsp_path_meta_t meta;
+        if (!fsp_can_access(user_id, child, FSP_ACCESS_READ) ||
+            fsp_perm_get_meta(child, &meta) != 0)
+            continue;
+        n = snprintf(lines + used, capacity - used, "%s\t%c\t%lld\t%lld\t%u\t%04o\t%d\n", name,
+                     S_ISDIR(st.st_mode) ? 'd' : 'f', (long long)st.st_size, (long long)st.st_mtime,
+                     meta.owner_id, (unsigned)meta.perm_bits, (int)meta.sharing_level);
+        if (n < 0 || (size_t)n >= capacity - used) {
+            status = FSP_STATUS_PAYLOAD_TOO_LARGE;
+            break;
+        }
+        used += (size_t)n;
+        ++*count;
+    }
+    if (closedir(dir) != 0 && status == FSP_STATUS_OK)
+        status = fs_error(errno);
+    return status;
+}
+
+static const char* status_message(fsp_status_t status) {
+    switch (status) {
+        case FSP_STATUS_BAD_REQUEST:
+            return "Invalid path, name or request";
+        case FSP_STATUS_UNAUTHORIZED:
+            return "Missing, invalid or expired session token";
+        case FSP_STATUS_FORBIDDEN:
+            return "Permission denied, reserved path or unsafe symlink";
+        case FSP_STATUS_NOT_FOUND:
+            return "Path not found or not a directory";
+        case FSP_STATUS_CONFLICT:
+            return "Destination exists or directory is not empty";
+        case FSP_STATUS_PAYLOAD_TOO_LARGE:
+            return "Directory listing exceeds the frame size limit";
+        default:
+            return "Filesystem or permission database operation failed";
+    }
+}
+
+static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
+    char token[65], input[FSP_PATH_MAX], vpath[FSP_PATH_MAX], real[PATH_MAX];
+    char leaf[FSP_PATH_MAX], new_name[FSP_PATH_MAX], destination[FSP_PATH_MAX];
+    char fields[FSP_PATH_MAX * 6 + 128] = "";
+    char* lines = NULL;
+    fsp_session_t session;
+    fsp_user_t user;
+    fsp_json_fields_t jf;
+    struct stat st;
+    int parent = -1, target = -1;
+    fsp_status_t status = FSP_STATUS_UNAUTHORIZED;
+    bool pwd = strcmp(req->event, FSP_EV_DIR_PWD) == 0;
+    bool change = strcmp(req->event, FSP_EV_DIR_CHANGE) == 0;
+    bool list = strcmp(req->event, FSP_EV_DIR_LIST) == 0;
+    bool create = strcmp(req->event, FSP_EV_DIR_MKDIR) == 0;
+    bool remove = strcmp(req->event, FSP_EV_FS_DELETE) == 0;
+    const char* json = (const char*)req->payload;
+
+    /* Missing token is always 401, even on a previously authenticated socket.
+     * Packet layer supplies the terminator; reject embedded NUL/extra TSV. */
+    if (!json || req->payload_len == 0 || req->payload_len > FSP_BUFFER_SIZE ||
+        memchr(json, '\0', req->payload_len) != NULL || strchr(json, '\n') != NULL ||
+        fsp_json_get_str(json, "token", token, sizeof(token)) != 0 ||
+        fsp_session_validate(token, &session) != 0 ||
+        fsp_user_find_by_id(session.user_id, &user) != 0 ||
+        (ctx->token[0] && strcmp(ctx->token, token) != 0))
+        goto reply;
+    snprintf(ctx->token, sizeof(ctx->token), "%s", token);
+    ctx->user_id = session.user_id;
+    snprintf(ctx->cwd, sizeof(ctx->cwd), "%s", session.cwd);
+    status = FSP_STATUS_BAD_REQUEST;
+    if (fsp_json_validate(json) != 0)
+        goto reply;
+    int has_path = fsp_json_has(json, "path");
+    if (pwd || (list && has_path == 0)) {
+        snprintf(input, sizeof(input), "%s", session.cwd);
+    } else if (fsp_json_get_str(json, "path", input, sizeof(input)) != 0) {
+        goto reply;
+    }
+    if (!safe_text(input))
+        goto reply;
+
+    pthread_mutex_lock(&vfs_lock);
+    status = vfs_resolve(session.cwd, input, !create, vpath, sizeof(vpath), real, sizeof(real));
+    if (status != FSP_STATUS_OK)
+        goto unlock;
+    bool root = strcmp(vpath, "/") == 0;
+    if ((!pwd && !change && !list && root) || temporary_name(vpath)) {
+        status = FSP_STATUS_FORBIDDEN;
+        goto unlock;
+    }
+    parent = open_parent(vpath, leaf);
+    if (parent < 0) {
+        status = fs_error(errno);
+        goto unlock;
+    }
+
+    if (create) {
+        char parent_path[FSP_PATH_MAX];
+        snprintf(parent_path, sizeof(parent_path), "%s", vpath);
+        char* slash = strrchr(parent_path, '/');
+        if (slash == parent_path)
+            slash[1] = '\0';
+        else
+            *slash = '\0';
+        if (!fsp_can_access(session.user_id, parent_path, FSP_ACCESS_WRITE)) {
+            status = FSP_STATUS_FORBIDDEN;
+            goto unlock;
+        }
+        fsp_path_meta_t existing;
+        if (fsp_perm_get_meta(vpath, &existing) == 0) {
+            status = FSP_STATUS_CONFLICT;
+            goto unlock;
+        }
+        /* M2's persistence format has a bounded escaped path field. */
+        char escaped[FSP_PATH_MAX];
+        if (fsp_json_escape(vpath, escaped, sizeof(escaped)) >= sizeof(escaped)) {
+            status = FSP_STATUS_BAD_REQUEST;
+            goto unlock;
+        }
+        if (mkdirat(parent, leaf, 0755) != 0) {
+            status = fs_error(errno);
+            goto unlock;
+        }
+        status = (fsp_status_t)fsp_perm_register(vpath, session.user_id, FSP_DEFAULT_DIR_PERM,
+                                                 FSP_LEVEL_PRIVATE);
+        if (status != FSP_STATUS_CREATED && unlinkat(parent, leaf, AT_REMOVEDIR) != 0)
+            status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+        goto unlock;
+    }
+
+    if (root) {
+        if (fstat(parent, &st) != 0) {
+            status = fs_error(errno);
+            goto unlock;
+        }
+    } else if (fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        status = fs_error(errno);
+        goto unlock;
+    }
+    if (S_ISLNK(st.st_mode) || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) {
+        status = FSP_STATUS_FORBIDDEN;
+        goto unlock;
+    }
+    if (!fsp_can_access(session.user_id, vpath,
+                        (pwd || change || list) ? FSP_ACCESS_READ : FSP_ACCESS_WRITE)) {
+        status = FSP_STATUS_FORBIDDEN;
+        goto unlock;
+    }
+    if (pwd || change || list) {
+        if (!S_ISDIR(st.st_mode)) {
+            status = FSP_STATUS_NOT_FOUND;
+            goto unlock;
+        }
+        target = openat(parent, root ? "." : leaf, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (target < 0) {
+            status = fs_error(errno);
+            goto unlock;
+        }
+        fsp_jf_init(&jf, fields, sizeof(fields));
+        fsp_jf_str(&jf, "path", vpath);
+        if (list) {
+            size_t count = 0;
+            size_t capacity = FSP_BUFFER_SIZE - sizeof(fields) - 34;
+            lines = calloc(capacity, 1);
+            if (!lines) {
+                status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+                goto unlock;
+            }
+            status = list_directory(target, vpath, session.user_id, lines, capacity, &count);
+            target = -1; /* list_directory closes its fd on every path */
+            if (status != FSP_STATUS_OK)
+                goto unlock;
+            fsp_jf_int(&jf, "count", (long long)count);
+        } else if (change) {
+            if (fsp_session_set_cwd(token, vpath) != 0) {
+                status = FSP_STATUS_UNAUTHORIZED;
+                goto unlock;
+            }
+            snprintf(ctx->cwd, sizeof(ctx->cwd), "%s", vpath);
+        }
+        status = jf.overflow ? FSP_STATUS_INTERNAL_SERVER_ERROR : FSP_STATUS_OK;
+    } else if (remove) {
+        fsp_path_meta_t backup;
+        if (fsp_perm_get_meta(vpath, &backup) != 0) {
+            status = FSP_STATUS_FORBIDDEN;
+            goto unlock;
+        }
+        /* Check nonempty directories before touching permission metadata. */
+        if (S_ISDIR(st.st_mode)) {
+            target = openat(parent, leaf, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (target < 0) {
+                status = fs_error(errno);
+                goto unlock;
+            }
+            DIR* dir = fdopendir(target);
+            if (!dir) {
+                status = fs_error(errno);
+                goto unlock;
+            }
+            target = -1;
+            errno = 0;
+            struct dirent* entry;
+            bool nonempty = false;
+            while ((entry = readdir(dir)) != NULL) {
+                if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) {
+                    nonempty = true;
+                    break;
+                }
+            }
+            int error = errno;
+            if (closedir(dir) != 0)
+                error = errno;
+            if (error || nonempty) {
+                status = error ? fs_error(error) : FSP_STATUS_CONFLICT;
+                goto unlock;
+            }
+        }
+        if (fsp_perm_remove(vpath) != 0) {
+            status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+            goto unlock;
+        }
+        if (unlinkat(parent, leaf, S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0) != 0) {
+            int error = errno;
+            status =
+                restore_meta(&backup) == 0 ? fs_error(error) : FSP_STATUS_INTERNAL_SERVER_ERROR;
+            goto unlock;
+        }
+        status = FSP_STATUS_OK;
+    } else {
+        status = FSP_STATUS_BAD_REQUEST;
+        if (fsp_json_get_str(json, "new_name", new_name, sizeof(new_name)) != 0 || !new_name[0] ||
+            !safe_text(new_name) || strchr(new_name, '/') || !strcmp(new_name, ".") ||
+            !strcmp(new_name, ".."))
+            goto unlock;
+        if (temporary_name(new_name)) {
+            status = FSP_STATUS_FORBIDDEN;
+            goto unlock;
+        }
+        size_t prefix = (size_t)(strrchr(vpath, '/') - vpath) + 1;
+        int n = snprintf(destination, sizeof(destination), "%.*s%s", (int)prefix, vpath, new_name);
+        char escaped[FSP_PATH_MAX];
+        if (n < 0 || (size_t)n >= sizeof(destination) ||
+            fsp_json_escape(destination, escaped, sizeof(escaped)) >= sizeof(escaped))
+            goto unlock;
+        if (!strcmp(vpath, destination)) {
+            status = FSP_STATUS_OK;
+            goto unlock;
+        }
+        struct stat existing;
+        if (fstatat(parent, new_name, &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+            status = FSP_STATUS_CONFLICT;
+            goto unlock;
+        }
+        if (errno != ENOENT) {
+            status = fs_error(errno);
+            goto unlock;
+        }
+        /* Rename metadata first: a DB save failure leaves disk data untouched. */
+        status = (fsp_status_t)fsp_perm_rename(session.user_id, vpath, destination);
+        if (status != FSP_STATUS_OK)
+            goto unlock;
+        if (renameat(parent, leaf, parent, new_name) != 0) {
+            int error = errno;
+            status = fsp_perm_rename(session.user_id, destination, vpath) == FSP_STATUS_OK
+                         ? fs_error(error)
+                         : FSP_STATUS_INTERNAL_SERVER_ERROR;
+        }
+    }
+
+unlock:
+    if (target >= 0)
+        close(target);
+    if (parent >= 0)
+        close(parent);
+    pthread_mutex_unlock(&vfs_lock);
+reply:;
+    int rc;
+    if (status == FSP_STATUS_OK || status == FSP_STATUS_CREATED)
+        rc = fsp_send_response(ctx->fd, req->event, status, fields[0] ? fields : NULL, lines);
+    else
+        rc = fsp_send_error(ctx->fd, req->event, status, status_message(status));
+    free(lines);
+    return rc;
+}
+
+static void vfs_disconnect(client_ctx_t* ctx) {
+    if (ctx->token[0]) {
+        fsp_session_destroy(ctx->token);
+        ctx->token[0] = '\0';
+        ctx->user_id = 0;
+    }
+}
+
+int fsp_vfs_register_handlers(void) {
+    const char* events[] = {FSP_EV_DIR_PWD,   FSP_EV_DIR_CHANGE, FSP_EV_DIR_LIST,
+                            FSP_EV_DIR_MKDIR, FSP_EV_FS_DELETE,  FSP_EV_FS_RENAME};
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); ++i)
+        if (dispatcher_register(events[i], handle_vfs) != 0)
+            return -1;
+    return dispatcher_register_cleanup(vfs_disconnect);
+}
+
+fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]) {
+    fsp_user_t user;
+    fsp_path_meta_t meta;
+    if (!out_home || fsp_user_find_by_id(user_id, &user) != 0)
+        return FSP_STATUS_BAD_REQUEST;
+    out_home[0] = '\0';
+    int root = -1, home = -1, personal = -1;
+    fsp_status_t status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+    pthread_mutex_lock(&vfs_lock);
+    if (mkdir(FSP_DEFAULT_SERVER_STORAGE, 0755) != 0 && errno != EEXIST)
+        goto done;
+    root = open(FSP_DEFAULT_SERVER_STORAGE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (root < 0)
+        goto done;
+    if (mkdirat(root, "home", 0755) != 0 && errno != EEXIST)
+        goto done;
+    home = openat(root, "home", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (home < 0)
+        goto done;
+    if (mkdirat(home, user.username, 0755) != 0 && errno != EEXIST)
+        goto done;
+    personal = openat(home, user.username, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (personal < 0)
+        goto done;
+    const char* containers[] = {"/", "/home"};
+    for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); ++i)
+        if (fsp_perm_get_meta(containers[i], &meta) != 0 &&
+            fsp_perm_register(containers[i], FSP_ADMIN_USER_ID, FSP_DEFAULT_DIR_PERM,
+                              FSP_LEVEL_PUBLIC) != FSP_STATUS_CREATED)
+            goto done;
+    char path[FSP_PATH_MAX];
+    int n = snprintf(path, sizeof(path), "/home/%s", user.username);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        goto done;
+    if (fsp_perm_get_meta(path, &meta) != 0) {
+        if (fsp_perm_register(path, user_id, FSP_DEFAULT_DIR_PERM, FSP_LEVEL_PRIVATE) !=
+            FSP_STATUS_CREATED)
+            goto done;
+    } else if (meta.owner_id != user_id) {
+        status = FSP_STATUS_FORBIDDEN;
+        goto done;
+    }
+    memcpy(out_home, path, (size_t)n + 1);
+    status = FSP_STATUS_OK;
+done:
+    if (personal >= 0)
+        close(personal);
+    if (home >= 0)
+        close(home);
+    if (root >= 0)
+        close(root);
+    pthread_mutex_unlock(&vfs_lock);
+    return status;
 }
 
 fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, char* out_vpath,
