@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` sau WBS M4.5–M4.6, 10/10 CTest PASS Release / ASan+UBSan / TSan + biên dịch sạch `fsp_client_gui` GTK 3; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3 và chưa merge vào nhánh này)
+* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` sau WBS M4.7, 11/11 CTest PASS Release / ASan+UBSan / TSan + biên dịch sạch `fsp_client_gui` GTK 3; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3 và chưa merge vào nhánh này)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -130,4 +130,4 @@
 ### Nhóm Nền tảng & Tích hợp cuối (`R7` + NFR)
 - [x] **M1 Core:** Socket `send_exact`/`recv_exact`, Frame 42B + CRC32, Dispatcher, Server `1 thread/client`, `PING`/`PONG` (`tests/test_packet.c`, `tests/test_network_core.c`)
 - [ ] **M1.5:** Thêm socket timeout (`SO_RCVTIMEO`) tự ngắt kết nối im lặng quá ngưỡng (ghi nhận tại [PR1-m1-review.md](../reviews/PR1-m1-review.md))
-- [ ] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi chạy trọn vẹn trên GTK 3 + kiểm tra ≥ 5 client đồng thời (`tests/test_concurrency.c`, M4.7) & file 500 MB dưới ASan/UBSan
+- [ ] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi chạy trọn vẹn trên GTK 3 & file 500 MB dưới ASan/UBSan *(chờ merge M3; đã xong Probe 6 ≥ 5 client đồng thời tại `tests/test_concurrency.c` — M4.7, 11/11 CTest PASS Release/ASan+UBSan/TSan)*

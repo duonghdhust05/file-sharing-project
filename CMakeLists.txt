@@ -146,3 +146,8 @@ add_executable(fsp_test_gui_main tests/test_gui_main.c)
 target_link_libraries(fsp_test_gui_main PRIVATE fsp_gui_main_logic)
 add_test(NAME FSP_M4_GUI_Main COMMAND fsp_test_gui_main)
 set_tests_properties(FSP_M4_GUI_Main PROPERTIES TIMEOUT 60)
+
+add_executable(fsp_test_concurrency tests/test_concurrency.c)
+target_link_libraries(fsp_test_concurrency PRIVATE fsp_client_net fsp_server_core)
+add_test(NAME FSP_M4_Concurrency_Probe6 COMMAND fsp_test_concurrency)
+set_tests_properties(FSP_M4_Concurrency_Probe6 PROPERTIES TIMEOUT 120)

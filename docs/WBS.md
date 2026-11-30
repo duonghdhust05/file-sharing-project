@@ -122,7 +122,8 @@
     - Đã hoàn thành `gui_transfer_queue_init/add/on_progress/on_result` trong `gui_main_logic.{h,c}`, bảng `HÀNG ĐỢI TRUYỀN TẢI` (`GtkCellRendererProgress`) trong `gui_main.c` cập nhật `%` tại chỗ theo `CLIENT_EV_PROGRESS` qua `g_idle_add()`, và test `FSP_M4_GUI_Main` sạch Release/ASan+UBSan/TSan.
   - [x] **M4.6**: Hộp thoại Phân quyền (`r/w/s`, mức chia sẻ, checkbox đệ quy) & Hộp thoại Tìm kiếm (từ khóa, đuôi file, nút Download trực tiếp — `UC12`):
     - Đã hoàn thành `src/client_gui/gui_dialogs.c`, `gui_perm_*` & `gui_search_normalize_input()` trong `gui_main_logic.{h,c}`, kích hoạt nút `[Quyền]` & `[Tìm kiếm]` trong `gui_main.c`, biên dịch sạch `fsp_client_gui` và đạt 10/10 CTest PASS Release/ASan+UBSan/TSan *(riêng `share_list` theo `username` chờ đồng bộ JSON ở M2 Server/Client API)*.
-  - [ ] **M4.7**: Viết test đa luồng Probe 6 (`tests/test_concurrency.c`: ≥ 5 client đồng thời — `NFR-C1`) sạch dưới `ASan+UBSan` (headless, không ép ASan lên `libgtk3` — `NFR-G1`) & `TSan` (`NFR-C3`), gắn `@covers` và chạy kịch bản demo E2E SRS §3.4.
+  - [x] **M4.7**: Viết test đa luồng Probe 6 (`tests/test_concurrency.c`: ≥ 5 client đồng thời — `NFR-C1`) sạch dưới `ASan+UBSan` (headless, không ép ASan lên `libgtk3` — `NFR-G1`) & `TSan` (`NFR-C3`), gắn `@covers`:
+    - Đã hoàn thành `tests/test_concurrency.c` (`FSP_M4_Concurrency_Probe6`: 6 `fsp_client_t` đồng thời + kiểm tra chéo `403`/`401`, 5 `client_net_t` worker đồng thời, và cô lập lỗi header dị dạng `NFR-D1` dưới tải), đạt 11/11 CTest PASS trên Release/ASan+UBSan/TSan *(kịch bản demo E2E đầy đủ SRS §3.4 có truyền file 500 MB sẽ chạy sau khi merge M3 Server)*.
 
 ---
 
