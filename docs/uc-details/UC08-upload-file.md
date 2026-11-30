@@ -162,7 +162,7 @@ sequenceDiagram
 ---
 
 #### 10. Đặc tả Dữ liệu & Wire Schema
-- **`FILE_UPLOAD_REQ` .JSON):** `{ "token": "...", "dest_dir": "/home/an", "filename": "slide.pptx", "size": 2202009 }`
+- **`FILE_UPLOAD_REQ` (JSON phẳng theo SDD §3.4):** `{ "token": "...", "path": "/home/an/slide.pptx", "size": 2202009 }`
 - **`FSP_MSG_FILE_CHUNK` .Binary):** `FSPHeader` .42B) + `FileChunkHeader` .88B: `transfer_id[64]`, `chunk_index`, `total_chunks`, `chunk_size`, `chunk_crc`) + `data[chunk_size]`.
 - **`FILE_UPLOAD_FINISH` .JSON):** `{ "token": "...", "transfer_id": "..." }`
 

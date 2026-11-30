@@ -62,8 +62,8 @@
 * **Checklist Nhiệm vụ Chi tiết:**
   - [x] **M2.1**: Lưu trữ đĩa bền vững dạng JSON-lines (`users.json`, `permissions.json`) ghi nguyên tử qua file `.tmp` + `rename()` (`NFR-A5` — `SHOULD` đã chốt). *(Đã thống nhất theo `server_main.c`, SRS §8 và SDD §2.4: `storage/users.json` và `storage/permissions.json`.)*
   - [x] **M2.2**: Băm mật khẩu Salted SHA-256 (FIPS 180-4) bằng C thuần: salt 16 bytes từ `/dev/urandom` (`NFR-E3`), so sánh hash thời gian hằng, khóa tạm 5 phút sau 5 lần sai (`NFR-E4` — `SHOULD` đã chốt).
-  - [~] **M2.3**: Quản lý phiên trong RAM (`fsp_session.c`): cấp token 64 hex, mutex (`NFR-C2`), timeout 30 phút (`NFR-E4`). **Còn thiếu:** đăng ký `dispatcher_register_cleanup()` trong `fsp_auth_register_handlers()` để tự hủy token khi TCP ngắt đột ngột (`UC03`, `NFR-D1`).
-  - [~] **M2.4**: Xử lý `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT` (`fsp_auth_handler.c`): đã tạo quyền `/home/<username>` (`0755`, `PRIVATE`). **Còn thiếu:** tạo thư mục vật lý `./storage/server_root/home/<username>` khi đăng ký (`UC01`, `FR-1.2` — phối hợp M3) và trả kèm `cwd` khi login (`UC02`).
+  - [x] **M2.3**: Quản lý phiên trong RAM (`fsp_session.c`): cấp token 64 hex, mutex (`NFR-C2`), timeout 30 phút (`NFR-E4`), và đã tự hủy token khi ngắt TCP đột ngột qua cleanup hook `vfs_disconnect()` trong `fsp_vfs.c` (`UC03`, `NFR-D1`, kiểm thử ở `FSP_M3_VFS_Commands::test_five_clients`). *(Có thể chuyển hook này sang `fsp_auth_handler.c` nếu tách riêng M2/M3.)*
+  - [x] **M2.4**: Xử lý `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT` (`fsp_auth_handler.c`): tạo quyền `/home/<username>` (`0755`, `PRIVATE`) kèm thư mục vật lý `./storage/server_root/home/<username>` qua `fsp_vfs_prepare_home()` (`UC01`, `FR-1.2`), thiết lập `cwd` phiên và trả kèm `"home"` khi login (`UC02`, SDD §3.4), đồng thời dọn upload dở nếu có khi login/logout.
   - [x] **M2.5**: Bộ máy phân quyền 9-bit Linux + Mức chia sẻ (`fsp_can_access`): đúng bảng quyết định bước 0–7 (`NFR-E2`).
   - [~] **M2.6**: `PERM_GET` và `PERM_SET` (`fsp_perm.c` đã hỗ trợ `grant`/`revoke` và `recursive=true` không chạm `/a-b` khi sửa `/a`). **Còn thiếu ở handler JSON (`fsp_auth_handler.c`):** `handle_perm_get` chưa trả `share_list` theo `username`; `handle_perm_set` chưa đọc `share_list`/`grant_user`/`revoke_user` từ JSON (`UC13`).
   - [x] **M2.7**: Bộ test CTest Probe 2 & Probe 3 (`tests/test_auth_permissions.c`), kèm test tích hợp qua TCP thật giữa `fsp_auth_handler.c` và `fsp_client_api` / CLI / `client_net` / GUI login (`tests/test_client_api.c`, `test_client_cli.c`, `test_client_net.c`, `test_gui_login.c`).
@@ -76,18 +76,18 @@
 * **Tập tin chịu trách nhiệm:**
   * Header: `include/server/fsp_vfs.h`, `include/server/fsp_transfer.h`, `include/server/fsp_search.h`
   * Source: `src/server/fsp_vfs.c`, `src/server/fsp_transfer.c`, `src/server/fsp_search.c`
-  * Test: `tests/test_vfs.c`, `tests/test_transfer.c`, `tests/test_search.c` (dựa trên [c11_test_template.c](TDD/templates/c11_test_template.c))
+  * Test: `tests/test_vfs.c`, `tests/test_vfs_commands.c`, `tests/test_transfer.c`, `tests/test_search.c` (dựa trên [c11_test_template.c](TDD/templates/c11_test_template.c))
 * **Checklist Nhiệm vụ Chi tiết:**
-  - [ ] **M3.1**: Xây dựng VFS Sandbox & `vfs_resolve` (`UC04`–`UC07`, `NFR-E1`):
+  - [x] **M3.1**: Xây dựng VFS Sandbox & `vfs_resolve` (`UC04`–`UC07`, `NFR-E1`):
     - Ánh xạ `/` → `./storage/server_root`, chuẩn hóa `.` và `..`, chặn vượt gốc ảo → `403`.
-    - Kiểm tra `realpath()` chống thoát sandbox qua symlink (Probe 5).
-    - Hỗ trợ tạo `/home/<username>` khi đăng ký (`UC01`) và thống nhất key JSON `DIR_PWD` (`"path"` vs `"cwd"`) với M4.
-  - [ ] **M3.2**: Hiện thực lệnh duyệt file kiểu FTP (`UC04`–`UC07`):
-    - `DIR_PWD`, `DIR_CHANGE` (kiểm tra `READ`), `DIR_LIST` (trả metadata kèm quyền từ M2, ẩn `*.part`), `DIR_MKDIR` (`0755`, `PRIVATE`), `FS_DELETE` (file / thư mục rỗng + `fsp_perm_remove`), `FS_RENAME` (cùng thư mục + `fsp_perm_rename`).
-  - [ ] **M3.3**: Hiện thực truyền file phân khối 64 KB (`fsp_transfer.c`, `UC08`–`UC09`):
-    - Upload: `FILE_UPLOAD_REQ` (`WRITE`, `409` nếu trùng) → `<file>.part` (`NFR-A3`) → từng `FILE_CHUNK` kiểm tra CRC32 (`NFR-A2`) → `FILE_UPLOAD_FINISH` đổi tên `.part` thành file thật + `fsp_perm_register(0644, PRIVATE)`.
-    - Sai CRC32 hoặc ngắt kết nối (`cleanup hook`) → hủy phiên, xóa sạch `.part` (`NFR-D1`).
-    - Download: `FILE_DOWNLOAD_REQ` (`READ` trên chính file) → đọc từng khối ≤ 64 KB bằng bộ đệm cố định (`NFR-B1`) → gửi `FILE_CHUNK` kèm CRC32.
+    - Kiểm tra `realpath()` + `openat(..., O_NOFOLLOW | O_CLOEXEC)` chống thoát sandbox/TOCTOU qua symlink (Probe 5, `tests/test_vfs.c`).
+    - Tự tạo thư mục cha `./storage/server_root/home/<username>` qua `fsp_vfs_prepare_home()` (`UC01`) và thống nhất key JSON `DIR_PWD` (`"path"`) với M4.
+  - [x] **M3.2**: Hiện thực lệnh duyệt file kiểu FTP (`UC04`–`UC07`, `tests/test_vfs_commands.c`):
+    - `DIR_PWD`, `DIR_CHANGE` (kiểm tra `READ`), `DIR_LIST` (trả metadata kèm `username` & quyền từ M2, ẩn `*.part` và symlink), `DIR_MKDIR` (`0755`, `PRIVATE`), `FS_DELETE` (file / thư mục rỗng + `fsp_perm_remove`), `FS_RENAME` (cùng thư mục + `fsp_perm_rename` rollback nguyên tử).
+  - [x] **M3.3**: Hiện thực truyền file phân khối 64 KB (`fsp_transfer.c`, `UC08`–`UC09`, `tests/test_transfer.c`):
+    - Upload: `FILE_UPLOAD_REQ` (`WRITE`, `409` nếu trùng) → `<file>.part` (`NFR-A3`) → từng `FILE_CHUNK` kiểm tra CRC32 (`NFR-A2`) → `FILE_UPLOAD_FINISH` commit no-clobber bằng `linkat` + `unlinkat` + `fsp_perm_register(0644, PRIVATE)`.
+    - Sai CRC32 hoặc ngắt kết nối (`on_disconnect` / logout / re-login) → hủy phiên, xóa sạch `.part` (`NFR-D1`).
+    - Download: `FILE_DOWNLOAD_REQ` (`READ` trên chính file) → đọc từng khối ≤ 64 KB bằng bộ đệm cố định (`NFR-B1`, đã đo roundtrip 500 MB giữ RSS cố định `2628 KiB`), gửi `FILE_CHUNK` kèm CRC32, kiểm tra lại quyền/phiên mỗi chunk.
   - [ ] **M3.4**: Hiện thực truyền thư mục đệ quy (`FOLDER_UPLOAD_REQ` / `FOLDER_DOWNLOAD_REQ`, `UC10`–`UC11`):
     - Duyệt đệ quy `opendir`/`readdir`, bỏ symlink (`lstat`), dựng Manifest.
     - Upload: tạo trước toàn bộ thư mục con + đăng ký quyền → nhận từng file qua `M3.3`.
@@ -95,7 +95,7 @@
   - [ ] **M3.5**: Hiện thực tìm kiếm lọc theo quyền (`fsp_search.c`, `UC12`):
     - Tìm chuỗi con không phân biệt hoa thường + lọc đuôi file (`FR-5.2` SHOULD), tối đa 100 kết quả, phản hồi ≤ 1s trên LAN (`NFR-B3`).
     - Lọc 100% qua `fsp_can_access(user, vpath, READ)`: Zero-Leak file `PRIVATE` (`NFR-E2`).
-  - [ ] **M3.6**: Viết bộ test 4 tầng (gắn `@covers`, `CHECK_NO_FD_LEAK`, `CHECK_NO_PART_FILES`) phủ Probe 4, Probe 5 và chạy sạch dưới `ASan+UBSan` (`NFR-G1`) & `TSan` (`NFR-C3`).
+  - [~] **M3.6**: Viết bộ test 4 tầng (gắn `@covers`, `CHECK_NO_FD_LEAK`, `CHECK_NO_PART_FILES`) phủ Probe 4, Probe 5 và chạy sạch dưới `ASan+UBSan` (`NFR-G1`) & `TSan` (`NFR-C3`): đã hoàn tất cho M3.1–M3.3 (`tests/test_vfs.c`, `test_vfs_commands.c`, `test_transfer.c`, 15/15 CTest CI xanh); còn lại phần test cho M3.4–M3.5 (`test_search.c`).
 
 ---
 

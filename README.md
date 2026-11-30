@@ -51,7 +51,7 @@ file-sharing-project/
 │   └── client/                   # Headers dành riêng cho Client (SDK, CLI, client_net & GTK GUI)
 ├── src/                          # MÃ NGUỒN THỰC THI
 │   ├── common/                   # Thư viện cốt lõi dùng chung (Socket, Framing, CRC32, JSON, SHA-256)
-│   ├── server/                   # FSP Server Daemon (1 thread/client, Dispatcher, Auth, Permission; VFS/Transfer/Search ở M3)
+│   ├── server/                   # FSP Server Daemon (1 thread/client, Dispatcher, Auth, Perm, VFS, Transfer; Folder Manifest & Search còn ở M3.4–M3.5)
 │   ├── client_api/               # Client SDK dùng chung cho CLI và GTK GUI (`fsp_client_api.c`)
 │   ├── client_cli/               # Công cụ dòng lệnh CLI phục vụ kiểm thử tự động/thủ công
 │   ├── client_net.c              # Tầng mạng đa luồng Client (FIFO queue + worker pthread + callback seam)

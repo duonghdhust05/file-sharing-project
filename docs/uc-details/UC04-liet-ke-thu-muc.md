@@ -153,15 +153,12 @@ sequenceDiagram
 #### 10. Đặc tả Dữ liệu & Wire Schema
 - **FSP Header .42 byte):** `type = FSP_MSG_EVENT_REQ .0x01)`, `event = "DIR_LIST"`.
 - **Request Payload .JSON):** `{ "token": "...", "path": "/home/an" }`
-- **Response Payload .JSON):**
-  ```json
-  {
-    "status": 200,
-    "entries": [
-      { "name": "BaoCao", "type": "dir", "size": 0, "mtime": 1700000000, "owner": "an", "perm": "0755", "level": "SHARED" }
-    ]
-  }
+- **Response Payload (Dòng 1 JSON phẳng + các dòng TSV theo SDD §3.3–3.4):**
+  ```text
+  {"status":200,"path":"/home/an","count":1}
+  BaoCao	d	4096	1700000000	an	0755	1
   ```
+  *(Định dạng mỗi dòng sau dòng 1: `name\ttype(f/d)\tsize\tmtime\towner\tperm(octal)\tlevel`.)*
 
 ---
 
