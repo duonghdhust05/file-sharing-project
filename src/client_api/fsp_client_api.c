@@ -391,6 +391,11 @@ int fsp_client_login(fsp_client_t *cli, const char *username, const char *passwo
             snprintf(cli->token, sizeof(cli->token), "%s", tok);
             snprintf(cli->username, sizeof(cli->username), "%s", username);
             cli->is_logged_in = true;
+            char home[FSP_PATH_MAX] = {0};
+            if (fsp_json_get_str((const char *)resp.payload, "home", home, sizeof(home)) == 0 &&
+                home[0] != '\0') {
+                snprintf(cli->current_dir, sizeof(cli->current_dir), "%s", home);
+            }
         }
     }
 
@@ -510,7 +515,14 @@ int fsp_client_cd(fsp_client_t *cli, const char *path) {
 
     int status = parse_status_and_error(cli, &resp);
     if (status == 200) {
-        snprintf(cli->current_dir, sizeof(cli->current_dir), "%s", path);
+        char resolved[FSP_PATH_MAX] = {0};
+        if (resp.payload &&
+            fsp_json_get_str((const char *)resp.payload, "path", resolved, sizeof(resolved)) == 0 &&
+            resolved[0] != '\0') {
+            snprintf(cli->current_dir, sizeof(cli->current_dir), "%s", resolved);
+        } else {
+            snprintf(cli->current_dir, sizeof(cli->current_dir), "%s", path);
+        }
     }
     fsp_frame_free(&resp);
     return status;
@@ -675,6 +687,8 @@ int fsp_client_upload_file(fsp_client_t *cli, const char *local_path, const char
 
     result = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);
+    if (result != 200 && result != 201)
+        fsp_client_disconnect(cli);
 
 cleanup:
     if (fp)
