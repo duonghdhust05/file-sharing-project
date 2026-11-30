@@ -98,6 +98,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* Demo branch (demo/checkpoint-1): raise idle socket timeout to 10 min for presentation. */
+    fsp_server_set_recv_timeout_ms(g_server, 600000);
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_stop_signal;
