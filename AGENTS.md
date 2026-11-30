@@ -70,9 +70,7 @@ Kiểm thử end-to-end bắt buộc trước demo: bảng truy vết SRS §9.
 
 1. **Xác định module & nhánh** (M1–M4) trước khi sinh mã; chỉ sửa file thuộc phạm vi đó, trừ khi được yêu cầu tích hợp.
 2. **Đối chiếu SRS** (mã FR/NFR, mức ưu tiên). Nếu yêu cầu của thành viên vượt SRS → hỏi lại trước khi làm.
-3. **Micro-plan & Light Dual-Gate:** Với tính năng nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`), lập Micro-plan (< 80 dòng, mẫu [docs/TDD/templates/micro-plan-template.md](docs/TDD/templates/micro-plan-template.md)):
-   * **Gate 1 (Red):** Chỉ sửa `.h`, tạo hàm stub trong `.c` và viết test theo [c11_test_template.c](docs/TDD/templates/c11_test_template.c) → chạy `ctest` phải FAIL.
-   * **Gate 2 (Green):** Giữ nguyên assertion của test, triển khai code C11 trong `src/` tới khi pass sạch dưới cả `ASan+UBSan` và `TSan`. *(Giao diện widget GTK thuần túy kiểm thử theo kịch bản thực tế, không ép ASan lên `libgtk3`.)*
+3. **Micro-plan & Light Dual-Gate:** Với tính năng nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`), chạy skill `plan-drift` (lập Micro-plan < 80 dòng) rồi `adversarial-tdd` (Gate 1 RED → Gate 2 GREEN dưới ASan+UBSan & TSan; bỏ qua cho widget GTK thuần túy).
 4. **C11 sạch:**
    * Quyền sở hữu con trỏ rõ ràng; mọi nhánh lỗi (`goto cleanup`) giải phóng `malloc` và đóng `fd`/`FILE*`.
    * Truyền file bằng **bộ đệm cố định 64 KB**, không đọc cả file vào RAM.
@@ -115,3 +113,23 @@ ctest --test-dir build-tsan --output-on-failure
 * 🚀 **CI/CD:** [docs/archive/CICD.md](docs/archive/CICD.md)
 * 🛡️ **Chuẩn kiểm thử:** [docs/TDD/README.md](docs/TDD/README.md)
 * ⚙️ **Hợp đồng giao thức:** [include/common/FSPProtocol.h](include/common/FSPProtocol.h)
+
+---
+
+## 7. SKILLS WORKSPACE (`.agents/skills/` — TẢI THEO NHU CẦU)
+
+| Skill | Khi nào sử dụng |
+| :--- | :--- |
+| `.agents/skills/plan-drift/SKILL.md` | Trước khi code tính năng/bugfix M1–M4: rà `HEAD`, Call-Graph, đối chiếu SRS & xuất Micro-Plan (< 80 dòng) |
+| `.agents/skills/adversarial-tdd/SKILL.md` | Gate 1 (RED): viết stub `.h/.c` + test C11 theo `c11_test_template.c`, 6 Probe (`references/c11-probes.md`) |
+| `.agents/skills/preflight-audit/SKILL.md` | Sau khi test xanh: chạy `clang-format`, `Release`, `ASan+UBSan`, `TSan` & soi 4 bẫy C11 trước khi commit/PR |
+| `.agents/skills/build-fix/SKILL.md` | Sửa lỗi biên dịch `-Wall -Wextra -Wpedantic`, CMake, pthread/GTK3, ASan/UBSan/TSan từng bước tối thiểu |
+| `.agents/skills/code-review/SKILL.md` | Review diff local hoặc PR: bảo mật FSP, săn lỗi bị nuốt (fail-closed) & chống test ảo |
+| `.agents/skills/pr/SKILL.md` | Tạo PR từ nhánh `feat/m1..m4-*` kèm phạm vi `@covers` và trạng thái kiểm chứng CI |
+| `.agents/skills/session-checkout/SKILL.md` | Cuối phiên: lưu checkpoint nhánh vào `.scratch/checkpoints/` và xuất Daily Report |
+| `.agents/skills/error-handling/SKILL.md` | Mẫu xử lý lỗi C11 (`goto cleanup`, `EINTR`, bảng mã `fsp_status_t`, xóa `.part`) |
+| `.agents/skills/architecture-decision-records/SKILL.md` | Ghi nhận quyết định kiến trúc quan trọng vào `docs/adrs/` |
+| `.agents/skills/living-docs-governance/SKILL.md` | Giữ `SRS.md`, `SDD.md`, `WBS.md`, `UC-CHECKLIST.md` đồng bộ với `HEAD` |
+| `.agents/skills/context-budget/SKILL.md` | Rà soát độ gọn của `AGENTS.md` và `.agents/skills/` tránh phình ngữ cảnh |
+| `.agents/skills/strategic-compact/SKILL.md` | Gợi ý thời điểm chạy `/compact` hợp lý giữa các pha làm việc dài |
+
