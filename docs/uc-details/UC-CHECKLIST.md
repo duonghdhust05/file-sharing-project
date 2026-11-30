@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-12-01` (đối chiếu thực tế mã nguồn trên nhánh `main` `b8e793b` sau khi merge PR #6: tích hợp hoàn chỉnh M3.1–M3.3 với M1/M2/M4, **15/15 CTest PASS** trên GitHub Actions CI qua đủ 4 job `clang-format`, `Release`, `Debug ASan+UBSan` và `TSan`; đã chạy E2E `fsp_client_cli` ↔ `fsp_server` và roundtrip 500 MB giữ RSS cố định `2628 KiB`)
+* **Ngày rà soát hiện trạng repo:** `2026-12-01` (đối chiếu thực tế mã nguồn trên nhánh `main`: đã hoàn tất M1–M2–M3.1–M3.3–M4 gồm `UC01`–`UC09` & `UC13` đủ `share_list`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` và tự tạo `./storage` khi `fsp_server` khởi chạy từ thư mục trống; **15/15 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -28,15 +28,12 @@
 | **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.4** *(đã có Manifest Client API/CLI/`client_net` & GTK M4.5)* |
 | **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.4** *(đã có Manifest Client API/CLI/`client_net` & GTK M4.5)* |
 | **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.5** *(đã có API `search`, CLI `find`, `client_net` & GTK M4.6)* |
-| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [~] *(1)* | [~] *(1)* | [x] | [x] | **Xong GTK M4.6 (`r/w/s`, mức, đệ quy); còn thiếu `share_list` qua JSON** |
+| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c`)* |
 
 ### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (các điểm mở còn lại)
-1. **UC13 (`fsp_auth_handler.c` & `fsp_client_api.c`):** `PERM_GET`/`PERM_SET` đã có đủ `fsp_client_get_perm()`/`fsp_client_set_perm()` và thống nhất key `"perm_bits"`, nhưng cả server lẫn client API chưa truyền/nhận `share_list` (`grant`/`revoke` theo `username`) qua JSON.
-2. **M1.5 (`fsp_server.c`):** Cần bổ sung `setsockopt(SO_RCVTIMEO)` (`FSP_SOCKET_TIMEOUT_S = 30`) để tự thu hồi kết nối treo im lặng (`NFR-D3`).
-3. **M3.4 & M3.5 (`UC10`–`UC12`):** Chưa triển khai server handler cho `FOLDER_UPLOAD_REQ`, `FOLDER_DOWNLOAD_REQ` và `SEARCH_QUERY` (`fsp_search.c`).
-4. **Khởi chạy `fsp_server` ở thư mục trống:** `fsp_vfs_prepare_home()` đã tự tạo `./storage/server_root`, nhưng khi `fsp_server` chạy lần đầu ở thư mục chưa có `./storage`, `fsp_user_register()` gọi trước đó vẫn cần `./storage` đã tồn tại để ghi `storage/users.json.tmp` (nên tạo `./storage` ở `server_main.c`).
+1. **M3.4 & M3.5 (`UC10`–`UC12`):** Chưa triển khai server handler cho `FOLDER_UPLOAD_REQ`, `FOLDER_DOWNLOAD_REQ` và `SEARCH_QUERY` (`fsp_search.c`).
 
-> **Các điểm từ đợt rà soát `2026-11-30` đã được xử lý trên `HEAD` (`b8e793b`):** hoàn thành tích hợp M3.1–M3.3 (`UC01`–`UC09`), `fsp_vfs_prepare_home()` tự tạo `./storage/server_root/home/<username>`, `AUTH_LOGIN` trả `"home"`, `vfs_disconnect()` hủy session khi đứt TCP, `DIR_LIST` thống nhất key `"path"` và xuất `username` cho cột `owner`, `fsp_client_api.c` đọc `"home"`/`"path"` và ngắt khi finish lỗi, bổ sung `@covers`, `CHECK_NO_FD_LEAK` và `CHECK_NO_PART_FILES` cho toàn bộ 25 hàm test M3.
+> **Các điểm đã được xử lý trên `HEAD`:** hoàn thành tích hợp M3.1–M3.3 (`UC01`–`UC09`), `UC13` `share_list` TSV/JSON qua `fsp_auth_handler.c` / `fsp_client_api.c` / CLI `share`/`unshare` / GTK `gui_dialogs.c`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` (`fsp_server.c`), tự tạo `./storage` & `./storage/server_root` khi `fsp_server` khởi chạy (`server_main.c`), và đồng bộ `@covers` + `CHECK_NO_FD_LEAK` + `CHECK_NO_PART_FILES`.
 
 ---
 
@@ -122,11 +119,11 @@
   - [x] Đặc tả chuẩn tại [UC13-phan-quyen-chia-se.md](UC13-phan-quyen-chia-se.md)
   - [x] `fsp_perm.c`: thuật toán `can_access` bước 0–7, 9-bit `r/w/s`, `PRIVATE`/`SHARED`/`PUBLIC`, `grant`/`revoke`, `recursive`, lưu JSON-lines
   - [x] Test Probe 3 phủ bước 0–7 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
-  - [~] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: đã thống nhất `"perm_bits"` và có `fsp_client_get_perm()`/`fsp_client_set_perm()` (test loopback `tests/test_client_api.c`, `test_client_net.c`); **còn thiếu** truyền/nhận `share_list` theo `username` qua JSON
-  - [x] CLI (`chmod`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`)
-  - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, đệ quy; `share_list` chờ M2 JSON)
+  - [x] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: đã thống nhất `"perm_bits"`, `"owner"`, `share_list` TSV (`username\tmask`), `grant_user`+`grant_mask` / `revoke_user` (`404` khi user không tồn tại, `recursive=true` qua `fsp_client_grant_perm()`/`fsp_client_revoke_perm()`; test loopback `tests/test_client_api.c`, `test_client_net.c`)
+  - [x] CLI (`chmod`, `share`, `unshare`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`, `CMD_PERM_GRANT`, `CMD_PERM_REVOKE`)
+  - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, danh sách chia sẻ `Thêm`/`Xóa` theo `username`, đệ quy)
 
 ### Nhóm Nền tảng & Tích hợp cuối (`R7` + NFR)
 - [x] **M1 Core:** Socket `send_exact`/`recv_exact`, Frame 42B + CRC32, Dispatcher, Server `1 thread/client`, `PING`/`PONG` (`tests/test_packet.c`, `tests/test_network_core.c`)
-- [ ] **M1.5:** Thêm socket timeout (`SO_RCVTIMEO`) tự ngắt kết nối im lặng quá ngưỡng (ghi nhận tại [PR1-m1-review.md](../reviews/PR1-m1-review.md))
-- [ ] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi chạy trọn vẹn trên GTK 3 & file 500 MB dưới ASan/UBSan *(chờ merge M3; đã xong Probe 6 ≥ 5 client đồng thời tại `tests/test_concurrency.c` — M4.7, 11/11 CTest PASS Release/ASan+UBSan/TSan)*
+- [x] **M1.5:** Đã đặt socket timeout `SO_RCVTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`, kèm `fsp_server_set_recv_timeout_ms()` và test `test_idle_recv_timeout` trong `tests/test_network_core.c` — `NFR-D3`)
+- [ ] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi chạy trọn vẹn trên GTK 3 & file 500 MB dưới ASan/UBSan *(chờ hoàn tất M3.4–M3.5; đã xong Probe 6 ≥ 5 client đồng thời tại `tests/test_concurrency.c` — M4.7, và 15/15 CTest PASS Release/ASan+UBSan/TSan)*

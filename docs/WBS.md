@@ -46,7 +46,7 @@
     - Khởi tạo bảng CRC32 một lần trước khi tạo thread để tránh data race.
     - Dọn dẹp tài nguyên khi client ngắt kết nối qua `dispatcher_run_cleanups()` (`NFR-D1`).
     - *(Thread pool là COULD khi hoàn thành sớm các mục MUST).*
-  - [~] **M1.5**: Cơ chế Heartbeat (`PING`/`PONG` đã có trong `fsp_server.c`); **cần bổ sung** `setsockopt(SO_RCVTIMEO)` với `FSP_SOCKET_TIMEOUT_S = 30` để tự thu hồi kết nối treo im lặng (`NFR-D3`, ghi nhận tại [PR1-m1-review.md](reviews/PR1-m1-review.md)).
+  - [x] **M1.5**: Cơ chế Heartbeat (`PING`/`PONG` đã có trong `fsp_server.c`) và `setsockopt(SO_RCVTIMEO)` mặc định `FSP_SOCKET_TIMEOUT_S = 30s` khi `accept()` (kèm `fsp_server_set_recv_timeout_ms()` cho test `test_idle_recv_timeout` trong `tests/test_network_core.c` — `NFR-D3`).
   - [x] **M1.6**: Viết test CTest Probe 1 (`test_packet.c`, `NFR-A4`): tách đúng 2 frame trong 1 buffer (dính gói) và ghép đúng frame nhận thành nhiều mảnh.
   - [x] **M1.7**: Kiểm thử tải đồng thời ≥ 5 client (`test_network_core.c` test 10 client × 50 req — `NFR-C1`) và sạch dưới TSan (`NFR-C3`).
 
@@ -65,7 +65,7 @@
   - [x] **M2.3**: Quản lý phiên trong RAM (`fsp_session.c`): cấp token 64 hex, mutex (`NFR-C2`), timeout 30 phút (`NFR-E4`), và đã tự hủy token khi ngắt TCP đột ngột qua cleanup hook `vfs_disconnect()` trong `fsp_vfs.c` (`UC03`, `NFR-D1`, kiểm thử ở `FSP_M3_VFS_Commands::test_five_clients`). *(Có thể chuyển hook này sang `fsp_auth_handler.c` nếu tách riêng M2/M3.)*
   - [x] **M2.4**: Xử lý `AUTH_REGISTER`, `AUTH_LOGIN`, `AUTH_LOGOUT` (`fsp_auth_handler.c`): tạo quyền `/home/<username>` (`0755`, `PRIVATE`) kèm thư mục vật lý `./storage/server_root/home/<username>` qua `fsp_vfs_prepare_home()` (`UC01`, `FR-1.2`), thiết lập `cwd` phiên và trả kèm `"home"` khi login (`UC02`, SDD §3.4), đồng thời dọn upload dở nếu có khi login/logout.
   - [x] **M2.5**: Bộ máy phân quyền 9-bit Linux + Mức chia sẻ (`fsp_can_access`): đúng bảng quyết định bước 0–7 (`NFR-E2`).
-  - [~] **M2.6**: `PERM_GET` và `PERM_SET` (`fsp_perm.c` đã hỗ trợ `grant`/`revoke` và `recursive=true` không chạm `/a-b` khi sửa `/a`). **Còn thiếu ở handler JSON (`fsp_auth_handler.c`):** `handle_perm_get` chưa trả `share_list` theo `username`; `handle_perm_set` chưa đọc `share_list`/`grant_user`/`revoke_user` từ JSON (`UC13`).
+  - [x] **M2.6**: `PERM_GET` và `PERM_SET` (`fsp_perm.c` hỗ trợ `grant`/`revoke` và `recursive=true` không chạm `/a-b` khi sửa `/a`; `fsp_auth_handler.c` xác thực `token` + quyền `READ`/`SHARE`, trả `"owner"` và TSV `username\tmask`, xử lý `grant_user`+`grant_mask`/`revoke_user` kiểm tra `404` trước khi ghi, đồng bộ với `fsp_client_api`, CLI `share`/`unshare`/`getperm`, `client_net` và GTK `gui_dialogs.c` — `UC13`).
   - [x] **M2.7**: Bộ test CTest Probe 2 & Probe 3 (`tests/test_auth_permissions.c`), kèm test tích hợp qua TCP thật giữa `fsp_auth_handler.c` và `fsp_client_api` / CLI / `client_net` / GUI login (`tests/test_client_api.c`, `test_client_cli.c`, `test_client_net.c`, `test_gui_login.c`).
 
 ---
@@ -120,8 +120,8 @@
     - Đã hoàn thành `include/client/gui_main_logic.h`, `src/client_gui/gui_main_logic.c`, cập nhật `include/client/gui.h` & `src/client_gui/gui_main.c` (`GtkPaned` 2 ngăn Local/Remote, vùng `NHẬT KÝ LỆNH`, nút `[Làm mới]`/`[Upload →]`/`[← Download]`/`[Thư mục mới]`/`[Đổi tên]`/`[Xóa]`, khóa chống bấm lặp `NFR-F3`, thông báo lỗi tiếng Việt `NFR-F2`, tự đăng xuất khi `401`), biên dịch sạch `fsp_client_gui` (GTK 3) và bộ test headless `tests/test_gui_main.c` (`FSP_M4_GUI_Main`) đạt 10/10 CTest PASS trên Release/ASan+UBSan/TSan.
   - [x] **M4.5**: Bảng Hàng đợi truyền tải (`GtkCellRendererProgress` cập nhật `%` theo chunk 64 KB — `NFR-F4`):
     - Đã hoàn thành `gui_transfer_queue_init/add/on_progress/on_result` trong `gui_main_logic.{h,c}`, bảng `HÀNG ĐỢI TRUYỀN TẢI` (`GtkCellRendererProgress`) trong `gui_main.c` cập nhật `%` tại chỗ theo `CLIENT_EV_PROGRESS` qua `g_idle_add()`, và test `FSP_M4_GUI_Main` sạch Release/ASan+UBSan/TSan.
-  - [x] **M4.6**: Hộp thoại Phân quyền (`r/w/s`, mức chia sẻ, checkbox đệ quy) & Hộp thoại Tìm kiếm (từ khóa, đuôi file, nút Download trực tiếp — `UC12`):
-    - Đã hoàn thành `src/client_gui/gui_dialogs.c`, `gui_perm_*` & `gui_search_normalize_input()` trong `gui_main_logic.{h,c}`, kích hoạt nút `[Quyền]` & `[Tìm kiếm]` trong `gui_main.c`, biên dịch sạch `fsp_client_gui` và đạt 10/10 CTest PASS Release/ASan+UBSan/TSan *(riêng `share_list` theo `username` chờ đồng bộ JSON ở M2 Server/Client API)*.
+  - [x] **M4.6**: Hộp thoại Phân quyền (`r/w/s`, mức chia sẻ, `share_list` theo `username` + checkbox đệ quy) & Hộp thoại Tìm kiếm (từ khóa, đuôi file, nút Download trực tiếp — `UC12`):
+    - Đã hoàn thành `src/client_gui/gui_dialogs.c`, `gui_perm_*` & `gui_search_normalize_input()` trong `gui_main_logic.{h,c}`, kích hoạt nút `[Quyền]` & `[Tìm kiếm]` trong `gui_main.c`, đồng bộ `CMD_PERM_GRANT`/`CMD_PERM_REVOKE` với M2 Server/Client API, biên dịch sạch `fsp_client_gui` và đạt 15/15 CTest PASS Release/ASan+UBSan/TSan.
   - [x] **M4.7**: Viết test đa luồng Probe 6 (`tests/test_concurrency.c`: ≥ 5 client đồng thời — `NFR-C1`) sạch dưới `ASan+UBSan` (headless, không ép ASan lên `libgtk3` — `NFR-G1`) & `TSan` (`NFR-C3`), gắn `@covers`:
     - Đã hoàn thành `tests/test_concurrency.c` (`FSP_M4_Concurrency_Probe6`: 6 `fsp_client_t` đồng thời + kiểm tra chéo `403`/`401`, 5 `client_net_t` worker đồng thời, và cô lập lỗi header dị dạng `NFR-D1` dưới tải), đạt 11/11 CTest PASS trên Release/ASan+UBSan/TSan *(kịch bản demo E2E đầy đủ SRS §3.4 có truyền file 500 MB sẽ chạy sau khi merge M3 Server)*.
 
