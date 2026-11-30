@@ -438,8 +438,8 @@ flowchart TB
 ```
 storage/server_root/
   home/an/...            ← file thật của người dùng
-data/users.json          ← {username, salt, hash, group}
-data/permissions.json    ← {path, owner, group, perm, level, share_list}
+storage/users.json       ← {username, salt, hash, group}
+storage/permissions.json ← {path, owner, group, perm, level, share_list}
 ```
 
 ---

@@ -98,7 +98,7 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 * Module User (`fsp_user.c`):
   - Đăng ký tài khoản (User đầu tiên tự động thành Admin `id = 1`), sinh Salt 16 bytes ngẫu nhiên từ `/dev/urandom`.
   - Băm Salted SHA-256 không dùng OpenSSL, so khớp mật khẩu thời gian hằng.
-  - Lưu bền vững vào `data/users.json` (ghi file tạm `.tmp` rồi `rename`).
+  - Lưu bền vững vào `storage/users.json` (ghi file tạm `.tmp` rồi `rename`).
 * Module Session (`fsp_session.c`):
   - Sinh token ngẫu nhiên 32 bytes (64 hex). Quản lý bảng phiên trong RAM có `pthread_mutex_t`.
   - Cung cấp `session_lookup(token, &user_id)` trả về `-1` (401) nếu sai/hết hạn.

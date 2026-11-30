@@ -15,6 +15,7 @@ description: >-
 2. **SRS & Protocol SSOT check:**
    - Verify the target requirement (`UCxx`, `FR-x.y`, `NFR-xx`) and MoSCoW priority in `docs/pdf-document/SRS.md` and `docs/uc-details/UC-CHECKLIST.md`. If a request exceeds SRS MUST scope while MUST items remain open, ask before proceeding.
    - Verify exact constants/structs in `include/common/FSPProtocol.h` (`FSPHeader` = 42B, `FileChunkHeader` = 88B, `fsp_status_t`, `FSP_EV_*`). Never propose changing the protocol contract without all 4 members' approval.
+   - Before writing stubs or tests, read the exact header/implementation for every target enum, struct, and function return convention (e.g., `0` vs `FSP_STATUS_OK = 200` in `fsp_client_api.c`, `FSP_LEVEL_*` in `FSPProtocol.h`, `fsp_server_request_stop` in `fsp_server.h`). Never guess symbol names from memory.
 3. **Call-Graph census:** Run `git grep` across `include/`, `src/`, and `tests/` for every target function, struct, or constant to list 100% of callers. Never guess callers or scan `build*` directories.
 4. **Module boundary check:** Confirm which member scope (`M1` network, `M2` auth/perm, `M3` VFS/transfer, `M4` CLI/GTK GUI) owns the files being touched.
 

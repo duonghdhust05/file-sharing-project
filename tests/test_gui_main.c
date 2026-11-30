@@ -1,0 +1,425 @@
+/*
+ * ============================================================================
+ * Headless Adversarial Tests for Main Window 2-Pane & Log Logic (M4.4)
+ * @covers: UC04, UC05, UC06, UC07, UC08, UC09, UC10, UC11,
+ *          FR-7.2, NFR-F1, NFR-F2, NFR-F3, NFR-F4
+ * ============================================================================
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "client/gui_main_logic.h"
+#include "common/FSPProtocol.h"
+#include "test_util.h"
+
+/* @covers: UC04, NFR-F1 */
+static int test_local_list_dir_sorting_and_fd_hygiene(void) {
+    int fd_before = fsp_test_count_open_fds();
+
+    char tmp_dir[] = "/tmp/fsp_m44_local_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "mkdtemp must succeed");
+
+    char p_sub1[512];
+    char p_sub2[512];
+    char p_f1[512];
+    char p_f2[512];
+    snprintf(p_sub1, sizeof(p_sub1), "%s/zebra_dir", tmp_dir);
+    snprintf(p_sub2, sizeof(p_sub2), "%s/Alpha_dir", tmp_dir);
+    snprintf(p_f1, sizeof(p_f1), "%s/note.txt", tmp_dir);
+    snprintf(p_f2, sizeof(p_f2), "%s/app.bin", tmp_dir);
+
+    CHECK(mkdir(p_sub1, 0755) == 0, "mkdir zebra_dir");
+    CHECK(mkdir(p_sub2, 0755) == 0, "mkdir Alpha_dir");
+
+    FILE *fp1 = fopen(p_f1, "wb");
+    CHECK(fp1 != NULL, "create note.txt");
+    fwrite("hello", 1, 5, fp1);
+    fclose(fp1);
+
+    FILE *fp2 = fopen(p_f2, "wb");
+    CHECK(fp2 != NULL, "create app.bin");
+    fwrite("1234567890", 1, 10, fp2);
+    fclose(fp2);
+
+    gui_local_entry_t entries[16];
+    size_t count = 0;
+    int rc = gui_local_list_dir(tmp_dir, entries, 16, &count);
+
+    unlink(p_f1);
+    unlink(p_f2);
+    rmdir(p_sub1);
+    rmdir(p_sub2);
+    rmdir(tmp_dir);
+
+    CHECK(rc == 0, "gui_local_list_dir must succeed on existing dir");
+    CHECK(count == 4u, "expected 4 entries");
+    CHECK(entries[0].is_dir && strcmp(entries[0].name, "Alpha_dir") == 0,
+          "first entry must be Alpha_dir");
+    CHECK(entries[1].is_dir && strcmp(entries[1].name, "zebra_dir") == 0,
+          "second entry must be zebra_dir");
+    CHECK(!entries[2].is_dir && strcmp(entries[2].name, "app.bin") == 0 && entries[2].size == 10u,
+          "third entry must be app.bin (10 bytes)");
+    CHECK(!entries[3].is_dir && strcmp(entries[3].name, "note.txt") == 0 && entries[3].size == 5u,
+          "fourth entry must be note.txt (5 bytes)");
+
+    /* Fail-closed với đường dẫn không tồn tại */
+    CHECK(gui_local_list_dir("/tmp/fsp_nonexistent_dir_m44_xyz", entries, 16, &count) == -1,
+          "nonexistent dir must fail-closed");
+    CHECK(count == 0u, "count must be 0 on error");
+
+    CHECK_NO_FD_LEAK(fd_before);
+    return 0;
+}
+
+/* @covers: UC04, UC05 */
+static int test_path_parent_join_basename(void) {
+    char buf[GUI_PATH_MAX];
+
+    gui_path_parent("/home/an/BaoCao", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/home/an") == 0, "parent of /home/an/BaoCao");
+
+    gui_path_parent("/home/an/", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/home") == 0, "parent with trailing slash");
+
+    gui_path_parent("/home", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/") == 0, "parent of /home is /");
+
+    gui_path_parent("/", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/") == 0, "parent of / is /");
+
+    gui_path_join("/", "report.pdf", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/report.pdf") == 0, "join root + file");
+
+    gui_path_join("/home/an", "/docs", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/home/an/docs") == 0, "join trims duplicate slash");
+
+    gui_path_join("/home/an/", "docs", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/home/an/docs") == 0, "join base trailing slash");
+
+    gui_path_basename("/home/an/slide.pptx", buf, sizeof(buf));
+    CHECK(strcmp(buf, "slide.pptx") == 0, "basename file");
+
+    gui_path_basename("/home/an/", buf, sizeof(buf));
+    CHECK(strcmp(buf, "an") == 0, "basename trailing slash");
+
+    gui_path_basename("/", buf, sizeof(buf));
+    CHECK(strcmp(buf, "/") == 0, "basename root");
+    return 0;
+}
+
+/* @covers: UC04, FR-7.2 */
+static int test_format_size_perm_and_level(void) {
+    char sbuf[32];
+    gui_format_size(true, 9999, sbuf, sizeof(sbuf));
+    CHECK(strcmp(sbuf, "--") == 0, "dir size must be --");
+
+    gui_format_size(false, 512, sbuf, sizeof(sbuf));
+    CHECK(strcmp(sbuf, "512 B") == 0, "bytes format");
+
+    gui_format_size(false, 2048, sbuf, sizeof(sbuf));
+    CHECK(strcmp(sbuf, "2.0 KB") == 0, "KB format");
+
+    gui_format_size(false, 5u * 1024u * 1024u, sbuf, sizeof(sbuf));
+    CHECK(strcmp(sbuf, "5.0 MB") == 0, "MB format");
+
+    char pstr[10];
+    gui_format_perm_str(0755, pstr);
+    CHECK(strcmp(pstr, "rwsr-sr-s") == 0, "0755 -> rwsr-sr-s");
+
+    gui_format_perm_str(0640, pstr);
+    CHECK(strcmp(pstr, "rw-r-----") == 0, "0640 -> rw-r-----");
+
+    CHECK(strcmp(gui_format_sharing_level(FSP_LEVEL_PRIVATE), "PRV") == 0, "PRIVATE -> PRV");
+    CHECK(strcmp(gui_format_sharing_level(FSP_LEVEL_SHARED), "SHR") == 0, "SHARED -> SHR");
+    CHECK(strcmp(gui_format_sharing_level(FSP_LEVEL_PUBLIC), "PUB") == 0, "PUBLIC -> PUB");
+    return 0;
+}
+
+/* @covers: NFR-F2, NFR-F4 */
+static int test_error_vietnamese_and_log_line(void) {
+    char msg[256];
+    gui_main_format_error(CMD_DELETE, FSP_STATUS_FORBIDDEN, NULL, msg, sizeof(msg));
+    CHECK(strstr(msg, "403") != NULL && strstr(msg, "quyền") != NULL,
+          "403 error must be clear Vietnamese");
+
+    gui_main_format_error(CMD_MKDIR, FSP_STATUS_CONFLICT, NULL, msg, sizeof(msg));
+    CHECK(strstr(msg, "409") != NULL, "409 conflict message");
+
+    gui_main_format_error(CMD_LIST, FSP_STATUS_UNAUTHORIZED, NULL, msg, sizeof(msg));
+    CHECK(strstr(msg, "401") != NULL, "401 unauthorized message");
+
+    gui_main_format_error(CMD_UPLOAD, FSP_STATUS_INTERNAL_SERVER_ERROR, "Disk full", msg,
+                          sizeof(msg));
+    CHECK(strstr(msg, "500") != NULL, "500 internal error message");
+
+    client_net_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LIST;
+    ev.status = FSP_STATUS_OK;
+    ev.dir_count = 5;
+    snprintf(ev.path, sizeof(ev.path), "/home/an");
+
+    char log_line[512];
+    gui_format_log_line(&ev, log_line, sizeof(log_line));
+    CHECK(strstr(log_line, "DIR_LIST /home/an ... 200 OK (5 mục)") != NULL,
+          "FileZilla-style log line for DIR_LIST");
+    return 0;
+}
+
+/* @covers: UC04, UC05, UC06, UC07, UC08, UC09, UC10, UC11, NFR-F3 */
+static int test_main_state_busy_and_event_transitions(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+    CHECK(!st.nav_busy && !st.op_busy, "initial state not busy");
+    CHECK(strcmp(st.local_cwd, "/tmp") == 0, "local_cwd initialized");
+    CHECK(strcmp(st.remote_cwd, "/home/an") == 0, "remote_cwd initialized");
+
+    /* NFR-F3: khóa điều hướng chống bấm lặp */
+    CHECK(!gui_main_begin_nav(&st, CMD_LIST, 0), "req_id 0 rejected");
+    CHECK(gui_main_begin_nav(&st, CMD_LIST, 11), "begin LIST nav");
+    CHECK(st.nav_busy, "nav_busy set");
+    CHECK(!gui_main_begin_nav(&st, CMD_CD, 12), "double nav rejected while busy");
+
+    client_net_event_t ev;
+    char err[256];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LIST;
+    ev.req_id = 11;
+    ev.status = FSP_STATUS_OK;
+    snprintf(ev.path, sizeof(ev.path), "/home/an");
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_REMOTE_LIST_OK,
+          "LIST OK outcome");
+    CHECK(!st.nav_busy, "nav_busy cleared on LIST result");
+
+    /* NFR-F3: khóa thao tác tệp + làm mới ngăn tương ứng */
+    CHECK(gui_main_begin_op(&st, 21), "begin upload op");
+    CHECK(st.op_busy, "op_busy set");
+    CHECK(!gui_main_begin_op(&st, 22), "double op rejected while busy");
+
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_UPLOAD;
+    ev.req_id = 21;
+    ev.status = FSP_STATUS_CREATED;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+          "UPLOAD OK triggers remote refresh");
+    CHECK(!st.op_busy, "op_busy cleared");
+
+    /* Download thành công -> làm mới ngăn Local */
+    CHECK(gui_main_begin_op(&st, 23), "begin download op");
+    ev.cmd_type = CMD_DOWNLOAD;
+    ev.req_id = 23;
+    ev.status = FSP_STATUS_OK;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_OP_OK_REFRESH_LOCAL,
+          "DOWNLOAD OK triggers local refresh");
+    CHECK(!st.op_busy, "op_busy cleared");
+
+    /* 401 -> phiên hết hạn (fail-closed) */
+    CHECK(gui_main_begin_op(&st, 24), "begin mkdir op");
+    ev.cmd_type = CMD_MKDIR;
+    ev.req_id = 24;
+    ev.status = FSP_STATUS_UNAUTHORIZED;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_SESSION_EXPIRED,
+          "401 triggers session expired");
+    CHECK(!st.op_busy, "op_busy cleared on 401");
+    CHECK(strstr(err, "401") != NULL, "401 error message populated");
+
+    /* CMD_CD OK cập nhật remote_cwd; sự kiện nhiễu/lệch req_id giữ nguyên nav_busy */
+    CHECK(gui_main_begin_nav(&st, CMD_CD, 30), "begin CD nav");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_PROGRESS;
+    ev.req_id = 30;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_NONE,
+          "progress event ignored by main state");
+    CHECK(st.nav_busy, "nav_busy stays locked on progress event");
+
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_CD;
+    ev.req_id = 999;
+    ev.status = FSP_STATUS_OK;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_NONE,
+          "mismatched req_id ignored");
+    CHECK(st.nav_busy, "nav_busy stays locked on mismatched req_id");
+
+    ev.req_id = 30;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/docs");
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_REMOTE_CD_OK,
+          "CD OK returns GUI_MAIN_EV_REMOTE_CD_OK");
+    CHECK(!st.nav_busy && strcmp(st.remote_cwd, "/home/an/docs") == 0,
+          "remote_cwd updated on CD OK");
+
+    /* Lỗi nghiệp vụ 403 -> GUI_MAIN_EV_ERROR (mở khóa op_busy, không đá về login) */
+    CHECK(gui_main_begin_op(&st, 31), "begin delete op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_DELETE;
+    ev.req_id = 31;
+    ev.status = FSP_STATUS_FORBIDDEN;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_ERROR,
+          "403 returns GUI_MAIN_EV_ERROR");
+    CHECK(!st.op_busy && strstr(err, "403") != NULL, "op_busy cleared and 403 formatted");
+    return 0;
+}
+
+/* @covers: UC08, UC09, UC10, UC11, FR-7.4, NFR-F2, NFR-F4 */
+static int test_transfer_queue_lifecycle_and_errors(void) {
+    gui_transfer_queue_t q;
+    gui_transfer_queue_init(&q);
+    CHECK(q.count == 0u, "queue initialized empty");
+
+    /* Fail-closed đầu vào không hợp lệ */
+    CHECK(gui_transfer_queue_add(&q, 0, true, false, "a.txt") == -1, "req_id 0 rejected");
+    CHECK(gui_transfer_queue_add(&q, 100, true, false, "") == -1, "empty name rejected");
+    CHECK(gui_transfer_queue_add(&q, 100, true, false, NULL) == -1, "NULL name rejected");
+    CHECK(q.count == 0u, "count remains 0 on invalid add");
+
+    /* Upload 1 file + progress clamping + hoàn tất 200 OK */
+    int idx0 = gui_transfer_queue_add(&q, 101, true, false, "slide.pptx");
+    CHECK(idx0 == 0, "first item at index 0");
+    CHECK(q.count == 1u, "count is 1");
+    CHECK(q.items[0].active && !q.items[0].done && q.items[0].percent == 0,
+          "new item active at 0%");
+
+    CHECK(gui_transfer_queue_on_progress(&q, 101, 62, 6200, 10000) == 0, "progress 62%");
+    CHECK(q.items[0].percent == 62, "percent updated to 62");
+    CHECK(strstr(q.items[0].status_text, "Đang truyền") != NULL,
+          "status_text reflects active transfer");
+
+    CHECK(gui_transfer_queue_on_progress(&q, 101, -5, 0, 10000) == 0, "negative pct clamped");
+    CHECK(q.items[0].percent == 0, "clamped to 0");
+    CHECK(gui_transfer_queue_on_progress(&q, 101, 150, 10000, 10000) == 0, "over 100% clamped");
+    CHECK(q.items[0].percent == 100, "clamped to 100");
+
+    CHECK(gui_transfer_queue_on_result(&q, 101, FSP_STATUS_OK, NULL, 0) == 0, "result OK");
+    CHECK(!q.items[0].active && q.items[0].done && !q.items[0].failed, "item marked succeeded");
+    CHECK(q.items[0].percent == 100, "percent 100 on success");
+    CHECK(strcmp(q.items[0].status_text, "Thành công") == 0, "exact success status");
+
+    /* Download thư mục có skipped > 0 */
+    int idx1 = gui_transfer_queue_add(&q, 102, false, true, "Docs");
+    CHECK(idx1 == 1, "second item at index 1");
+    CHECK(gui_transfer_queue_on_result(&q, 102, FSP_STATUS_OK, NULL, 2) == 1, "folder result OK");
+    CHECK(q.items[1].done && !q.items[1].failed && q.items[1].percent == 100, "folder marked done");
+    CHECK(strstr(q.items[1].status_text, "2") != NULL, "skipped count shown in status");
+
+    /* Download lỗi 403 -> failed + thông điệp tiếng Việt (NFR-F2) */
+    int idx2 = gui_transfer_queue_add(&q, 103, false, false, "secret.txt");
+    CHECK(idx2 == 2, "third item at index 2");
+    CHECK(gui_transfer_queue_on_result(&q, 103, FSP_STATUS_FORBIDDEN, "Denied", 0) == 2,
+          "403 result recorded");
+    CHECK(q.items[2].done && q.items[2].failed, "item marked failed");
+    CHECK(strstr(q.items[2].status_text, "403") != NULL, "403 code in status_text");
+
+    /* req_id lạ trả -1 */
+    CHECK(gui_transfer_queue_on_progress(&q, 9999, 10, 10, 100) == -1,
+          "unknown req_id progress returns -1");
+    CHECK(gui_transfer_queue_on_result(&q, 9999, FSP_STATUS_OK, NULL, 0) == -1,
+          "unknown req_id result returns -1");
+    return 0;
+}
+
+/* @covers: UC08, UC09, NFR-F4 */
+static int test_transfer_queue_capacity_and_eviction(void) {
+    gui_transfer_queue_t q;
+    gui_transfer_queue_init(&q);
+
+    for (size_t i = 0; i < GUI_QUEUE_MAX; ++i) {
+        char name[32];
+        snprintf(name, sizeof(name), "file_%zu.bin", i + 1);
+        int idx = gui_transfer_queue_add(&q, (uint64_t)(i + 1), true, false, name);
+        CHECK(idx == (int)i, "sequential add succeeds up to GUI_QUEUE_MAX");
+    }
+    CHECK(q.count == GUI_QUEUE_MAX, "queue full");
+
+    /* Toàn bộ đang active -> từ chối fail-closed */
+    CHECK(gui_transfer_queue_add(&q, 65, true, false, "overflow.bin") == -1,
+          "full active queue rejects new item");
+    CHECK(q.count == GUI_QUEUE_MAX, "count unchanged on rejection");
+
+    /* Đánh dấu mục 1 hoàn tất -> thêm mục 65 phải đẩy mục 1 ra */
+    CHECK(gui_transfer_queue_on_result(&q, 1, FSP_STATUS_OK, NULL, 0) == 0, "complete item 1");
+    int idx_new = gui_transfer_queue_add(&q, 65, true, false, "next.bin");
+    CHECK(idx_new == (int)(GUI_QUEUE_MAX - 1), "evicted completed item and appended at tail");
+    CHECK(q.count == GUI_QUEUE_MAX, "count stays GUI_QUEUE_MAX");
+    CHECK(q.items[GUI_QUEUE_MAX - 1].req_id == 65, "tail item has req_id 65");
+    return 0;
+}
+
+/* @covers: UC13, FR-7.6 */
+static int test_perm_dialog_bit_mapping_and_level(void) {
+    uint16_t bits =
+        gui_perm_bits_from_flags(true, true, false, true, false, false, false, false, true);
+    CHECK(bits == 0641u, "flags -> 0641");
+
+    char oct[8];
+    gui_perm_format_octal(bits, oct);
+    CHECK(strcmp(oct, "0641") == 0, "octal 0641");
+
+    gui_perm_format_octal(01755u, oct);
+    CHECK(strcmp(oct, "0755") == 0, "high bits masked to 0755");
+
+    bool ow_r, ow_w, ow_s, gr_r, gr_w, gr_s, ot_r, ot_w, ot_s;
+    gui_perm_flags_from_bits(bits, &ow_r, &ow_w, &ow_s, &gr_r, &gr_w, &gr_s, &ot_r, &ot_w, &ot_s);
+    CHECK(ow_r && ow_w && !ow_s, "owner flags roundtrip");
+    CHECK(gr_r && !gr_w && !gr_s, "group flags roundtrip");
+    CHECK(!ot_r && !ot_w && ot_s, "other flags roundtrip");
+
+    /* NULL pointer tolerance */
+    gui_perm_flags_from_bits(0700u, &ow_r, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(ow_r, "owner read decoded with NULL siblings");
+
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_PRIVATE), "PRIVATE") == 0, "PRIVATE str");
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_SHARED), "SHARED") == 0, "SHARED str");
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_PUBLIC), "PUBLIC") == 0, "PUBLIC str");
+    CHECK(strcmp(gui_perm_level_to_str(99), "PRIVATE") == 0, "unknown level defaults PRIVATE");
+    return 0;
+}
+
+/* @covers: UC12, FR-7.5 */
+static int test_search_input_normalization(void) {
+    char kw[128];
+    char ext[32];
+
+    CHECK(gui_search_normalize_input("  baocao  ", "  pdf  ", kw, sizeof(kw), ext, sizeof(ext)),
+          "trim spaces and add dot prefix");
+    CHECK(strcmp(kw, "baocao") == 0 && strcmp(ext, ".pdf") == 0, "baocao + .pdf");
+
+    CHECK(gui_search_normalize_input("slide", ".pptx", kw, sizeof(kw), ext, sizeof(ext)),
+          "keep existing dot prefix");
+    CHECK(strcmp(kw, "slide") == 0 && strcmp(ext, ".pptx") == 0, "slide + .pptx");
+
+    CHECK(gui_search_normalize_input("report", "", kw, sizeof(kw), ext, sizeof(ext)),
+          "keyword only allowed");
+    CHECK(strcmp(kw, "report") == 0 && strcmp(ext, "") == 0, "report + empty ext");
+
+    CHECK(gui_search_normalize_input("", "txt", kw, sizeof(kw), ext, sizeof(ext)),
+          "ext only allowed");
+    CHECK(strcmp(kw, "") == 0 && strcmp(ext, ".txt") == 0, "empty kw + .txt");
+
+    CHECK(!gui_search_normalize_input("   ", " . ", kw, sizeof(kw), ext, sizeof(ext)),
+          "empty kw and dot-only ext rejected fail-closed");
+    CHECK(!gui_search_normalize_input(NULL, NULL, kw, sizeof(kw), ext, sizeof(ext)),
+          "NULL inputs rejected fail-closed");
+    return 0;
+}
+
+int main(void) {
+    int passed = 0;
+    RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
+    RUN_TEST(test_path_parent_join_basename, passed);
+    RUN_TEST(test_format_size_perm_and_level, passed);
+    RUN_TEST(test_error_vietnamese_and_log_line, passed);
+    RUN_TEST(test_main_state_busy_and_event_transitions, passed);
+    RUN_TEST(test_transfer_queue_lifecycle_and_errors, passed);
+    RUN_TEST(test_transfer_queue_capacity_and_eviction, passed);
+    RUN_TEST(test_perm_dialog_bit_mapping_and_level, passed);
+    RUN_TEST(test_search_input_normalization, passed);
+    printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
+    return 0;
+}

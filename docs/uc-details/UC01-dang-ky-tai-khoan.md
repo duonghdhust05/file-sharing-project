@@ -25,12 +25,12 @@
 - Kiểm tra hợp lệ `username` .3–32 ký tự `[A-Za-z0-9_]`) và `password` .6–128 ký tự).
 - Chống trùng `username` với mã lỗi `409 Conflict` .`FSP_STATUS_CONFLICT`).
 - Tài khoản đăng ký **đầu tiên** trên server tự động mang mã user = `1` .vai trò Quản trị viên / `Admin`).
-- Tự động tạo thư mục `/home/<username>` và bản ghi quyền mặc định .`owner` = user mới, `perm = 0755`, `level = PRIVATE`) trong `data/permissions.json`.
+- Tự động tạo thư mục `/home/<username>` và bản ghi quyền mặc định .`owner` = user mới, `perm = 0755`, `level = PRIVATE`) trong `storage/permissions.json`.
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
 - **Upstream:** Kết nối TCP thành công tới server .cổng mặc định `8088`).
 - **Downstream:** Tạo điều kiện tiên quyết cho `UC02` .Đăng nhập), `UC04`–`UC06` .duyệt/tạo thư mục trong `/home/<username>`) và `UC13` .chia sẻ tài nguyên).
-- **Concurrency:** Nhiều khách hàng đăng ký cùng lúc cùng một `username` được tuần tự hóa bằng `pthread_mutex_t` bảo vệ bảng user và `data/users.json`.
+- **Concurrency:** Nhiều khách hàng đăng ký cùng lúc cùng một `username` được tuần tự hóa bằng `pthread_mutex_t` bảo vệ bảng user và `storage/users.json`.
 
 ---
 
@@ -55,9 +55,9 @@
 
 #### 4. Điều kiện Hậu nghiệm
 - **Success Guarantees:**
-  - Bản ghi người dùng `{username, salt, hash, group}` được lưu bền vững vào `data/users.json` .mặc định `group = user_id`).
+  - Bản ghi người dùng `{username, salt, hash, group}` được lưu bền vững vào `storage/users.json` .mặc định `group = user_id`).
   - Thư mục thật `./storage/server_root/home/<username>` tồn tại trên đĩa.
-  - Bản ghi quyền của `/home/<username>` .`owner` = user mới, `perm = 0755`, `level = PRIVATE`) được lưu trong `data/permissions.json`.
+  - Bản ghi quyền của `/home/<username>` .`owner` = user mới, `perm = 0755`, `level = PRIVATE`) được lưu trong `storage/permissions.json`.
 - **Failure Guarantees .Fail-Closed):**
   - Nếu đăng ký thất bại .trùng tên, sai định dạng, lỗi tạo thư mục), không lưu user dở dang và không tạo bản ghi quyền rác.
 
@@ -91,8 +91,8 @@ stateDiagram-v2
   - Kiểm tra `username` .3–32 ký tự `[A-Za-z0-9_]`) và `password` .6–128 ký tự).
   - Khóa `user_mutex`, kiểm tra `username` chưa tồn tại.
   - Sinh `salt` ngẫu nhiên và tính `hash = SHA-256.salt + password)`.
-  - Gán `user_id` .tài khoản đầu tiên nhận `user_id = 1` là Admin), `group = user_id`, lưu vào `data/users.json`.
-- **Bước 5 .Server VFS & Perm):** Tạo `./storage/server_root/home/<username>`, ghi bản ghi quyền .`owner`, `group`, `perm = 0755`, `level = FSP_LEVEL_PRIVATE`) vào `data/permissions.json`.
+  - Gán `user_id` .tài khoản đầu tiên nhận `user_id = 1` là Admin), `group = user_id`, lưu vào `storage/users.json`.
+- **Bước 5 .Server VFS & Perm):** Tạo `./storage/server_root/home/<username>`, ghi bản ghi quyền .`owner`, `group`, `perm = 0755`, `level = FSP_LEVEL_PRIVATE`) vào `storage/permissions.json`.
 - **Bước 6 .Server Response):** Trả frame `FSP_MSG_EVENT_RESP` với `status = 200` .hoặc `201`).
 - **Bước 7 .Client UI):** Qua `g_idle_add.)`, luồng GTK hiển thị thông báo đăng ký thành công và cho phép người dùng đăng nhập .`UC02`).
 
@@ -129,7 +129,7 @@ sequenceDiagram
 
 #### 7. Các Luồng Thay thế Hợp lệ .Alternative Flows — AF)
 - **`AF-UC01-01` .Đăng ký tài khoản đầu tiên):**
-  - *Điều kiện:* Hệ thống chưa có tài khoản nào trong `data/users.json`.
+  - *Điều kiện:* Hệ thống chưa có tài khoản nào trong `storage/users.json`.
   - *Xử lý:* Server cấp `user_id = 1`, tài khoản này mang quyền **Quản trị viên .Admin)** .bỏ qua kiểm tra quyền ở Bước 1 thuật toán `can_access`).
 
 ---
@@ -178,7 +178,7 @@ sequenceDiagram
   { "status": 200, "message": "Register successful" }
   ```
   .Lỗi trùng tên: `status: 409`; lỗi định dạng: `status: 400`).
-- **Lưu trữ .`data/users.json`):** `{ "username", "salt", "hash", "group" }`.
+- **Lưu trữ .`storage/users.json`):** `{ "username", "salt", "hash", "group" }`.
 
 ---
 
@@ -189,7 +189,7 @@ sequenceDiagram
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- **Lưu trữ:** Cập nhật `data/users.json`, `data/permissions.json` và tạo thư mục `./storage/server_root/home/<username>`.
+- **Lưu trữ:** Cập nhật `storage/users.json`, `storage/permissions.json` và tạo thư mục `./storage/server_root/home/<username>`.
 - **Tích hợp:** Toàn bộ thao tác `permissions.json` đi qua module `fsp_perm.c` .M2).
 
 ```mermaid
@@ -218,7 +218,7 @@ erDiagram
 ---
 
 #### 13. Tiêu chí Nghiệm thu Có thể Kiểm chứng .Acceptance Criteria — AC)
-- **`AC-UC01-01`:** Given `username` hợp lệ chưa tồn tại; When gửi `AUTH_REGISTER`; Then nhận `200/201`, thư mục `./storage/server_root/home/<username>` được tạo với `perm = 0755`, `level = PRIVATE`, và `data/users.json` chỉ chứa `salt` + `hash` SHA-256.
+- **`AC-UC01-01`:** Given `username` hợp lệ chưa tồn tại; When gửi `AUTH_REGISTER`; Then nhận `200/201`, thư mục `./storage/server_root/home/<username>` được tạo với `perm = 0755`, `level = PRIVATE`, và `storage/users.json` chỉ chứa `salt` + `hash` SHA-256.
 - **`AC-UC01-02`:** Given `username` đã tồn tại; When gửi `AUTH_REGISTER` cùng `username` đó; Then server trả `409 Conflict`.
 - **`AC-UC01-03`:** Given `username` chứa `../` hoặc `password` < 6 ký tự; When gửi `AUTH_REGISTER`; Then server trả `400 Bad Request`.
 

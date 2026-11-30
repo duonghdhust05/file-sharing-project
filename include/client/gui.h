@@ -3,7 +3,7 @@
 
 /*
  * ============================================================================
- * FSP Desktop Client GUI (GTK 3) - M4.3+
+ * FSP Desktop Client GUI (GTK 3) - M4.3 -> M4.4
  * ============================================================================
  * Giao diện GTK 3 chạy trên main thread, giao tiếp bất đồng bộ với worker
  * client_net thông qua g_idle_add() (NFR-F1).
@@ -15,6 +15,7 @@
 
 #include "client/client_net.h"
 #include "client/gui_login_logic.h"
+#include "client/gui_main_logic.h"
 
 typedef enum {
     GUI_STATUS_INFO = 0,
@@ -37,16 +38,74 @@ typedef struct fsp_gui_app {
     GtkWidget *lbl_login_status;
     gui_login_state_t login_state;
 
-    /* Màn hình chính (khung tối thiểu cho M4.3, mở rộng 2 ngăn ở M4.4) */
+    /* Màn hình chính 2 ngăn & vùng nhật ký (M4.4 - SRS §6.2) */
     GtkWidget *main_window;
     GtkWidget *lbl_conn_info;
+    GtkWidget *btn_search; /* Dành cho M4.6 */
+    GtkWidget *btn_refresh;
     GtkWidget *btn_logout;
+    GtkWidget *txt_log;
+
+    /* Ngăn Local */
+    GtkWidget *entry_local_path;
+    GtkWidget *btn_local_up;
+    GtkWidget *tree_local;
+    GtkListStore *store_local;
+    GtkWidget *btn_upload;
+
+    /* Ngăn Remote */
+    GtkWidget *entry_remote_path;
+    GtkWidget *btn_remote_up;
+    GtkWidget *tree_remote;
+    GtkListStore *store_remote;
+    GtkWidget *btn_download;
+    GtkWidget *btn_mkdir;
+    GtkWidget *btn_rename;
+    GtkWidget *btn_delete;
+    GtkWidget *btn_perm; /* Dành cho M4.6 */
+
+    /* Bảng Hàng đợi truyền tải (M4.5 - NFR-F4) */
+    GtkWidget *tree_queue;
+    GtkListStore *store_queue;
+    gui_transfer_queue_t transfer_queue;
+
+    /* Hộp thoại Phân quyền (M4.6 - UC13) */
+    GtkWidget *perm_dialog;
+    GtkWidget *perm_lbl_path;
+    GtkWidget *perm_chk_ow_r;
+    GtkWidget *perm_chk_ow_w;
+    GtkWidget *perm_chk_ow_s;
+    GtkWidget *perm_chk_gr_r;
+    GtkWidget *perm_chk_gr_w;
+    GtkWidget *perm_chk_gr_s;
+    GtkWidget *perm_chk_ot_r;
+    GtkWidget *perm_chk_ot_w;
+    GtkWidget *perm_chk_ot_s;
+    GtkWidget *perm_rb_private;
+    GtkWidget *perm_rb_shared;
+    GtkWidget *perm_rb_public;
+    GtkWidget *perm_chk_recursive;
+    GtkWidget *perm_btn_save;
+    char perm_target_path[GUI_PATH_MAX];
+    uint64_t perm_get_req_id;
+    uint64_t perm_set_req_id;
+
+    /* Hộp thoại Tìm kiếm (M4.6 - UC12) */
+    GtkWidget *search_dialog;
+    GtkWidget *search_entry_kw;
+    GtkWidget *search_entry_ext;
+    GtkWidget *search_btn_find;
+    GtkWidget *search_btn_download;
+    GtkWidget *search_tree;
+    GtkListStore *search_store;
+    uint64_t search_req_id;
+
+    gui_main_state_t main_state;
     uint64_t logout_req_id;
 
     char connected_host[GUI_HOST_MAX];
     uint16_t connected_port;
     char current_user[GUI_USER_MAX];
-    char remote_cwd[512];
 } fsp_gui_app_t;
 
 /** Khởi tạo cửa sổ Đăng nhập / Đăng ký (M4.3). */
@@ -64,14 +123,28 @@ void gui_login_set_status(fsp_gui_app_t *app, const char *msg, gui_status_kind_t
 /** Xử lý sự kiện mạng từ worker trên main thread GTK cho màn hình Đăng nhập. */
 void gui_login_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev);
 
-/** Khởi tạo cửa sổ chính sau đăng nhập (khung chờ M4.4). */
+/** Khởi tạo cửa sổ chính 2 ngăn sau đăng nhập (M4.4). */
 void gui_main_create(fsp_gui_app_t *app);
 
-/** Cập nhật thông tin phiên và hiển thị cửa sổ chính khi đăng nhập thành công. */
+/** Cập nhật thông tin phiên, nạp Local/Remote và hiển thị cửa sổ chính khi đăng nhập thành công. */
 void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char *host,
                            uint16_t port, const char *cwd);
 
 /** Xử lý sự kiện mạng từ worker trên main thread GTK cho cửa sổ chính. */
 void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev);
+
+/** Yêu cầu làm mới danh sách thư mục Remote hiện tại. */
+void gui_main_request_remote_list(fsp_gui_app_t *app);
+
+/** Bắt đầu tải một tệp hoặc thư mục từ Remote về local_cwd và đưa vào hàng đợi truyền tải. */
+void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool is_dir);
+
+/* ---- Hộp thoại Phân quyền & Tìm kiếm (M4.6) ---- */
+void gui_dialog_show_error(GtkWindow *parent, const char *title, const char *msg);
+void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path, const fsp_perm_info_t *info);
+void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialog_search_open(fsp_gui_app_t *app);
+void gui_dialog_search_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialogs_close_all(fsp_gui_app_t *app);
 
 #endif /* FSP_GUI_H */

@@ -24,7 +24,7 @@
 - `PERM_GET`: Đọc chủ sở hữu, nhóm, 9 bit quyền .`r=4, w=2, s=1`), mức chia sẻ và `share_list` .hiển thị theo `username`).
 - `PERM_SET`: Cập nhật `perm`, `level`, thêm/xóa `username` trong `share_list` .yêu cầu vượt qua `can_access...., SHARE)`).
 - Hỗ trợ tùy chọn **đệ quy .`recursive`)** trên thư mục để áp dụng quyền/chia sẻ cho toàn bộ nội dung bên trong trong 1 thao tác .FR-6.4).
-- Lưu bền vững vào `data/permissions.json` .FR-6.5).
+- Lưu bền vững vào `storage/permissions.json` .FR-6.5).
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
 - **Upstream:** Phiên đăng nhập .`UC02`), bản ghi quyền được tạo từ `UC01`, `UC06`, `UC08`, `UC10`.
@@ -79,7 +79,7 @@ flowchart TD
 
 #### 4. Điều kiện Hậu nghiệm
 - **Success Guarantees:**
-  - `perm`, `level`, `share_list` mới được lưu bền vững vào `data/permissions.json` .tồn tại sau khi restart server — FR-6.5).
+  - `perm`, `level`, `share_list` mới được lưu bền vững vào `storage/permissions.json` .tồn tại sau khi restart server — FR-6.5).
   - Nếu `recursive = true` trên thư mục, toàn bộ thư mục con và file bên trong được cập nhật đồng bộ .FR-6.4).
   - Ngăn Remote cập nhật cột Quyền và Mức chia sẻ.
 - **Failure Guarantees:** Không lưu thay đổi dở dang nếu thiếu quyền hoặc có `username` không tồn tại.
@@ -96,7 +96,7 @@ stateDiagram-v2
     SET_PERM --> REJECT_403: Không có quyền SHARE / Ngoài sandbox
     SET_PERM --> REJECT_404: Path hoặc username trong share_list không tồn tại
     SET_PERM --> SAVING: Khóa perm_mutex, cập nhật .+ đệ quy nếu chọn)
-    SAVING --> [*]: Lưu data/permissions.json -> Trả 200 OK
+    SAVING --> [*]: Lưu storage/permissions.json -> Trả 200 OK
 ```
 
 ---
@@ -108,7 +108,7 @@ stateDiagram-v2
 - **Bước 4 .Client UI):** Mở **Hộp thoại phân quyền** .SRS §6.3, FR-7.6) với ma trận `r`/`w`/`s`, radio `Riêng tư`/`Chia sẻ`/`Công khai`, danh sách `share_list` và checkbox *"Áp dụng cho toàn bộ bên trong thư mục"*.
 - **Bước 5 .Client Net):** Người dùng chỉnh sửa và bấm **[ Lưu ]** → client gửi `PERM_SET` kèm `token`, `path`, `perm`, `level`, `share_list` .theo `username`) và `recursive`.
 - **Bước 6 .Server Check):** Xác thực `token`, kiểm tra `vfs_resolve`, kiểm tra `perm_can_access.user, path, FSP_ACCESS_SHARE)` và kiểm tra tất cả `username` trong `share_list` đều tồn tại.
-- **Bước 7 .Server Save):** Khóa mutex, cập nhật bản ghi quyền .và duyệt đệ quy các mục con trong thư mục nếu `recursive = true`), lưu xuống `data/permissions.json`.
+- **Bước 7 .Server Save):** Khóa mutex, cập nhật bản ghi quyền .và duyệt đệ quy các mục con trong thư mục nếu `recursive = true`), lưu xuống `storage/permissions.json`.
 - **Bước 8 .Server & Client):** Trả `200 OK`; client đóng hộp thoại và làm mới ngăn Remote .`UC04`).
 
 ```mermaid
@@ -162,7 +162,7 @@ sequenceDiagram
 | `BR-UC13-01` | Quyền 9 bit `r=4, w=2, s=1` .`s` thay cho `x` của Linux); `FSP_ACCESS_READ=1, WRITE=2, SHARE=4`. | **Hardcoded** .`FSPProtocol.h`) |
 | `BR-UC13-02` | `level = PRIVATE` chặn mọi truy cập từ người khác, bỏ qua bit Nhóm/Người khác .Bước 3 `can_access`). | **Hardcoded** |
 | `BR-UC13-03` | Giao diện nhập theo `username`, server ánh xạ và lưu theo mã user .SRS §4 FR-6). | **Hardcoded** |
-| `BR-UC13-04` | Dữ liệu quyền lưu bền vững tại `data/permissions.json` .FR-6.5). | **Hardcoded** |
+| `BR-UC13-04` | Dữ liệu quyền lưu bền vững tại `storage/permissions.json` .FR-6.5). | **Hardcoded** |
 
 ##### 9.2. Ràng buộc Phi chức năng áp dụng .NFR Integration)
 | Mã NFR | Mức | Hiện thực & Mục tiêu cụ thể trong UC13 | Cách kiểm chứng |
@@ -188,7 +188,7 @@ sequenceDiagram
     "recursive": true
   }
   ```
-- **Lưu trữ .`data/permissions.json`):** `{ path, owner, group, perm, level, share_list }`.
+- **Lưu trữ .`storage/permissions.json`):** `{ path, owner, group, perm, level, share_list }`.
 
 ```mermaid
 erDiagram
@@ -222,7 +222,7 @@ erDiagram
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Đồng bộ `data/permissions.json` dưới khóa mutex; đọc danh sách user từ `fsp_user.c` để ánh xạ `username` ↔ `user_id`.
+- Đồng bộ `storage/permissions.json` dưới khóa mutex; đọc danh sách user từ `fsp_user.c` để ánh xạ `username` ↔ `user_id`.
 
 ---
 

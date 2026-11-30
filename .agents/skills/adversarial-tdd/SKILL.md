@@ -25,6 +25,7 @@ Read [c11-probes.md](./references/c11-probes.md) for the full 6-Probe matrix, 4-
    ```
    matching `docs/uc-details/UC-CHECKLIST.md` and `docs/uc-details/NFR-CHECKLIST.md`.
 6. **Test Immutability Lock:** Once RED tests are approved at Gate 1, NEVER weaken assertions, remove cases, or bypass failures during implementation. If a test spec itself is wrong, stop and ask for approval to update it.
+7. **GUI State-Machine Completeness (M4):** Every Sans-IO GUI logic test must cover all 3 branches: (a) success + state/cwd update, (b) business errors (`403`/`404`/`409`) distinct from `401` session expiration, and (c) mismatched `req_id` or `CLIENT_EV_PROGRESS` events must not unlock `busy` flags.
 
 ## 3. Gate 1 — Spec & RED Execution
 
@@ -43,3 +44,4 @@ Read [c11-probes.md](./references/c11-probes.md) for the full 6-Probe matrix, 4-
 
 1. Keep test assertions intact; implement clean C11 code in `src/` with `goto cleanup` error paths and fixed 64 KB transfer buffers.
 2. Verify 100% PASS across **Debug (ASan + UBSan)** and **TSan** builds (see `preflight-audit` skill).
+3. **Sequential File Edits:** Never issue parallel `edit_file` calls targeting the same source file (especially on Windows/WSL2 `/mnt/c`); apply edits to the same file sequentially to prevent duplicate blocks.

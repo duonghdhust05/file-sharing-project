@@ -1,0 +1,168 @@
+#ifndef FSP_GUI_MAIN_LOGIC_H
+#define FSP_GUI_MAIN_LOGIC_H
+
+/*
+ * ============================================================================
+ * FSP Client Main Window 2-Pane & Log Sans-IO Logic (M4.4)
+ * ============================================================================
+ * Tách logic duyệt thư mục cục bộ (opendir/readdir/stat), xử lý đường dẫn,
+ * định dạng hiển thị, nhật ký kiểu FileZilla và trạng thái bận/lỗi tiếng Việt
+ * khỏi widget GTK 3 để kiểm thử headless 100% dưới ASan+UBSan và TSan.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "client/client_net.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define GUI_PATH_MAX 512
+#define GUI_NAME_MAX 256
+#define GUI_QUEUE_MAX 64
+
+typedef struct {
+    uint64_t req_id;
+    bool active;
+    bool is_upload;
+    bool is_dir;
+    bool done;
+    bool failed;
+    int percent;
+    char name[GUI_NAME_MAX];
+    char status_text[128];
+} gui_transfer_item_t;
+
+typedef struct {
+    gui_transfer_item_t items[GUI_QUEUE_MAX];
+    size_t count;
+} gui_transfer_queue_t;
+
+typedef struct {
+    char name[GUI_NAME_MAX];
+    bool is_dir;
+    uint64_t size;
+} gui_local_entry_t;
+
+typedef struct {
+    bool nav_busy;
+    bool op_busy;
+    uint64_t list_req_id;
+    uint64_t cd_req_id;
+    uint64_t op_req_id;
+    char local_cwd[GUI_PATH_MAX];
+    char remote_cwd[GUI_PATH_MAX];
+} gui_main_state_t;
+
+typedef enum {
+    GUI_MAIN_EV_NONE = 0,
+    GUI_MAIN_EV_SESSION_EXPIRED,
+    GUI_MAIN_EV_REMOTE_LIST_OK,
+    GUI_MAIN_EV_REMOTE_CD_OK,
+    GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+    GUI_MAIN_EV_OP_OK_REFRESH_LOCAL,
+    GUI_MAIN_EV_ERROR
+} gui_main_outcome_t;
+
+/** Khởi tạo trạng thái màn hình chính (không bận, local_cwd & remote_cwd hợp lệ). */
+void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char *remote_cwd);
+
+/**
+ * Đánh dấu bắt đầu thao tác điều hướng Remote (LIST/CD) để khóa nút chống bấm lặp (NFR-F3).
+ * @return true nếu chấp nhận, false nếu đang bận hoặc req_id == 0.
+ */
+bool gui_main_begin_nav(gui_main_state_t *st, client_cmd_type_t cmd_type, uint64_t req_id);
+
+/**
+ * Đánh dấu bắt đầu thao tác tệp/thư mục (MKDIR/RENAME/DELETE/UPLOAD/DOWNLOAD).
+ * @return true nếu chấp nhận, false nếu đang bận hoặc req_id == 0.
+ */
+bool gui_main_begin_op(gui_main_state_t *st, uint64_t req_id);
+
+/**
+ * Xử lý sự kiện CLIENT_EV_RESULT từ client_net cho màn hình chính M4.4.
+ * Tự mở khóa trạng thái bận tương ứng, phát hiện 401 hết phiên và định dạng thông điệp lỗi.
+ */
+gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_event_t *ev,
+                                         char *out_err, size_t out_err_size);
+
+/**
+ * Liệt kê thư mục cục bộ bằng opendir/readdir/stat (bỏ qua "." và "..").
+ * Sắp xếp thư mục lên trước, sau đó theo thứ tự tên tăng dần không phân biệt hoa thường.
+ * @return 0 nếu thành công, -1 nếu đường dẫn không hợp lệ hoặc không mở được thư mục.
+ */
+int gui_local_list_dir(const char *dir_path, gui_local_entry_t *out, size_t max_out,
+                       size_t *out_count);
+
+/** Lấy thư mục cha của path ("/a/b" -> "/a", "/a" -> "/", "/" -> "/"). */
+void gui_path_parent(const char *path, char *out, size_t out_size);
+
+/** Nối base và name thành đường dẫn chuẩn không dư dấu '/'. */
+void gui_path_join(const char *base, const char *name, char *out, size_t out_size);
+
+/** Lấy tên thành phần cuối của path ("/a/b.txt" -> "b.txt", "/" -> "/"). */
+void gui_path_basename(const char *path, char *out, size_t out_size);
+
+/** Định dạng kích thước hiển thị ("--" cho thư mục, "B", "KB", "MB", "GB"). */
+void gui_format_size(bool is_dir, uint64_t size, char *out, size_t out_size);
+
+/** Định dạng 9 bit quyền (0..0777) thành chuỗi 9 ký tự (VD "rwsr-sr-s"). */
+void gui_format_perm_str(uint16_t perm_bits, char out[10]);
+
+/** Chuyển fsp_sharing_level_t sang nhãn ngắn 3 ký tự ("PRV", "SHR", "PUB"). */
+const char *gui_format_sharing_level(int level);
+
+/** Định dạng thông báo lỗi tiếng Việt rõ nghĩa cho các lệnh màn hình chính (NFR-F2). */
+void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                           char *out_msg, size_t out_size);
+
+/** Định dạng một dòng nhật ký lệnh kiểu FileZilla (NFR-F4). */
+void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_size);
+
+/** Khởi tạo hàng đợi truyền tải rỗng (M4.5 - NFR-F4). */
+void gui_transfer_queue_init(gui_transfer_queue_t *q);
+
+/**
+ * Thêm một mục truyền tải mới vào hàng đợi (nếu đầy GUI_QUEUE_MAX sẽ đẩy mục cũ nhất đã xong).
+ * @return Chỉ số phần tử vừa thêm, hoặc -1 nếu tham số lỗi hoặc cả hàng đợi đều đang chạy.
+ */
+int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
+                           const char *name);
+
+/** Cập nhật % tiến trình cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
+int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                   size_t bytes_done, size_t bytes_total);
+
+/** Cập nhật kết quả hoàn thành/lỗi cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
+int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                 const char *server_msg, size_t skipped);
+
+/** Đóng gói 9 cờ r/w/s của Owner/Group/Others thành perm_bits (0..0777) (M4.6 - UC13). */
+uint16_t gui_perm_bits_from_flags(bool ow_r, bool ow_w, bool ow_s, bool gr_r, bool gr_w, bool gr_s,
+                                  bool ot_r, bool ot_w, bool ot_s);
+
+/** Giải mã perm_bits thành 9 cờ r/w/s của Owner/Group/Others (cho phép con trỏ NULL). */
+void gui_perm_flags_from_bits(uint16_t perm_bits, bool *ow_r, bool *ow_w, bool *ow_s, bool *gr_r,
+                              bool *gr_w, bool *gr_s, bool *ot_r, bool *ot_w, bool *ot_s);
+
+/** Định dạng perm_bits (đã lọc mask 0777) thành chuỗi bát phân 4 ký tự (VD "0644"). */
+void gui_perm_format_octal(uint16_t perm_bits, char out[8]);
+
+/** Chuyển fsp_sharing_level_t sang chuỗi giao thức ("PRIVATE", "SHARED", "PUBLIC"). */
+const char *gui_perm_level_to_str(int level);
+
+/**
+ * Chuẩn hóa đầu vào tìm kiếm (cắt khoảng trắng, thêm tiền tố '.' cho ext nếu thiếu) (M4.6 - UC12).
+ * @return true nếu có ít nhất keyword hoặc ext hợp lệ; false nếu cả 2 rỗng.
+ */
+bool gui_search_normalize_input(const char *raw_kw, const char *raw_ext, char *out_kw,
+                                size_t out_kw_size, char *out_ext, size_t out_ext_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FSP_GUI_MAIN_LOGIC_H */
