@@ -103,9 +103,9 @@
 > **Trọng tâm:** Tầng `fsp_client_api`, CLI client (`NFR-H2`), Desktop GUI GTK 3 (2 ngăn kiểu FileZilla, `pthread` + `g_idle_add()` không treo — `NFR-F1`), hộp thoại Quyền & Tìm kiếm, tích hợp & kiểm thử E2E.
 
 * **Tập tin chịu trách nhiệm:**
-  * Header: `include/client/fsp_client_api.h`, `include/client/fsp_cli.h`, `include/client/client_net.h`, `include/client/gui_login_logic.h`, `include/client/gui.h`
-  * Source: `src/client_api/fsp_client_api.c`, `src/client_cli/cli_cmd.c`, `src/client_cli/cli_main.c`, `src/client_net.c`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_dialogs.c`
-  * Test: `tests/test_client_api.c`, `tests/test_client_cli.c`, `tests/test_client_net.c`, `tests/test_gui_login.c`, `tests/test_concurrency.c`, kịch bản E2E qua CLI
+  * Header: `include/client/fsp_client_api.h`, `include/client/fsp_cli.h`, `include/client/client_net.h`, `include/client/gui_login_logic.h`, `include/client/gui_main_logic.h`, `include/client/gui.h`
+  * Source: `src/client_api/fsp_client_api.c`, `src/client_cli/cli_cmd.c`, `src/client_cli/cli_main.c`, `src/client_net.c`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_main_logic.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_dialogs.c`
+  * Test: `tests/test_client_api.c`, `tests/test_client_cli.c`, `tests/test_client_net.c`, `tests/test_gui_login.c`, `tests/test_gui_main.c`, `tests/test_concurrency.c`, kịch bản E2E qua CLI
 * **Checklist Nhiệm vụ Chi tiết:**
   - [x] **M4.0**: Quản trị tài liệu dự án (`SRS.md` v3.1, `SDD.md` v2.1, `WBS.md` v2.1, `UC-CHECKLIST.md`, `NFR-CHECKLIST.md`, 13 đặc tả `uc-details/` v1.0, `LEARNING-ROADMAP.md`, `AGENTS.md`), cấu hình CI/CD (`ci.yml` có `ASan+UBSan` & `TSan`).
   - [x] **M4.0b**: Hoàn thiện Client SDK (`src/client_api/fsp_client_api.c`, đã scaffold ở `df70bf5`):
@@ -116,7 +116,8 @@
     - Đã hoàn thành `include/client/client_net.h` & `src/client_net.c` (hàng đợi FIFO + worker `pthread` + progress throttling `%` + callback seam cho GTK `g_idle_add()`), kèm bộ test 3 tầng `tests/test_client_net.c` sạch Release/ASan+UBSan/TSan.
   - [x] **M4.3**: Màn hình Đăng nhập & Đăng ký GTK (`gui_login.c`): khóa nút khi chờ phản hồi (`NFR-F3`), thông báo lỗi tiếng Việt rõ nghĩa (`NFR-F2`):
     - Đã hoàn thành `include/client/gui.h`, `include/client/gui_login_logic.h`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_main.c` (`g_idle_add()` + khung phiên tối thiểu cho M4.4), build có điều kiện `fsp_client_gui` (GTK 3) trong `CMakeLists.txt` và bộ test headless `tests/test_gui_login.c` (`FSP_M4_GUI_Login`) sạch Release/ASan+UBSan/TSan.
-  - [ ] **M4.4**: Màn hình chính 2 ngăn (`gui_main.c`): Local (`opendir`/`readdir`), Remote (tên, kích thước, quyền, mức), thanh địa chỉ, `[↑]`, Upload/Download, vùng nhật ký (`NFR-F4`).
+  - [x] **M4.4**: Màn hình chính 2 ngăn (`gui_main.c`): Local (`opendir`/`readdir`), Remote (tên, kích thước, quyền, mức), thanh địa chỉ, `[↑]`, Upload/Download, vùng nhật ký (`NFR-F4`):
+    - Đã hoàn thành `include/client/gui_main_logic.h`, `src/client_gui/gui_main_logic.c`, cập nhật `include/client/gui.h` & `src/client_gui/gui_main.c` (`GtkPaned` 2 ngăn Local/Remote, vùng `NHẬT KÝ LỆNH`, nút `[Làm mới]`/`[Upload →]`/`[← Download]`/`[Thư mục mới]`/`[Đổi tên]`/`[Xóa]`, khóa chống bấm lặp `NFR-F3`, thông báo lỗi tiếng Việt `NFR-F2`, tự đăng xuất khi `401`), biên dịch sạch `fsp_client_gui` (GTK 3) và bộ test headless `tests/test_gui_main.c` (`FSP_M4_GUI_Main`) đạt 10/10 CTest PASS trên Release/ASan+UBSan/TSan.
   - [ ] **M4.5**: Bảng Hàng đợi truyền tải (`GtkCellRendererProgress` cập nhật `%` theo chunk 64 KB — `NFR-F4`).
   - [ ] **M4.6**: Hộp thoại Phân quyền (`r/w/s`, mức chia sẻ, `share_list`, checkbox đệ quy) & Hộp thoại Tìm kiếm (từ khóa, đuôi file, nút Download trực tiếp — `UC12`).
   - [ ] **M4.7**: Viết test đa luồng Probe 6 (`tests/test_concurrency.c`: ≥ 5 client đồng thời — `NFR-C1`) sạch dưới `ASan+UBSan` (headless, không ép ASan lên `libgtk3` — `NFR-G1`) & `TSan` (`NFR-C3`), gắn `@covers` và chạy kịch bản demo E2E SRS §3.4.

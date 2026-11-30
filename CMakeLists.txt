@@ -73,6 +73,13 @@ add_library(fsp_gui_login_logic STATIC
 target_include_directories(fsp_gui_login_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fsp_gui_login_logic PUBLIC fsp_client_net)
 
+# Logic màn hình chính 2 ngăn & nhật ký tách khỏi GTK 3 để test headless (M4.4)
+add_library(fsp_gui_main_logic STATIC
+    src/client_gui/gui_main_logic.c
+)
+target_include_directories(fsp_gui_main_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fsp_gui_main_logic PUBLIC fsp_client_net)
+
 # Client GUI GTK 3 (M4.3+): build có điều kiện khi hệ thống có pkg-config + gtk+-3.0 (không ép lên CI headless)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
@@ -84,7 +91,7 @@ if(GTK3_FOUND)
         src/client_gui/gui_login.c
     )
     target_include_directories(fsp_client_gui SYSTEM PRIVATE ${GTK3_INCLUDE_DIRS})
-    target_link_libraries(fsp_client_gui PRIVATE fsp_gui_login_logic ${GTK3_LIBRARIES})
+    target_link_libraries(fsp_client_gui PRIVATE fsp_gui_login_logic fsp_gui_main_logic ${GTK3_LIBRARIES})
     target_compile_options(fsp_client_gui PRIVATE ${GTK3_CFLAGS_OTHER})
 endif()
 
@@ -133,3 +140,8 @@ add_executable(fsp_test_gui_login tests/test_gui_login.c)
 target_link_libraries(fsp_test_gui_login PRIVATE fsp_gui_login_logic fsp_server_core)
 add_test(NAME FSP_M4_GUI_Login COMMAND fsp_test_gui_login)
 set_tests_properties(FSP_M4_GUI_Login PROPERTIES TIMEOUT 60)
+
+add_executable(fsp_test_gui_main tests/test_gui_main.c)
+target_link_libraries(fsp_test_gui_main PRIVATE fsp_gui_main_logic)
+add_test(NAME FSP_M4_GUI_Main COMMAND fsp_test_gui_main)
+set_tests_properties(FSP_M4_GUI_Main PROPERTIES TIMEOUT 60)

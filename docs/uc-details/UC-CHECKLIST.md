@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` tại `d493765` + WBS M4.3, 9/9 CTest PASS Release / ASan+UBSan / TSan; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3.1–M3.2 và chưa merge vào nhánh này)
+* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` sau WBS M4.4, 10/10 CTest PASS Release / ASan+UBSan / TSan + biên dịch sạch `fsp_client_gui` GTK 3; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3 và chưa merge vào nhánh này)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -19,10 +19,10 @@
 | **UC01** | [Đăng ký tài khoản](UC01-dang-ky-tai-khoan.md) | R1 | MUST | M2 (+M3) | [x] | [~] *(1)* | [x] | [x] | [x] | **Xong Client + Auth cơ bản** *(chờ tạo thư mục đĩa `/home/<user>`)* |
 | **UC02** | [Đăng nhập](UC02-dang-nhap.md) | R1 | MUST | M2 | [x] | [x] *(2)* | [x] | [x] | [x] | **Hoàn thành cơ bản** *(tùy chọn bổ sung `cwd` trong JSON login)* |
 | **UC03** | [Đăng xuất](UC03-dang-xuat.md) | R1 | MUST | M2 | [x] | [~] *(3)* | [x] | [x] | [x] | **Xong Client + Logout cơ bản** *(thiếu cleanup hook khi ngắt TCP đột ngột)* |
-| **UC04** | [Liệt kê nội dung thư mục (`ls`)](UC04-liet-ke-thu-muc.md) | R2 | MUST | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ merge M3 Server** *(đã có Client API, CLI `ls`, `client_net` & test wire)* |
-| **UC05** | [Đổi thư mục hiện tại (`cd`, `pwd`)](UC05-doi-thu-muc-hien-tai.md) | R2 | MUST | M3 | [x] | [ ] | [x] *(4)* | [~] | [~] | **Chờ merge M3 Server** *(đã có API `pwd`/`cd`, CLI `cd`/`pwd`, `client_net`)* |
-| **UC06** | [Tạo thư mục (`mkdir`)](UC06-tao-thu-muc.md) | R2 | MUST | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ merge M3 Server** *(đã có API `mkdir`, CLI `mkdir`, `client_net`)* |
-| **UC07** | [Xóa (`rm`) / Đổi tên (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ merge M3 Server** *(đã có API `delete`/`rename`, CLI `rm`/`mv`, `client_net`)* |
+| **UC04** | [Liệt kê nội dung thư mục (`ls`)](UC04-liet-ke-thu-muc.md) | R2 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ merge M3 Server** *(đã có Client API, CLI `ls`, `client_net` & GTK M4.4)* |
+| **UC05** | [Đổi thư mục hiện tại (`cd`, `pwd`)](UC05-doi-thu-muc-hien-tai.md) | R2 | MUST | M3 | [x] | [ ] | [x] *(4)* | [x] | [~] | **Chờ merge M3 Server** *(đã có API `pwd`/`cd`, CLI `cd`/`pwd`, `client_net` & GTK M4.4)* |
+| **UC06** | [Tạo thư mục (`mkdir`)](UC06-tao-thu-muc.md) | R2 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ merge M3 Server** *(đã có API `mkdir`, CLI `mkdir`, `client_net` & GTK M4.4)* |
+| **UC07** | [Xóa (`rm`) / Đổi tên (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ merge M3 Server** *(đã có API `delete`/`rename`, CLI `rm`/`mv`, `client_net` & GTK M4.4)* |
 | **UC08** | [Upload một file](UC08-upload-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có streaming 64 KB + CRC32 trên API/CLI/`client_net` & test wire)* |
 | **UC09** | [Download một file](UC09-download-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có streaming `.part` + CRC32 trên API/CLI/`client_net` & test wire)* |
 | **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có Manifest client API/CLI/`client_net` & test wire)* |
@@ -70,22 +70,22 @@
   - [x] Đặc tả chuẩn tại [UC04-liet-ke-thu-muc.md](UC04-liet-ke-thu-muc.md)
   - [ ] `vfs_resolve` + `vfs_list` (chặn sandbox `realpath()`, ẩn file `.part`, kiểm tra `READ` qua `fsp_can_access`) *(M3 đang làm trên nhánh riêng, chưa merge)*
   - [x] Client API `fsp_client_list` + CLI (`ls`) + `client_net` (`CMD_LIST`)
-  - [ ] Ngăn Remote GTK (`gui_main.c` — M4.4, `FR-7.2`)
+  - [x] Ngăn Remote GTK (`gui_main.c` — M4.4, `FR-7.2`)
 - **UC05 — Đổi thư mục hiện tại (`DIR_CHANGE`, `DIR_PWD` — MUST)**
   - [x] Đặc tả chuẩn tại [UC05-doi-thu-muc-hien-tai.md](UC05-doi-thu-muc-hien-tai.md)
   - [x] Client API `fsp_client_pwd` & `fsp_client_cd` + CLI (`cd`, `pwd`) + `client_net` (`CMD_CD`, `CMD_PWD`)
   - [ ] Server handler `DIR_CHANGE` & `DIR_PWD` + chặn `cd ../../..` (Probe 5) *(chờ merge M3)*
-  - [ ] Ô đường dẫn & nút `[↑]` trên GTK GUI (`gui_main.c` — M4.4)
+  - [x] Ô đường dẫn & nút `[↑]` trên GTK GUI (`gui_main.c` — M4.4)
 - **UC06 — Tạo thư mục (`DIR_MKDIR` — MUST)**
   - [x] Đặc tả chuẩn tại [UC06-tao-thu-muc.md](UC06-tao-thu-muc.md)
   - [x] Client API `fsp_client_mkdir` + CLI (`mkdir`) + `client_net` (`CMD_MKDIR`)
   - [ ] Server handler `DIR_MKDIR` (`WRITE` trên cha, `mkdir`, `fsp_perm_register` `0755` `PRIVATE`) *(chờ merge M3)*
-  - [ ] Nút `[Thư mục mới]` trên GTK GUI (`gui_main.c` — M4.4)
+  - [x] Nút `[Thư mục mới]` trên GTK GUI (`gui_main.c` — M4.4)
 - **UC07 — Xóa / Đổi tên (`FS_DELETE`, `FS_RENAME` — SHOULD)**
   - [x] Đặc tả chuẩn tại [UC07-xoa-doi-ten.md](UC07-xoa-doi-ten.md)
   - [x] Client API `fsp_client_delete` & `fsp_client_rename` + CLI (`rm`, `mv`) + `client_net` (`CMD_DELETE`, `CMD_RENAME`)
   - [ ] Server handler `FS_DELETE` (file / thư mục rỗng + `fsp_perm_remove`) & `FS_RENAME` (cùng thư mục + `fsp_perm_rename`) *(chờ merge M3)*
-  - [ ] Menu chuột phải / nút thao tác GTK GUI (`gui_main.c` — M4.4)
+  - [x] Nút thao tác `[Đổi tên]` / `[Xóa]` trên GTK GUI (`gui_main.c` — M4.4)
 
 ### Nhóm R3 — Upload / Download một file (`UC08`–`UC09`)
 - **UC08 — Upload một file (`FILE_UPLOAD_REQ`, `FILE_CHUNK`, `FILE_UPLOAD_FINISH` — MUST)**
