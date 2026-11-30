@@ -92,7 +92,7 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             fsp_dir_entry_t *entries = calloc(max_entries, sizeof(*entries));
             if (!entries) {
                 ev->status = -1;
-                snprintf(ev->message, sizeof(ev->message), "Khong du bo nho");
+                snprintf(ev->message, sizeof(ev->message), "Out of memory");
                 return;
             }
             size_t count = 0;
@@ -142,7 +142,7 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             fsp_search_entry_t *entries = calloc(max_entries, sizeof(*entries));
             if (!entries) {
                 ev->status = -1;
-                snprintf(ev->message, sizeof(ev->message), "Khong du bo nho");
+                snprintf(ev->message, sizeof(ev->message), "Out of memory");
                 return;
             }
             size_t count = 0;
@@ -172,7 +172,7 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             break;
         default:
             ev->status = -1;
-            snprintf(ev->message, sizeof(ev->message), "Lenh khong hop le");
+            snprintf(ev->message, sizeof(ev->message), "Invalid command");
             return;
     }
 

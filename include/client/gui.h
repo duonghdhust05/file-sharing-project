@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "client/client_net.h"
+#include "client/fsp_i18n.h"
 #include "client/gui_login_logic.h"
 #include "client/gui_main_logic.h"
 
@@ -26,9 +27,18 @@ typedef enum {
 typedef struct fsp_gui_app {
     client_net_t *net;
     bool closing;
+    fsp_lang_t lang;
+    bool syncing_lang_ui;
 
     /* Màn hình Đăng nhập / Đăng ký (M4.3 - SRS §6.1) */
     GtkWidget *login_window;
+    GtkWidget *login_lbl_title;
+    GtkWidget *login_lbl_host;
+    GtkWidget *login_lbl_port;
+    GtkWidget *login_lbl_user;
+    GtkWidget *login_lbl_pass;
+    GtkWidget *login_lbl_lang;
+    GtkWidget *login_combo_lang;
     GtkWidget *entry_host;
     GtkWidget *entry_port;
     GtkWidget *entry_user;
@@ -41,22 +51,33 @@ typedef struct fsp_gui_app {
     /* Màn hình chính 2 ngăn & vùng nhật ký (M4.4 - SRS §6.2) */
     GtkWidget *main_window;
     GtkWidget *lbl_conn_info;
+    GtkWidget *main_lbl_lang;
+    GtkWidget *main_combo_lang;
     GtkWidget *btn_search; /* Dành cho M4.6 */
     GtkWidget *btn_refresh;
     GtkWidget *btn_logout;
+    GtkWidget *log_frame;
     GtkWidget *txt_log;
 
     /* Ngăn Local */
+    GtkWidget *lbl_local;
     GtkWidget *entry_local_path;
     GtkWidget *btn_local_up;
     GtkWidget *tree_local;
+    GtkTreeViewColumn *local_col_name;
+    GtkTreeViewColumn *local_col_size;
     GtkListStore *store_local;
     GtkWidget *btn_upload;
 
     /* Ngăn Remote */
+    GtkWidget *lbl_remote;
     GtkWidget *entry_remote_path;
     GtkWidget *btn_remote_up;
     GtkWidget *tree_remote;
+    GtkTreeViewColumn *remote_col_name;
+    GtkTreeViewColumn *remote_col_size;
+    GtkTreeViewColumn *remote_col_perm;
+    GtkTreeViewColumn *remote_col_level;
     GtkListStore *store_remote;
     GtkWidget *btn_download;
     GtkWidget *btn_mkdir;
@@ -65,7 +86,12 @@ typedef struct fsp_gui_app {
     GtkWidget *btn_perm; /* Dành cho M4.6 */
 
     /* Bảng Hàng đợi truyền tải (M4.5 - NFR-F4) */
+    GtkWidget *queue_frame;
     GtkWidget *tree_queue;
+    GtkTreeViewColumn *queue_col_dir;
+    GtkTreeViewColumn *queue_col_name;
+    GtkTreeViewColumn *queue_col_progress;
+    GtkTreeViewColumn *queue_col_status;
     GtkListStore *store_queue;
     gui_transfer_queue_t transfer_queue;
 
@@ -156,5 +182,8 @@ void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev)
 void gui_dialog_search_open(fsp_gui_app_t *app);
 void gui_dialog_search_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
 void gui_dialogs_close_all(fsp_gui_app_t *app);
+
+/** Áp dụng ngôn ngữ hiển thị (FSP_LANG_EN hoặc FSP_LANG_VI) cho toàn bộ cửa sổ GTK 3. */
+void gui_apply_language(fsp_gui_app_t *app, fsp_lang_t lang);
 
 #endif /* FSP_GUI_H */

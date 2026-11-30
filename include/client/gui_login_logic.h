@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "client/client_net.h"
+#include "client/fsp_i18n.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,6 +57,10 @@ bool gui_login_validate_input(gui_auth_action_t action, const char *host, const 
                               const char *username, const char *password, uint16_t *out_port,
                               char *err_buf, size_t err_size);
 
+bool gui_login_validate_input_lang(gui_auth_action_t action, const char *host, const char *port_str,
+                                   const char *username, const char *password, uint16_t *out_port,
+                                   char *err_buf, size_t err_size, fsp_lang_t lang);
+
 /**
  * Bắt đầu phiên yêu cầu nối tiếp CONNECT -> LOGIN/REGISTER (NFR-F3).
  * Fail-closed nếu st == NULL, đang bận, tham số rỗng hoặc connect_req_id == 0.
@@ -70,9 +75,12 @@ bool gui_login_begin_request(gui_login_state_t *st, gui_auth_action_t action, co
  */
 void gui_login_set_auth_req_id(gui_login_state_t *st, uint64_t auth_req_id);
 
-/** Định dạng thông báo lỗi tiếng Việt rõ nghĩa theo loại lệnh và mã trạng thái FSP (NFR-F2). */
+/** Định dạng thông báo lỗi rõ nghĩa theo loại lệnh, mã trạng thái FSP và ngôn ngữ (NFR-F2). */
 void gui_login_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
                             char *out_msg, size_t out_size);
+
+void gui_login_format_error_lang(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                                 char *out_msg, size_t out_size, fsp_lang_t lang);
 
 /**
  * Xử lý sự kiện trả về từ client_net cho luồng Đăng nhập / Đăng ký.
@@ -81,6 +89,10 @@ void gui_login_format_error(client_cmd_type_t cmd_type, int status, const char *
 gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_net_event_t *ev,
                                            client_cmd_t *out_next_cmd, char *out_msg,
                                            size_t out_msg_size);
+
+gui_login_outcome_t gui_login_handle_event_lang(gui_login_state_t *st, const client_net_event_t *ev,
+                                                client_cmd_t *out_next_cmd, char *out_msg,
+                                                size_t out_msg_size, fsp_lang_t lang);
 
 #ifdef __cplusplus
 }

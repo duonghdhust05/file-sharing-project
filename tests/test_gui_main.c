@@ -409,6 +409,55 @@ static int test_search_input_normalization(void) {
     return 0;
 }
 
+/* @covers: NFR-F2, NFR-F4, NFR-F5 */
+static int test_i18n_english_errors_log_and_queue(void) {
+    char msg[256];
+    /* Server VI message must become 100% EN in EN mode */
+    gui_main_format_error_lang(CMD_PERM_SET, FSP_STATUS_FORBIDDEN,
+                               "Tu choi truy cap (Khong co quyen SHARE)", msg, sizeof(msg),
+                               FSP_LANG_EN);
+    CHECK(strstr(msg, "403") != NULL && strstr(msg, "permission") != NULL &&
+              strstr(msg, "Tu choi") == NULL,
+          "EN 403 error has zero Vietnamese mixing");
+
+    /* Server EN message must become 100% VI in VI mode */
+    gui_main_format_error_lang(CMD_DELETE, FSP_STATUS_FORBIDDEN,
+                               "Permission denied, reserved path or unsafe symlink", msg,
+                               sizeof(msg), FSP_LANG_VI);
+    CHECK(strstr(msg, "403") != NULL && strstr(msg, "quyền") != NULL &&
+              strstr(msg, "Permission denied") == NULL,
+          "VI 403 error has zero English mixing");
+
+    client_net_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LIST;
+    ev.status = FSP_STATUS_OK;
+    ev.dir_count = 5;
+    snprintf(ev.path, sizeof(ev.path), "/home/an");
+
+    char log_line[512];
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "DIR_LIST /home/an ... 200 OK (5 items)") != NULL,
+          "EN log keeps protocol name and translates summary");
+
+    gui_transfer_queue_t q;
+    gui_transfer_queue_init(&q);
+    CHECK(gui_transfer_queue_add_lang(&q, 10, true, false, "report.bin", FSP_LANG_EN) == 0,
+          "add EN queue item");
+    CHECK(strstr(q.items[0].status_text, "Waiting") != NULL, "EN waiting status");
+    CHECK(gui_transfer_queue_on_progress_lang(&q, 10, 50, 500, 1000, FSP_LANG_EN) == 0,
+          "EN progress");
+    CHECK(strstr(q.items[0].status_text, "Transferring") != NULL, "EN transferring status");
+    CHECK(gui_transfer_queue_on_result_lang(&q, 10, FSP_STATUS_OK, NULL, 0, FSP_LANG_EN) == 0,
+          "EN done");
+    CHECK(strcmp(q.items[0].status_text, "Completed") == 0, "EN completed status");
+
+    gui_transfer_queue_retranslate(&q, FSP_LANG_VI);
+    CHECK(strcmp(q.items[0].status_text, "Thành công") == 0, "retranslate queue item to VI");
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -420,6 +469,7 @@ int main(void) {
     RUN_TEST(test_transfer_queue_capacity_and_eviction, passed);
     RUN_TEST(test_perm_dialog_bit_mapping_and_level, passed);
     RUN_TEST(test_search_input_normalization, passed);
+    RUN_TEST(test_i18n_english_errors_log_and_queue, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

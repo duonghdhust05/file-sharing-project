@@ -4,6 +4,16 @@
 
 #include "client/fsp_cli.h"
 
+static fsp_lang_t g_cli_lang = FSP_LANG_EN;
+
+void fsp_cli_set_lang(fsp_lang_t lang) {
+    g_cli_lang = (lang == FSP_LANG_VI) ? FSP_LANG_VI : FSP_LANG_EN;
+}
+
+fsp_lang_t fsp_cli_get_lang(void) {
+    return g_cli_lang;
+}
+
 typedef struct {
     FILE *out;
     int last_pct;
@@ -37,40 +47,23 @@ static const char *level_to_str(fsp_sharing_level_t lvl) {
     }
 }
 
-static void print_api_error(const fsp_client_t *cli, int status, FILE *err) {
-    if (cli && cli->last_error[0] != '\0') {
-        fprintf(err, "[Loi %d] %s\n", status, cli->last_error);
-    } else if (status < 0) {
-        fprintf(err, "[Loi mang] Mat ket noi hoac loi I/O (%d)\n", status);
-    } else {
-        fprintf(err, "[Loi %d] Yeu cau that bai\n", status);
+static void print_api_error_ctx(const fsp_client_t *cli, fsp_err_ctx_t ctx, int status, FILE *err) {
+    const char *raw = (cli && cli->last_error[0] != '\0') ? cli->last_error : NULL;
+    if (status < 0 && !raw) {
+        fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_NET_ERR_FMT), status);
+        return;
     }
+    char msg[256];
+    fsp_i18n_format_error(g_cli_lang, ctx, status, raw, msg, sizeof(msg));
+    fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_ERR_PREFIX_FMT), status, msg);
+}
+
+static void print_api_error(const fsp_client_t *cli, int status, FILE *err) {
+    print_api_error_ctx(cli, FSP_ERR_CTX_GENERAL, status, err);
 }
 
 static void print_help(FILE *out) {
-    fprintf(out,
-            "Danh sach lenh FSP CLI:\n"
-            "  register <user> <pass>             Dang ky tai khoan moi\n"
-            "  login <user> <pass>                Dang nhap\n"
-            "  logout                             Dang xuat\n"
-            "  ping                               Kiem tra ket noi (PING/PONG)\n"
-            "  pwd                                Hien thi thu muc hien tai\n"
-            "  cd <path>                          Doi thu muc hien tai\n"
-            "  ls [path]                          Liet ke thu muc\n"
-            "  mkdir <path>                       Tao thu muc moi\n"
-            "  rm <path>                          Xoa tep hoac thu muc rong\n"
-            "  mv <path> <new_name>               Doi ten tep/thu muc\n"
-            "  put <local_path> <remote_path>     Tai tep len server (64KB/chunk)\n"
-            "  get <remote_path> <local_path>     Tai tep tu server ve may\n"
-            "  putdir <local_dir> <remote_dir>    Tai thu muc len server\n"
-            "  getdir <remote_dir> <local_dir>    Tai thu muc ve may\n"
-            "  find <keyword> [ext]               Tim kiem tep theo ten/duoi\n"
-            "  chmod <path> <mode> [level] [-R]   Doi quyen (VD: 0644 PUBLIC -R)\n"
-            "  share <path> <user> <rws> [-R]     Cap quyen chia se dich danh\n"
-            "  unshare <path> <user> [-R]         Thu hoi quyen chia se dich danh\n"
-            "  getperm <path>                     Xem quyen cua tep/thu muc\n"
-            "  help                               Hien thi huong dan nay\n"
-            "  quit | exit                        Thoat CLI\n");
+    fprintf(out, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_HELP));
 }
 
 static uint8_t parse_share_mask(const char *s) {
@@ -153,7 +146,7 @@ static fsp_cli_status_t handle_ls(fsp_client_t *cli, int argc, char argv[][FSP_C
     const size_t max_entries = 256u;
     fsp_dir_entry_t *entries = malloc(max_entries * sizeof(*entries));
     if (!entries) {
-        fprintf(err, "[Loi] Khong du bo nho\n");
+        fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_OOM));
         return FSP_CLI_ERR;
     }
 
@@ -173,7 +166,8 @@ static fsp_cli_status_t handle_ls(fsp_client_t *cli, int argc, char argv[][FSP_C
                 (unsigned long long)entries[i].size, entries[i].owner, entries[i].name);
     }
     if (count == 0)
-        fprintf(out, "(Thu muc rong)\n");
+        fprintf(out, "%s",
+                (g_cli_lang == FSP_LANG_VI) ? "(Thu muc rong)\n" : "(Empty directory)\n");
     rc = FSP_CLI_OK;
 
 cleanup:
@@ -186,7 +180,7 @@ static fsp_cli_status_t handle_find(fsp_client_t *cli, int argc, char argv[][FSP
     const size_t max_entries = 100u;
     fsp_search_entry_t *entries = malloc(max_entries * sizeof(*entries));
     if (!entries) {
-        fprintf(err, "[Loi] Khong du bo nho\n");
+        fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_OOM));
         return FSP_CLI_ERR;
     }
 
@@ -204,7 +198,7 @@ static fsp_cli_status_t handle_find(fsp_client_t *cli, int argc, char argv[][FSP
                 entries[i].owner);
     }
     if (count == 0)
-        fprintf(out, "(Khong tim thay ket qua)\n");
+        fprintf(out, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_NO_RESULTS));
     rc = FSP_CLI_OK;
 
 cleanup:
@@ -219,7 +213,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     char argv[FSP_CLI_MAX_ARGS][FSP_CLI_MAX_ARG_LEN];
     int argc = fsp_cli_tokenize(line, argv, FSP_CLI_MAX_ARGS);
     if (argc < 0) {
-        fprintf(err, "[Loi cu phap] Ngoac kep khong hop le hoac qua nhieu tham so\n");
+        fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_SYNTAX_ERR));
         return FSP_CLI_ERR;
     }
     if (argc == 0)
@@ -232,9 +226,25 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     }
     if (strcmp(cmd, "quit") == 0 || strcmp(cmd, "exit") == 0)
         return FSP_CLI_QUIT;
+    if (strcmp(cmd, "lang") == 0 && (argc == 1 || argc == 2)) {
+        if (argc == 1) {
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_LANG_CUR_FMT),
+                    fsp_i18n_lang_code(g_cli_lang));
+            return FSP_CLI_OK;
+        }
+        fsp_lang_t next_lang = g_cli_lang;
+        if (fsp_i18n_parse_lang(argv[1], &next_lang) != 0) {
+            fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_BAD_LANG_FMT), argv[1]);
+            return FSP_CLI_ERR;
+        }
+        fsp_cli_set_lang(next_lang);
+        fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_LANG_SET_FMT),
+                fsp_i18n_lang_code(g_cli_lang));
+        return FSP_CLI_OK;
+    }
 
     if (!cli || !cli->is_connected) {
-        fprintf(err, "[Loi] Chua ket noi toi may chu FSP\n");
+        fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_NOT_CONNECTED));
         return FSP_CLI_ERR;
     }
 
@@ -249,24 +259,24 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "register") == 0 && argc == 3) {
         int st = fsp_client_register(cli, argv[1], argv[2]);
         if (st == (int)FSP_STATUS_OK || st == (int)FSP_STATUS_CREATED) {
-            fprintf(out, "Dang ky thanh cong (%s)\n", argv[1]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_REG_OK_FMT), argv[1]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_REGISTER, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "login") == 0 && argc == 3) {
         int st = fsp_client_login(cli, argv[1], argv[2]);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Dang nhap thanh cong (%s)\n", argv[1]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_LOGIN_OK_FMT), argv[1]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_LOGIN, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "logout") == 0 && argc == 1) {
         if (fsp_client_logout(cli) == 0) {
-            fprintf(out, "Da dang xuat\n");
+            fprintf(out, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_LOGOUT_OK));
             return FSP_CLI_OK;
         }
         print_api_error(cli, -1, err);
@@ -285,7 +295,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "cd") == 0 && argc == 2) {
         int st = fsp_client_cd(cli, argv[1]);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Thu muc hien tai: %s\n", argv[1]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CD_OK_FMT), argv[1]);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);
@@ -294,7 +304,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "mkdir") == 0 && argc == 2) {
         int st = fsp_client_mkdir(cli, argv[1]);
         if (st == (int)FSP_STATUS_OK || st == (int)FSP_STATUS_CREATED) {
-            fprintf(out, "Da tao thu muc: %s\n", argv[1]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_MKDIR_OK_FMT), argv[1]);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);
@@ -303,7 +313,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "rm") == 0 && argc == 2) {
         int st = fsp_client_delete(cli, argv[1]);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Da xoa: %s\n", argv[1]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_RM_OK_FMT), argv[1]);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);
@@ -312,7 +322,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "mv") == 0 && argc == 3) {
         int st = fsp_client_rename(cli, argv[1], argv[2]);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Da doi ten: %s -> %s\n", argv[1], argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_MV_OK_FMT), argv[1], argv[2]);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);
@@ -327,30 +337,30 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         cli_progress_ctx_t pctx = {out, -1};
         int st = fsp_client_upload_file(cli, argv[1], argv[2], cli_progress_cb, &pctx);
         if (st == (int)FSP_STATUS_OK || st == (int)FSP_STATUS_CREATED) {
-            fprintf(out, "Tai len thanh cong: %s\n", argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_PUT_OK_FMT), argv[2]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_TRANSFER, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "get") == 0 && argc == 3) {
         cli_progress_ctx_t pctx = {out, -1};
         int st = fsp_client_download_file(cli, argv[1], argv[2], cli_progress_cb, &pctx);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Tai ve thanh cong: %s\n", argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_GET_OK_FMT), argv[2]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_TRANSFER, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "putdir") == 0 && argc == 3) {
         cli_progress_ctx_t pctx = {out, -1};
         int st = fsp_client_upload_folder(cli, argv[1], argv[2], cli_progress_cb, &pctx);
         if (st == (int)FSP_STATUS_OK || st == (int)FSP_STATUS_CREATED) {
-            fprintf(out, "Tai thu muc len thanh cong: %s\n", argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_PUTDIR_OK_FMT), argv[2]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_TRANSFER, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "getdir") == 0 && argc == 3) {
@@ -359,11 +369,10 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         int st =
             fsp_client_download_folder(cli, argv[1], argv[2], cli_progress_cb, &pctx, &skipped);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Tai thu muc ve thanh cong: %s (bo qua %zu muc khong co quyen)\n", argv[2],
-                    skipped);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_GETDIR_OK_FMT), argv[2], skipped);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_TRANSFER, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "chmod") == 0 && argc >= 3 && argc <= 5) {
@@ -378,10 +387,11 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         }
         int st = fsp_client_set_perm(cli, argv[1], argv[2], level, recursive);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Cap nhat quyen thanh cong: %s (%s %s)\n", argv[1], argv[2], level);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CHMOD_OK_FMT), argv[1], argv[2],
+                    level);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_PERM, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "share") == 0 && (argc == 4 || argc == 5)) {
@@ -389,30 +399,31 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         bool recursive =
             (argc == 5 && (strcmp(argv[4], "-R") == 0 || strcmp(argv[4], "recursive") == 0));
         if (mask == 0 || (argc == 5 && !recursive)) {
-            fprintf(err, "[Loi] Cu phap: share <path> <user> <rws|1..7> [-R]\n");
+            fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_SHARE_USAGE));
             return FSP_CLI_ERR;
         }
         int st = fsp_client_grant_perm(cli, argv[1], argv[2], mask, recursive);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Da chia se %s voi %s (mask=%u)\n", argv[1], argv[2], (unsigned)mask);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_SHARE_OK_FMT), argv[1], argv[2],
+                    (unsigned)mask);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_PERM, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "unshare") == 0 && (argc == 3 || argc == 4)) {
         bool recursive =
             (argc == 4 && (strcmp(argv[3], "-R") == 0 || strcmp(argv[3], "recursive") == 0));
         if (argc == 4 && !recursive) {
-            fprintf(err, "[Loi] Cu phap: unshare <path> <user> [-R]\n");
+            fprintf(err, "%s", fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_UNSHARE_USAGE));
             return FSP_CLI_ERR;
         }
         int st = fsp_client_revoke_perm(cli, argv[1], argv[2], recursive);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "Da thu hoi chia se %s cua %s\n", argv[1], argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_UNSHARE_OK_FMT), argv[1], argv[2]);
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_PERM, st, err);
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "getperm") == 0 && argc == 2) {
@@ -432,11 +443,10 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
             }
             return FSP_CLI_OK;
         }
-        print_api_error(cli, st, err);
+        print_api_error_ctx(cli, FSP_ERR_CTX_PERM, st, err);
         return FSP_CLI_ERR;
     }
 
-    fprintf(err, "[Loi] Lenh khong hop le hoac thieu tham so: '%s'. Go 'help' de xem cu phap.\n",
-            cmd);
+    fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_BAD_CMD_FMT), cmd);
     return FSP_CLI_ERR;
 }

@@ -61,83 +61,89 @@ static void clear_pending(gui_login_state_t *st) {
     memset(st->password, 0, sizeof(st->password));
 }
 
-bool gui_login_validate_input(gui_auth_action_t action, const char *host, const char *port_str,
-                              const char *username, const char *password, uint16_t *out_port,
-                              char *err_buf, size_t err_size) {
+bool gui_login_validate_input_lang(gui_auth_action_t action, const char *host, const char *port_str,
+                                   const char *username, const char *password, uint16_t *out_port,
+                                   char *err_buf, size_t err_size, fsp_lang_t lang) {
     if (err_buf && err_size > 0)
         err_buf[0] = '\0';
     if (out_port)
         *out_port = 0;
 
     if (action != GUI_AUTH_LOGIN && action != GUI_AUTH_REGISTER) {
-        set_str_safe(err_buf, err_size, "Hành động xác thực không hợp lệ.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_INVALID_ACTION));
         return false;
     }
 
     char host_trim[GUI_HOST_MAX];
     if (!trim_copy(host, host_trim, sizeof(host_trim)) || host_trim[0] == '\0') {
-        set_str_safe(err_buf, err_size, "Vui lòng nhập địa chỉ máy chủ (IP hoặc tên miền).");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_EMPTY_HOST));
         return false;
     }
     for (size_t i = 0; host_trim[i] != '\0'; ++i) {
         if (isspace((unsigned char)host_trim[i])) {
-            set_str_safe(err_buf, err_size, "Địa chỉ máy chủ không được chứa khoảng trắng.");
+            set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_SPACE_HOST));
             return false;
         }
     }
 
     char port_trim[32];
     if (!trim_copy(port_str, port_trim, sizeof(port_trim)) || port_trim[0] == '\0') {
-        set_str_safe(err_buf, err_size, "Vui lòng nhập số cổng (1 - 65535).");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_EMPTY_PORT));
         return false;
     }
     unsigned long port_val = 0;
     for (size_t i = 0; port_trim[i] != '\0'; ++i) {
         if (!isdigit((unsigned char)port_trim[i])) {
-            set_str_safe(err_buf, err_size, "Cổng kết nối phải là số nguyên từ 1 đến 65535.");
+            set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_BAD_PORT));
             return false;
         }
         port_val = port_val * 10u + (unsigned long)(port_trim[i] - '0');
         if (port_val > 65535u) {
-            set_str_safe(err_buf, err_size, "Cổng kết nối phải nằm trong khoảng 1 đến 65535.");
+            set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_BAD_PORT));
             return false;
         }
     }
     if (port_val == 0) {
-        set_str_safe(err_buf, err_size, "Cổng kết nối phải nằm trong khoảng 1 đến 65535.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_BAD_PORT));
         return false;
     }
 
     char user_trim[GUI_USER_MAX];
     if (!trim_copy(username, user_trim, sizeof(user_trim)) || user_trim[0] == '\0') {
-        set_str_safe(err_buf, err_size, "Vui lòng nhập tên đăng nhập.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_EMPTY_USER));
         return false;
     }
     size_t ulen = strlen(user_trim);
     if (action == GUI_AUTH_REGISTER && !is_valid_reg_username(user_trim, ulen)) {
-        set_str_safe(err_buf, err_size,
-                     "Tên đăng ký phải dài 3-32 ký tự và chỉ gồm chữ cái, số hoặc '_'.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_BAD_REG_USER));
         return false;
     }
 
     if (!password || password[0] == '\0') {
-        set_str_safe(err_buf, err_size, "Vui lòng nhập mật khẩu.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_EMPTY_PASS));
         return false;
     }
     size_t plen = strlen(password);
     if (action == GUI_AUTH_REGISTER) {
         if (plen < 6 || plen >= GUI_PASS_MAX) {
-            set_str_safe(err_buf, err_size, "Mật khẩu đăng ký phải dài từ 6 đến 127 ký tự.");
+            set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_BAD_REG_PASS));
             return false;
         }
     } else if (plen >= GUI_PASS_MAX) {
-        set_str_safe(err_buf, err_size, "Mật khẩu vượt quá độ dài tối đa cho phép.");
+        set_str_safe(err_buf, err_size, fsp_i18n_tr(lang, FSP_MSG_VAL_LONG_PASS));
         return false;
     }
 
     if (out_port)
         *out_port = (uint16_t)port_val;
     return true;
+}
+
+bool gui_login_validate_input(gui_auth_action_t action, const char *host, const char *port_str,
+                              const char *username, const char *password, uint16_t *out_port,
+                              char *err_buf, size_t err_size) {
+    return gui_login_validate_input_lang(action, host, port_str, username, password, out_port,
+                                         err_buf, err_size, FSP_LANG_VI);
 }
 
 bool gui_login_begin_request(gui_login_state_t *st, gui_auth_action_t action, const char *host,
@@ -177,95 +183,30 @@ void gui_login_set_auth_req_id(gui_login_state_t *st, uint64_t auth_req_id) {
     st->pending_req_id = auth_req_id;
 }
 
-void gui_login_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
-                            char *out_msg, size_t out_size) {
+void gui_login_format_error_lang(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                                 char *out_msg, size_t out_size, fsp_lang_t lang) {
     if (!out_msg || out_size == 0)
         return;
 
-    if (cmd_type == CMD_CONNECT) {
-        set_str_safe(out_msg, out_size,
-                     "Không thể kết nối tới máy chủ. Vui lòng kiểm tra địa chỉ IP, cổng và "
-                     "trạng thái server.");
-        return;
-    }
+    fsp_err_ctx_t ctx = FSP_ERR_CTX_GENERAL;
+    if (cmd_type == CMD_CONNECT)
+        ctx = FSP_ERR_CTX_CONNECT;
+    else if (cmd_type == CMD_LOGIN)
+        ctx = FSP_ERR_CTX_LOGIN;
+    else if (cmd_type == CMD_REGISTER)
+        ctx = FSP_ERR_CTX_REGISTER;
 
-    if (cmd_type == CMD_LOGIN) {
-        if (status == (int)FSP_STATUS_UNAUTHORIZED) {
-            if (server_msg &&
-                (strstr(server_msg, "tam khoa") != NULL || strstr(server_msg, "khoa") != NULL)) {
-                set_str_safe(out_msg, out_size,
-                             "Tài khoản bị tạm khóa 5 phút do đăng nhập sai quá 5 lần.");
-            } else {
-                set_str_safe(out_msg, out_size, "Sai tên đăng nhập hoặc mật khẩu.");
-            }
-            return;
-        }
-        if (status == (int)FSP_STATUS_BAD_REQUEST) {
-            set_str_safe(out_msg, out_size, "Thiếu hoặc sai định dạng tên đăng nhập / mật khẩu.");
-            return;
-        }
-        if (status < 0) {
-            set_str_safe(out_msg, out_size, "Mất kết nối tới máy chủ khi đang đăng nhập.");
-            return;
-        }
-    }
-
-    if (cmd_type == CMD_REGISTER) {
-        if (status == (int)FSP_STATUS_CONFLICT) {
-            set_str_safe(out_msg, out_size, "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.");
-            return;
-        }
-        if (status == (int)FSP_STATUS_BAD_REQUEST) {
-            set_str_safe(out_msg, out_size,
-                         "Thông tin đăng ký không hợp lệ (tên 3-32 ký tự chữ/số/_, mật khẩu "
-                         "6-127 ký tự).");
-            return;
-        }
-        if (status == (int)FSP_STATUS_INTERNAL_SERVER_ERROR) {
-            set_str_safe(out_msg, out_size, "Lỗi máy chủ khi tạo tài khoản mới.");
-            return;
-        }
-        if (status < 0) {
-            set_str_safe(out_msg, out_size, "Mất kết nối tới máy chủ khi đang đăng ký.");
-            return;
-        }
-    }
-
-    switch (status) {
-        case FSP_STATUS_BAD_REQUEST:
-            set_str_safe(out_msg, out_size, "Yêu cầu không hợp lệ (400).");
-            break;
-        case FSP_STATUS_UNAUTHORIZED:
-            set_str_safe(out_msg, out_size, "Chưa xác thực hoặc phiên đã hết hạn (401).");
-            break;
-        case FSP_STATUS_FORBIDDEN:
-            set_str_safe(out_msg, out_size, "Không có quyền thực hiện thao tác (403).");
-            break;
-        case FSP_STATUS_NOT_FOUND:
-            set_str_safe(out_msg, out_size, "Không tìm thấy tài nguyên yêu cầu (404).");
-            break;
-        case FSP_STATUS_CONFLICT:
-            set_str_safe(out_msg, out_size, "Dữ liệu bị xung đột hoặc đã tồn tại (409).");
-            break;
-        case FSP_STATUS_PAYLOAD_TOO_LARGE:
-            set_str_safe(out_msg, out_size, "Dữ liệu vượt quá kích thước cho phép (413).");
-            break;
-        case FSP_STATUS_INTERNAL_SERVER_ERROR:
-            set_str_safe(out_msg, out_size, "Lỗi nội bộ máy chủ (500).");
-            break;
-        default:
-            if (status < 0) {
-                set_str_safe(out_msg, out_size, "Lỗi kết nối mạng tới máy chủ.");
-            } else {
-                snprintf(out_msg, out_size, "Thao tác thất bại (mã lỗi %d).", status);
-            }
-            break;
-    }
+    fsp_i18n_format_error(lang, ctx, status, server_msg, out_msg, out_size);
 }
 
-gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_net_event_t *ev,
-                                           client_cmd_t *out_next_cmd, char *out_msg,
-                                           size_t out_msg_size) {
+void gui_login_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                            char *out_msg, size_t out_size) {
+    gui_login_format_error_lang(cmd_type, status, server_msg, out_msg, out_size, FSP_LANG_VI);
+}
+
+gui_login_outcome_t gui_login_handle_event_lang(gui_login_state_t *st, const client_net_event_t *ev,
+                                                client_cmd_t *out_next_cmd, char *out_msg,
+                                                size_t out_msg_size, fsp_lang_t lang) {
     if (out_msg && out_msg_size > 0)
         out_msg[0] = '\0';
     if (!st || !ev || ev->ev_type != CLIENT_EV_RESULT)
@@ -275,7 +216,8 @@ gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_n
 
     if (ev->cmd_type == CMD_CONNECT) {
         if (ev->status != 0) {
-            gui_login_format_error(CMD_CONNECT, ev->status, ev->message, out_msg, out_msg_size);
+            gui_login_format_error_lang(CMD_CONNECT, ev->status, ev->message, out_msg, out_msg_size,
+                                        lang);
             clear_pending(st);
             return GUI_LOGIN_OUTCOME_ERROR;
         }
@@ -287,9 +229,9 @@ gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_n
             snprintf(out_next_cmd->arg2, sizeof(out_next_cmd->arg2), "%s", st->password);
         }
         if (st->pending_action == GUI_AUTH_REGISTER) {
-            set_str_safe(out_msg, out_msg_size, "Đang gửi yêu cầu đăng ký...");
+            set_str_safe(out_msg, out_msg_size, fsp_i18n_tr(lang, FSP_MSG_SENDING_REGISTER));
         } else {
-            set_str_safe(out_msg, out_msg_size, "Đang xác thực đăng nhập...");
+            set_str_safe(out_msg, out_msg_size, fsp_i18n_tr(lang, FSP_MSG_AUTHENTICATING));
         }
         return GUI_LOGIN_OUTCOME_SEND_AUTH;
     }
@@ -297,23 +239,30 @@ gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_n
     if (ev->cmd_type == CMD_LOGIN) {
         clear_pending(st);
         if (ev->status == (int)FSP_STATUS_OK) {
-            set_str_safe(out_msg, out_msg_size, "Đăng nhập thành công.");
+            set_str_safe(out_msg, out_msg_size, fsp_i18n_tr(lang, FSP_MSG_LOGIN_OK));
             return GUI_LOGIN_OUTCOME_LOGIN_OK;
         }
-        gui_login_format_error(CMD_LOGIN, ev->status, ev->message, out_msg, out_msg_size);
+        gui_login_format_error_lang(CMD_LOGIN, ev->status, ev->message, out_msg, out_msg_size,
+                                    lang);
         return GUI_LOGIN_OUTCOME_ERROR;
     }
 
     if (ev->cmd_type == CMD_REGISTER) {
         clear_pending(st);
         if (ev->status == (int)FSP_STATUS_OK || ev->status == (int)FSP_STATUS_CREATED) {
-            set_str_safe(out_msg, out_msg_size,
-                         "Đăng ký thành công! Bạn có thể bấm «Đăng nhập» ngay bây giờ.");
+            set_str_safe(out_msg, out_msg_size, fsp_i18n_tr(lang, FSP_MSG_REGISTER_OK));
             return GUI_LOGIN_OUTCOME_REGISTER_OK;
         }
-        gui_login_format_error(CMD_REGISTER, ev->status, ev->message, out_msg, out_msg_size);
+        gui_login_format_error_lang(CMD_REGISTER, ev->status, ev->message, out_msg, out_msg_size,
+                                    lang);
         return GUI_LOGIN_OUTCOME_ERROR;
     }
 
     return GUI_LOGIN_OUTCOME_IGNORE;
+}
+
+gui_login_outcome_t gui_login_handle_event(gui_login_state_t *st, const client_net_event_t *ev,
+                                           client_cmd_t *out_next_cmd, char *out_msg,
+                                           size_t out_msg_size) {
+    return gui_login_handle_event_lang(st, ev, out_next_cmd, out_msg, out_msg_size, FSP_LANG_VI);
 }

@@ -78,10 +78,10 @@
 | Chốt | Mã | Mức | Chỉ tiêu NFR chính thức | Cách đo / Kiểm chứng thực tế | Tích hợp vào UC |
 |:---:|:-:|:---:|:---|:---|:---|
 | [x] | **NFR-F1** | 🟢 MUST | **Giao diện GTK 3 không treo (Non-Blocking):** Mọi I/O mạng chạy trên `pthread` riêng và cập nhật UI duy nhất qua `g_idle_add()`; ngăn Local vẫn cuộn/bấm được khi truyền 500 MB. | Thao tác trên ngăn Local khi đang upload/download file 500 MB trên GTK 3. | `UC04`–`UC13` |
-| [x] | **NFR-F2** | 🟢 MUST | **Thông báo lỗi rõ ngữ nghĩa:** Mọi lỗi (`400`, `401`, `403`, `404`, `409`) hiển thị thông điệp tiếng Việt dễ hiểu kèm lý do, không chỉ mã số. | Kiểm tra toàn bộ luồng lỗi trên màn hình Login, Main, Quyền, Tìm kiếm. | `UC01`–`UC13` |
-| [x] | **NFR-F3** | 🟢 MUST | **Chống thao tác lặp trên UI:** Nút bấm gọi mạng (`Đăng nhập`, `Đăng ký`, `Lưu quyền`, `Tìm`) bị vô hiệu hóa khi đang chờ phản hồi. | Bấm liên tiếp nút gửi khi server phản hồi chậm → chỉ phát 1 yêu cầu. | `UC01`, `UC02`, `UC06`, `UC12`, `UC13` |
-| [x] | **NFR-F4** | 🟡 SHOULD | **Phản hồi tiến trình & nhật ký trực quan:** Hàng đợi truyền cập nhật `%` theo chunk 64 KB; vùng nhật ký hiển thị lệnh gửi/kết quả kiểu FileZilla. | Quan sát thanh tiến trình `0% → 100%` và vùng Nhật ký trên Màn hình chính. | `UC04`–`UC13` |
-| [ ] | **NFR-F5** | 🔴 LOẠI | *(Loại bỏ)* Kéo-thả file (Drag & Drop), biểu đồ băng thông real-time, đa ngôn ngữ i18n, Dark Mode. | Ngoài phạm vi bắt buộc để bảo đảm tiến độ M4. | — |
+| [x] | **NFR-F2** | 🟢 MUST | **Thông báo lỗi rõ ngữ nghĩa (EN mặc định / VI tùy chọn):** Mọi lỗi (`400`, `401`, `403`, `404`, `409`) hiển thị thông điệp đồng nhất 100% tiếng Anh (mặc định khi demo) hoặc 100% tiếng Việt (khi chuyển ngôn ngữ trên GUI/CLI) qua `fsp_i18n`, không trộn lẫn Anh-Việt và không chỉ hiện mã số. | Kiểm tra luồng lỗi EN/VI trên `test_gui_login`, `test_gui_main`, `test_client_cli` và GUI Login/Main/Quyền/Tìm kiếm. | `UC01`–`UC13` |
+| [x] | **NFR-F3** | 🟢 MUST | **Chống thao tác lặp trên UI:** Nút bấm gọi mạng (`Sign In` / `Đăng nhập`, `Register` / `Đăng ký`, `Save` / `Lưu`, `Find` / `Tìm`) bị vô hiệu hóa khi đang chờ phản hồi. | Bấm liên tiếp nút gửi khi server phản hồi chậm → chỉ phát 1 yêu cầu. | `UC01`, `UC02`, `UC06`, `UC12`, `UC13` |
+| [x] | **NFR-F4** | 🟡 SHOULD | **Phản hồi tiến trình & nhật ký trực quan:** Hàng đợi truyền cập nhật `%` theo chunk 64 KB; vùng nhật ký hiển thị tên lệnh giao thức (`DIR_LIST`, `UPLOAD`, `DOWNLOAD`, `PERM_SET`...) kèm tóm tắt đúng ngôn ngữ đang chọn kiểu FileZilla. | Quan sát thanh tiến trình `0% → 100%` và vùng `COMMAND LOG` trên Màn hình chính. | `UC04`–`UC13` |
+| [ ] | **NFR-F5** | 🔴 LOẠI | *(Loại bỏ)* Kéo-thả file (Drag & Drop), biểu đồ băng thông real-time, Dark Mode. *(Ghi chú cập nhật Demo: Đã bổ sung đa ngôn ngữ EN/VI 100% ở phía Client GUI/CLI qua `fsp_i18n`, giữ `en` mặc định.)* | Ngoài phạm vi bắt buộc ban đầu để bảo đảm tiến độ M4 (trừ i18n EN/VI bổ sung phục vụ Demo). | — |
 
 ---
 

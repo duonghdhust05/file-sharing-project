@@ -47,6 +47,7 @@ target_link_libraries(fsp_server PRIVATE fsp_server_core)
 # Client SDK (fsp_client_api): Tầng API mạng dùng chung cho CLI và GTK GUI (M4)
 add_library(fsp_client_api STATIC
     src/client_api/fsp_client_api.c
+    src/client_api/fsp_i18n.c
 )
 target_include_directories(fsp_client_api PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fsp_client_api PUBLIC fsp_common)

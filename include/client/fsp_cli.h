@@ -12,6 +12,7 @@
 #include <stdio.h>
 
 #include "client/fsp_client_api.h"
+#include "client/fsp_i18n.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,6 +22,12 @@ extern "C" {
 #define FSP_CLI_MAX_ARG_LEN 512
 
 typedef enum { FSP_CLI_OK = 0, FSP_CLI_QUIT = 1, FSP_CLI_ERR = -1 } fsp_cli_status_t;
+
+/** Đặt ngôn ngữ hiển thị cho CLI (mặc định FSP_LANG_EN). */
+void fsp_cli_set_lang(fsp_lang_t lang);
+
+/** Lấy ngôn ngữ hiển thị hiện tại của CLI. */
+fsp_lang_t fsp_cli_get_lang(void);
 
 /**
  * Tách một dòng lệnh thành danh sách đối số, hỗ trợ dấu ngoặc kép ("my file.txt")

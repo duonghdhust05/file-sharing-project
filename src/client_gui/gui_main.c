@@ -43,10 +43,11 @@ static void rebuild_queue_store(fsp_gui_app_t *app) {
         const gui_transfer_item_t *it = &app->transfer_queue.items[i];
         GtkTreeIter iter;
         gtk_list_store_append(app->store_queue, &iter);
-        gtk_list_store_set(app->store_queue, &iter, QUEUE_COL_DIR, it->is_upload ? "↑" : "↓",
-                           QUEUE_COL_NAME, it->name, QUEUE_COL_PERCENT, it->percent,
-                           QUEUE_COL_STATUS, it->status_text, QUEUE_COL_REQ_ID, (guint64)it->req_id,
-                           -1);
+        gtk_list_store_set(
+            app->store_queue, &iter, QUEUE_COL_DIR,
+            fsp_i18n_tr(app->lang, it->is_upload ? FSP_MSG_DIR_UP : FSP_MSG_DIR_DOWN),
+            QUEUE_COL_NAME, it->name, QUEUE_COL_PERCENT, it->percent, QUEUE_COL_STATUS,
+            it->status_text, QUEUE_COL_REQ_ID, (guint64)it->req_id, -1);
     }
 }
 
@@ -81,15 +82,19 @@ static void handle_session_expired(fsp_gui_app_t *app, const char *err_msg) {
     gui_login_show(app, err_msg, GUI_STATUS_ERROR);
 }
 
-static bool prompt_text_dialog(GtkWindow *parent, const char *title, const char *label_text,
-                               const char *initial, char *out, size_t out_size) {
+static bool prompt_text_dialog(fsp_gui_app_t *app, GtkWindow *parent, const char *title,
+                               const char *label_text, const char *initial, char *out,
+                               size_t out_size) {
     if (!out || out_size == 0)
         return false;
     out[0] = '\0';
+    fsp_lang_t lang = app ? app->lang : FSP_LANG_EN;
 
-    GtkWidget *dlg = gtk_dialog_new_with_buttons(
-        title ? title : "Nhập thông tin", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-        "Hủy", GTK_RESPONSE_CANCEL, "Đồng ý", GTK_RESPONSE_OK, NULL);
+    GtkWidget *dlg =
+        gtk_dialog_new_with_buttons(title ? title : fsp_i18n_tr(lang, FSP_MSG_DLG_NOTICE_TITLE),
+                                    parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+                                    fsp_i18n_tr(lang, FSP_MSG_PERM_BTN_CANCEL), GTK_RESPONSE_CANCEL,
+                                    fsp_i18n_tr(lang, FSP_MSG_BTN_OK), GTK_RESPONSE_OK, NULL);
     gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_OK);
 
     GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
@@ -97,7 +102,7 @@ static bool prompt_text_dialog(GtkWindow *parent, const char *title, const char 
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
     gtk_container_add(GTK_CONTAINER(content), box);
 
-    GtkWidget *lbl = gtk_label_new(label_text ? label_text : "Giá trị:");
+    GtkWidget *lbl = gtk_label_new(label_text ? label_text : "");
     gtk_widget_set_halign(lbl, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
 
@@ -124,7 +129,7 @@ static bool prompt_text_dialog(GtkWindow *parent, const char *title, const char 
 static bool confirm_dialog(GtkWindow *parent, const char *title, const char *msg) {
     GtkWidget *dlg = gtk_message_dialog_new(
         parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION,
-        GTK_BUTTONS_YES_NO, "%s", msg ? msg : "Bạn có chắc chắn?");
+        GTK_BUTTONS_YES_NO, "%s", msg ? msg : "Confirm?");
     if (title)
         gtk_window_set_title(GTK_WINDOW(dlg), title);
     gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
@@ -152,9 +157,15 @@ static void append_log(fsp_gui_app_t *app, const char *line) {
 static void update_header_label(fsp_gui_app_t *app) {
     if (!app || !app->lbl_conn_info)
         return;
-    char header[GUI_USER_MAX + GUI_HOST_MAX + GUI_PATH_MAX + 64];
-    snprintf(header, sizeof(header), "Đã kết nối: %s@%s:%u  (Thư mục: %s)", app->current_user,
-             app->connected_host, app->connected_port, app->main_state.remote_cwd);
+    if (app->current_user[0] == '\0') {
+        gtk_label_set_text(GTK_LABEL(app->lbl_conn_info),
+                           fsp_i18n_tr(app->lang, FSP_MSG_NOT_CONNECTED));
+        return;
+    }
+    char header[GUI_USER_MAX + GUI_HOST_MAX + GUI_PATH_MAX + 96];
+    snprintf(header, sizeof(header), fsp_i18n_tr(app->lang, FSP_MSG_CONNECTED_HEADER_FMT),
+             app->current_user, app->connected_host, app->connected_port,
+             app->main_state.remote_cwd);
     gtk_label_set_text(GTK_LABEL(app->lbl_conn_info), header);
 }
 
@@ -198,8 +209,9 @@ static void refresh_local_pane(fsp_gui_app_t *app) {
     size_t count = 0;
     if (gui_local_list_dir(app->main_state.local_cwd, entries, LOCAL_MAX_ENTRIES, &count) != 0) {
         free(entries);
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi thư mục cục bộ",
-                              "Không thể mở thư mục cục bộ đã chọn.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_LOCAL_DIR_ERR));
         return;
     }
 
@@ -241,7 +253,11 @@ static void request_remote_list(fsp_gui_app_t *app, const char *path) {
     if (gui_main_begin_nav(&app->main_state, CMD_LIST, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        append_log(app, "> DIR_LIST ... Lỗi: Không thể gửi yêu cầu tới luồng mạng.");
+        char err[256], line[320];
+        fsp_i18n_format_error(app->lang, FSP_ERR_CTX_GENERAL, -1, NULL, err, sizeof(err));
+        snprintf(line, sizeof(line), fsp_i18n_tr(app->lang, FSP_MSG_LOG_ERR_FMT), "DIR_LIST", -1,
+                 err);
+        append_log(app, line);
     }
 }
 
@@ -258,7 +274,10 @@ static void request_remote_cd(fsp_gui_app_t *app, const char *target_path) {
     if (gui_main_begin_nav(&app->main_state, CMD_CD, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        append_log(app, "> CD ... Lỗi: Không thể gửi yêu cầu tới luồng mạng.");
+        char err[256], line[320];
+        fsp_i18n_format_error(app->lang, FSP_ERR_CTX_GENERAL, -1, NULL, err, sizeof(err));
+        snprintf(line, sizeof(line), fsp_i18n_tr(app->lang, FSP_MSG_LOG_ERR_FMT), "CD", -1, err);
+        append_log(app, line);
     }
 }
 
@@ -310,8 +329,8 @@ void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool i
     if (app->main_state.op_busy) {
         GtkWindow *parent =
             app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
-        gui_dialog_show_error(parent, "Đang bận",
-                              "Đang có thao tác truyền tệp khác, vui lòng chờ hoàn tất.");
+        gui_dialog_show_error(parent, fsp_i18n_tr(app->lang, FSP_MSG_DLG_BUSY_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_BUSY_TRANSFER));
         return;
     }
 
@@ -328,7 +347,8 @@ void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool i
 
     uint64_t id = client_net_post(app->net, &cmd);
     if (gui_main_begin_op(&app->main_state, id)) {
-        if (gui_transfer_queue_add(&app->transfer_queue, id, false, is_dir, base) >= 0) {
+        if (gui_transfer_queue_add_lang(&app->transfer_queue, id, false, is_dir, base, app->lang) >=
+            0) {
             rebuild_queue_store(app);
         }
         char log_msg[GUI_PATH_MAX + 64];
@@ -339,7 +359,8 @@ void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool i
     } else {
         GtkWindow *parent =
             app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
-        gui_dialog_show_error(parent, "Lỗi", "Không thể gửi yêu cầu Download tới luồng mạng.");
+        gui_dialog_show_error(parent, fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_DOWNLOAD_ERR));
     }
 }
 
@@ -446,8 +467,9 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
     GtkTreeModel *model = NULL;
     GtkTreeIter iter;
     if (!gtk_tree_selection_get_selected(sel, &model, &iter)) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
-                              "Vui lòng chọn một tệp hoặc thư mục ở ngăn Local để Upload.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_UPLOAD));
         return;
     }
 
@@ -471,8 +493,8 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
 
     uint64_t id = client_net_post(app->net, &cmd);
     if (gui_main_begin_op(&app->main_state, id)) {
-        if (gui_transfer_queue_add(&app->transfer_queue, id, true, is_dir != FALSE, item_name) >=
-            0) {
+        if (gui_transfer_queue_add_lang(&app->transfer_queue, id, true, is_dir != FALSE, item_name,
+                                        app->lang) >= 0) {
             rebuild_queue_store(app);
         }
         char log_msg[GUI_PATH_MAX + 64];
@@ -481,8 +503,9 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
         append_log(app, log_msg);
         sync_buttons_sensitivity(app);
     } else {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
-                              "Không thể gửi yêu cầu Upload tới luồng mạng.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_UPLOAD_ERR));
     }
 }
 
@@ -564,8 +587,9 @@ static void on_download_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
-                              "Vui lòng chọn một tệp hoặc thư mục ở ngăn Remote để Download.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_DOWNLOAD));
         return;
     }
 
@@ -581,8 +605,10 @@ static void on_mkdir_clicked(GtkButton *button, gpointer user_data) {
         return;
 
     char folder_name[GUI_NAME_MAX];
-    if (!prompt_text_dialog(GTK_WINDOW(app->main_window), "Tạo thư mục mới",
-                            "Nhập tên thư mục mới:", NULL, folder_name, sizeof(folder_name))) {
+    if (!prompt_text_dialog(app, GTK_WINDOW(app->main_window),
+                            fsp_i18n_tr(app->lang, FSP_MSG_DLG_MKDIR_TITLE),
+                            fsp_i18n_tr(app->lang, FSP_MSG_DLG_MKDIR_PROMPT), NULL, folder_name,
+                            sizeof(folder_name))) {
         return;
     }
 
@@ -595,8 +621,9 @@ static void on_mkdir_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
-                              "Không thể gửi yêu cầu tạo thư mục.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_MKDIR_ERR));
     }
 }
 
@@ -609,14 +636,17 @@ static void on_rename_clicked(GtkButton *button, gpointer user_data) {
     char old_name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, old_name, sizeof(old_name), &is_dir)) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
-                              "Vui lòng chọn mục cần đổi tên ở ngăn Remote.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_RENAME));
         return;
     }
 
     char new_name[GUI_NAME_MAX];
-    if (!prompt_text_dialog(GTK_WINDOW(app->main_window), "Đổi tên", "Nhập tên mới:", old_name,
-                            new_name, sizeof(new_name))) {
+    if (!prompt_text_dialog(app, GTK_WINDOW(app->main_window),
+                            fsp_i18n_tr(app->lang, FSP_MSG_DLG_RENAME_TITLE),
+                            fsp_i18n_tr(app->lang, FSP_MSG_DLG_RENAME_PROMPT), old_name, new_name,
+                            sizeof(new_name))) {
         return;
     }
     if (strcmp(old_name, new_name) == 0)
@@ -632,8 +662,9 @@ static void on_rename_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
-                              "Không thể gửi yêu cầu đổi tên.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_RENAME_ERR));
     }
 }
 
@@ -646,14 +677,17 @@ static void on_delete_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
-                              "Vui lòng chọn mục cần xóa ở ngăn Remote.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_DELETE));
         return;
     }
 
     char question[GUI_NAME_MAX + 64];
-    snprintf(question, sizeof(question), "Bạn có chắc chắn muốn xóa '%s'?", name);
-    if (!confirm_dialog(GTK_WINDOW(app->main_window), "Xác nhận xóa", question))
+    snprintf(question, sizeof(question), fsp_i18n_tr(app->lang, FSP_MSG_DLG_DELETE_CONFIRM_FMT),
+             name);
+    if (!confirm_dialog(GTK_WINDOW(app->main_window),
+                        fsp_i18n_tr(app->lang, FSP_MSG_DLG_DELETE_TITLE), question))
         return;
 
     client_cmd_t cmd;
@@ -665,7 +699,9 @@ static void on_delete_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi", "Không thể gửi yêu cầu xóa.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_DELETE_ERR));
     }
 }
 
@@ -678,8 +714,9 @@ static void on_perm_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
-                              "Vui lòng chọn tệp hoặc thư mục ở ngăn Remote để xem/đặt quyền.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_PERM));
         return;
     }
 
@@ -697,8 +734,9 @@ static void on_perm_clicked(GtkButton *button, gpointer user_data) {
         snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", target);
         sync_buttons_sensitivity(app);
     } else {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
-                              "Không thể gửi yêu cầu xem phân quyền.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_PERM_GET_ERR));
     }
 }
 
@@ -720,7 +758,8 @@ static GtkWidget *create_local_pane(fsp_gui_app_t *app) {
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 4);
 
     GtkWidget *addr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_box_pack_start(GTK_BOX(addr), gtk_label_new("LOCAL:"), FALSE, FALSE, 0);
+    app->lbl_local = gtk_label_new(fsp_i18n_tr(app->lang, FSP_MSG_LBL_LOCAL));
+    gtk_box_pack_start(GTK_BOX(addr), app->lbl_local, FALSE, FALSE, 0);
     app->entry_local_path = gtk_entry_new();
     gtk_box_pack_start(GTK_BOX(addr), app->entry_local_path, TRUE, TRUE, 0);
     app->btn_local_up = gtk_button_new_with_label("↑");
@@ -733,15 +772,15 @@ static GtkWidget *create_local_pane(fsp_gui_app_t *app) {
     g_object_unref(app->store_local);
 
     GtkCellRenderer *r0 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c0 =
-        gtk_tree_view_column_new_with_attributes("Tên", r0, "text", LOCAL_COL_DISPLAY, NULL);
-    gtk_tree_view_column_set_expand(c0, TRUE);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_local), c0);
+    app->local_col_name = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_NAME), r0, "text", LOCAL_COL_DISPLAY, NULL);
+    gtk_tree_view_column_set_expand(app->local_col_name, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_local), app->local_col_name);
 
     GtkCellRenderer *r1 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c1 =
-        gtk_tree_view_column_new_with_attributes("Kích thước", r1, "text", LOCAL_COL_SIZE, NULL);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_local), c1);
+    app->local_col_size = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_SIZE), r1, "text", LOCAL_COL_SIZE, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_local), app->local_col_size);
 
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC,
@@ -750,7 +789,7 @@ static GtkWidget *create_local_pane(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(vbox), scroll, TRUE, TRUE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    app->btn_upload = gtk_button_new_with_label("Upload →");
+    app->btn_upload = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_UPLOAD));
     gtk_box_pack_end(GTK_BOX(bar), app->btn_upload, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
 
@@ -767,7 +806,8 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 4);
 
     GtkWidget *addr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_box_pack_start(GTK_BOX(addr), gtk_label_new("REMOTE:"), FALSE, FALSE, 0);
+    app->lbl_remote = gtk_label_new(fsp_i18n_tr(app->lang, FSP_MSG_LBL_REMOTE));
+    gtk_box_pack_start(GTK_BOX(addr), app->lbl_remote, FALSE, FALSE, 0);
     app->entry_remote_path = gtk_entry_new();
     gtk_box_pack_start(GTK_BOX(addr), app->entry_remote_path, TRUE, TRUE, 0);
     app->btn_remote_up = gtk_button_new_with_label("↑");
@@ -781,25 +821,25 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     g_object_unref(app->store_remote);
 
     GtkCellRenderer *r0 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c0 =
-        gtk_tree_view_column_new_with_attributes("Tên", r0, "text", REM_COL_DISPLAY, NULL);
-    gtk_tree_view_column_set_expand(c0, TRUE);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), c0);
+    app->remote_col_name = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_NAME), r0, "text", REM_COL_DISPLAY, NULL);
+    gtk_tree_view_column_set_expand(app->remote_col_name, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), app->remote_col_name);
 
     GtkCellRenderer *r1 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c1 =
-        gtk_tree_view_column_new_with_attributes("Kích thước", r1, "text", REM_COL_SIZE, NULL);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), c1);
+    app->remote_col_size = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_SIZE), r1, "text", REM_COL_SIZE, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), app->remote_col_size);
 
     GtkCellRenderer *r2 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c2 =
-        gtk_tree_view_column_new_with_attributes("Quyền", r2, "text", REM_COL_PERM, NULL);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), c2);
+    app->remote_col_perm = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_PERM), r2, "text", REM_COL_PERM, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), app->remote_col_perm);
 
     GtkCellRenderer *r3 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *c3 =
-        gtk_tree_view_column_new_with_attributes("Mức", r3, "text", REM_COL_LEVEL, NULL);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), c3);
+    app->remote_col_level = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_LEVEL), r3, "text", REM_COL_LEVEL, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_remote), app->remote_col_level);
 
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC,
@@ -808,11 +848,11 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(vbox), scroll, TRUE, TRUE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    app->btn_download = gtk_button_new_with_label("← Download");
-    app->btn_mkdir = gtk_button_new_with_label("Thư mục mới");
-    app->btn_rename = gtk_button_new_with_label("Đổi tên");
-    app->btn_delete = gtk_button_new_with_label("Xóa");
-    app->btn_perm = gtk_button_new_with_label("Quyền");
+    app->btn_download = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_DOWNLOAD));
+    app->btn_mkdir = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_MKDIR));
+    app->btn_rename = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_RENAME));
+    app->btn_delete = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_DELETE));
+    app->btn_perm = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_PERM));
 
     gtk_box_pack_start(GTK_BOX(bar), app->btn_download, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_mkdir, FALSE, FALSE, 0);
@@ -833,12 +873,21 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     return vbox;
 }
 
+static void on_main_lang_changed(GtkComboBox *combo, gpointer user_data) {
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->syncing_lang_ui)
+        return;
+    int idx = gtk_combo_box_get_active(combo);
+    gui_apply_language(app, (idx == 1) ? FSP_LANG_VI : FSP_LANG_EN);
+}
+
 void gui_main_create(fsp_gui_app_t *app) {
     if (!app)
         return;
 
     app->main_window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app->main_window), "FSP Client - Quản lý tệp");
+    gtk_window_set_title(GTK_WINDOW(app->main_window),
+                         fsp_i18n_tr(app->lang, FSP_MSG_MAIN_WIN_TITLE));
     gtk_window_set_default_size(GTK_WINDOW(app->main_window), 1020, 680);
     gtk_window_set_position(GTK_WINDOW(app->main_window), GTK_WIN_POS_CENTER);
     gtk_container_set_border_width(GTK_CONTAINER(app->main_window), 8);
@@ -848,21 +897,32 @@ void gui_main_create(fsp_gui_app_t *app) {
 
     /* Thanh trên cùng */
     GtkWidget *top_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    app->lbl_conn_info = gtk_label_new("Chưa kết nối");
+    app->lbl_conn_info = gtk_label_new(fsp_i18n_tr(app->lang, FSP_MSG_NOT_CONNECTED));
     gtk_widget_set_halign(app->lbl_conn_info, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(top_bar), app->lbl_conn_info, TRUE, TRUE, 0);
 
-    app->btn_search = gtk_button_new_with_label("Tìm kiếm");
-    app->btn_refresh = gtk_button_new_with_label("Làm mới");
-    app->btn_logout = gtk_button_new_with_label("Đăng xuất");
+    app->main_lbl_lang = gtk_label_new(fsp_i18n_tr(app->lang, FSP_MSG_LANG_LABEL));
+    app->main_combo_lang = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->main_combo_lang),
+                                   fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_LANG_EN));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->main_combo_lang),
+                                   fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_LANG_VI));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(app->main_combo_lang),
+                             (app->lang == FSP_LANG_VI) ? 1 : 0);
+
+    app->btn_search = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_SEARCH));
+    app->btn_refresh = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_REFRESH));
+    app->btn_logout = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_LOGOUT));
 
     gtk_box_pack_end(GTK_BOX(top_bar), app->btn_logout, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(top_bar), app->btn_refresh, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(top_bar), app->btn_search, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(top_bar), app->main_combo_lang, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(top_bar), app->main_lbl_lang, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), top_bar, FALSE, FALSE, 0);
 
     /* Vùng nhật ký kiểu FileZilla (NFR-F4) */
-    GtkWidget *log_frame = gtk_frame_new("NHẬT KÝ LỆNH");
+    app->log_frame = gtk_frame_new(fsp_i18n_tr(app->lang, FSP_MSG_FRAME_LOG));
     app->txt_log = gtk_text_view_new();
     gtk_text_view_set_editable(GTK_TEXT_VIEW(app->txt_log), FALSE);
     gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(app->txt_log), FALSE);
@@ -873,8 +933,8 @@ void gui_main_create(fsp_gui_app_t *app) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(log_scroll), GTK_POLICY_AUTOMATIC,
                                    GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(log_scroll), app->txt_log);
-    gtk_container_add(GTK_CONTAINER(log_frame), log_scroll);
-    gtk_box_pack_start(GTK_BOX(vbox), log_frame, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(app->log_frame), log_scroll);
+    gtk_box_pack_start(GTK_BOX(vbox), app->log_frame, FALSE, FALSE, 0);
 
     /* Hai ngăn Local / Remote */
     GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
@@ -884,47 +944,153 @@ void gui_main_create(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(vbox), paned, TRUE, TRUE, 0);
 
     /* Bảng Hàng đợi truyền tải (M4.5 - NFR-F4) */
-    GtkWidget *queue_frame = gtk_frame_new("HÀNG ĐỢI TRUYỀN TẢI");
+    app->queue_frame = gtk_frame_new(fsp_i18n_tr(app->lang, FSP_MSG_FRAME_QUEUE));
     app->store_queue = gtk_list_store_new(QUEUE_NUM_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT,
                                           G_TYPE_STRING, G_TYPE_UINT64);
     app->tree_queue = gtk_tree_view_new_with_model(GTK_TREE_MODEL(app->store_queue));
     g_object_unref(app->store_queue);
 
     GtkCellRenderer *qr0 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *qc0 =
-        gtk_tree_view_column_new_with_attributes("Hướng", qr0, "text", QUEUE_COL_DIR, NULL);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc0);
+    app->queue_col_dir = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_DIR), qr0, "text", QUEUE_COL_DIR, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), app->queue_col_dir);
 
     GtkCellRenderer *qr1 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *qc1 =
-        gtk_tree_view_column_new_with_attributes("Tên", qr1, "text", QUEUE_COL_NAME, NULL);
-    gtk_tree_view_column_set_expand(qc1, TRUE);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc1);
+    app->queue_col_name = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_NAME), qr1, "text", QUEUE_COL_NAME, NULL);
+    gtk_tree_view_column_set_expand(app->queue_col_name, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), app->queue_col_name);
 
     GtkCellRenderer *qr2 = gtk_cell_renderer_progress_new();
-    GtkTreeViewColumn *qc2 = gtk_tree_view_column_new_with_attributes("Tiến trình", qr2, "value",
-                                                                      QUEUE_COL_PERCENT, NULL);
-    gtk_tree_view_column_set_min_width(qc2, 180);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc2);
+    app->queue_col_progress = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_PROGRESS), qr2, "value", QUEUE_COL_PERCENT, NULL);
+    gtk_tree_view_column_set_min_width(app->queue_col_progress, 180);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), app->queue_col_progress);
 
     GtkCellRenderer *qr3 = gtk_cell_renderer_text_new();
-    GtkTreeViewColumn *qc3 =
-        gtk_tree_view_column_new_with_attributes("Trạng thái", qr3, "text", QUEUE_COL_STATUS, NULL);
-    gtk_tree_view_column_set_expand(qc3, TRUE);
-    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc3);
+    app->queue_col_status = gtk_tree_view_column_new_with_attributes(
+        fsp_i18n_tr(app->lang, FSP_MSG_COL_STATUS), qr3, "text", QUEUE_COL_STATUS, NULL);
+    gtk_tree_view_column_set_expand(app->queue_col_status, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), app->queue_col_status);
 
     GtkWidget *queue_scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_widget_set_size_request(queue_scroll, -1, 120);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(queue_scroll), GTK_POLICY_AUTOMATIC,
                                    GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(queue_scroll), app->tree_queue);
-    gtk_container_add(GTK_CONTAINER(queue_frame), queue_scroll);
-    gtk_box_pack_start(GTK_BOX(vbox), queue_frame, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(app->queue_frame), queue_scroll);
+    gtk_box_pack_start(GTK_BOX(vbox), app->queue_frame, FALSE, FALSE, 0);
 
+    g_signal_connect(app->main_combo_lang, "changed", G_CALLBACK(on_main_lang_changed), app);
     g_signal_connect(app->btn_search, "clicked", G_CALLBACK(on_search_clicked), app);
     g_signal_connect(app->btn_refresh, "clicked", G_CALLBACK(on_refresh_clicked), app);
     g_signal_connect(app->btn_logout, "clicked", G_CALLBACK(on_logout_clicked), app);
     g_signal_connect(app->main_window, "delete-event", G_CALLBACK(on_main_delete_event), app);
+}
+
+void gui_apply_language(fsp_gui_app_t *app, fsp_lang_t lang) {
+    if (!app)
+        return;
+
+    app->lang = lang;
+    app->syncing_lang_ui = true;
+    int active_idx = (lang == FSP_LANG_VI) ? 1 : 0;
+
+    if (app->login_window) {
+        gtk_window_set_title(GTK_WINDOW(app->login_window),
+                             fsp_i18n_tr(lang, FSP_MSG_LOGIN_WIN_TITLE));
+    }
+    if (app->login_lbl_title) {
+        gchar *markup =
+            g_markup_printf_escaped("<b>%s</b>", fsp_i18n_tr(lang, FSP_MSG_LOGIN_HEADER));
+        if (markup) {
+            gtk_label_set_markup(GTK_LABEL(app->login_lbl_title), markup);
+            g_free(markup);
+        }
+    }
+    if (app->login_lbl_host)
+        gtk_label_set_text(GTK_LABEL(app->login_lbl_host), fsp_i18n_tr(lang, FSP_MSG_LBL_SERVER));
+    if (app->login_lbl_port)
+        gtk_label_set_text(GTK_LABEL(app->login_lbl_port), fsp_i18n_tr(lang, FSP_MSG_LBL_PORT));
+    if (app->login_lbl_user)
+        gtk_label_set_text(GTK_LABEL(app->login_lbl_user), fsp_i18n_tr(lang, FSP_MSG_LBL_USERNAME));
+    if (app->login_lbl_pass)
+        gtk_label_set_text(GTK_LABEL(app->login_lbl_pass), fsp_i18n_tr(lang, FSP_MSG_LBL_PASSWORD));
+    if (app->login_lbl_lang)
+        gtk_label_set_text(GTK_LABEL(app->login_lbl_lang), fsp_i18n_tr(lang, FSP_MSG_LANG_LABEL));
+    if (app->login_combo_lang)
+        gtk_combo_box_set_active(GTK_COMBO_BOX(app->login_combo_lang), active_idx);
+    if (app->btn_login)
+        gtk_button_set_label(GTK_BUTTON(app->btn_login), fsp_i18n_tr(lang, FSP_MSG_BTN_LOGIN));
+    if (app->btn_register)
+        gtk_button_set_label(GTK_BUTTON(app->btn_register),
+                             fsp_i18n_tr(lang, FSP_MSG_BTN_REGISTER));
+
+    if (app->main_window) {
+        gtk_window_set_title(GTK_WINDOW(app->main_window),
+                             fsp_i18n_tr(lang, FSP_MSG_MAIN_WIN_TITLE));
+    }
+    update_header_label(app);
+    if (app->main_lbl_lang)
+        gtk_label_set_text(GTK_LABEL(app->main_lbl_lang), fsp_i18n_tr(lang, FSP_MSG_LANG_LABEL));
+    if (app->main_combo_lang)
+        gtk_combo_box_set_active(GTK_COMBO_BOX(app->main_combo_lang), active_idx);
+    if (app->btn_search)
+        gtk_button_set_label(GTK_BUTTON(app->btn_search), fsp_i18n_tr(lang, FSP_MSG_BTN_SEARCH));
+    if (app->btn_refresh)
+        gtk_button_set_label(GTK_BUTTON(app->btn_refresh), fsp_i18n_tr(lang, FSP_MSG_BTN_REFRESH));
+    if (app->btn_logout)
+        gtk_button_set_label(GTK_BUTTON(app->btn_logout), fsp_i18n_tr(lang, FSP_MSG_BTN_LOGOUT));
+    if (app->log_frame)
+        gtk_frame_set_label(GTK_FRAME(app->log_frame), fsp_i18n_tr(lang, FSP_MSG_FRAME_LOG));
+
+    if (app->lbl_local)
+        gtk_label_set_text(GTK_LABEL(app->lbl_local), fsp_i18n_tr(lang, FSP_MSG_LBL_LOCAL));
+    if (app->local_col_name)
+        gtk_tree_view_column_set_title(app->local_col_name, fsp_i18n_tr(lang, FSP_MSG_COL_NAME));
+    if (app->local_col_size)
+        gtk_tree_view_column_set_title(app->local_col_size, fsp_i18n_tr(lang, FSP_MSG_COL_SIZE));
+    if (app->btn_upload)
+        gtk_button_set_label(GTK_BUTTON(app->btn_upload), fsp_i18n_tr(lang, FSP_MSG_BTN_UPLOAD));
+
+    if (app->lbl_remote)
+        gtk_label_set_text(GTK_LABEL(app->lbl_remote), fsp_i18n_tr(lang, FSP_MSG_LBL_REMOTE));
+    if (app->remote_col_name)
+        gtk_tree_view_column_set_title(app->remote_col_name, fsp_i18n_tr(lang, FSP_MSG_COL_NAME));
+    if (app->remote_col_size)
+        gtk_tree_view_column_set_title(app->remote_col_size, fsp_i18n_tr(lang, FSP_MSG_COL_SIZE));
+    if (app->remote_col_perm)
+        gtk_tree_view_column_set_title(app->remote_col_perm, fsp_i18n_tr(lang, FSP_MSG_COL_PERM));
+    if (app->remote_col_level)
+        gtk_tree_view_column_set_title(app->remote_col_level, fsp_i18n_tr(lang, FSP_MSG_COL_LEVEL));
+    if (app->btn_download)
+        gtk_button_set_label(GTK_BUTTON(app->btn_download),
+                             fsp_i18n_tr(lang, FSP_MSG_BTN_DOWNLOAD));
+    if (app->btn_mkdir)
+        gtk_button_set_label(GTK_BUTTON(app->btn_mkdir), fsp_i18n_tr(lang, FSP_MSG_BTN_MKDIR));
+    if (app->btn_rename)
+        gtk_button_set_label(GTK_BUTTON(app->btn_rename), fsp_i18n_tr(lang, FSP_MSG_BTN_RENAME));
+    if (app->btn_delete)
+        gtk_button_set_label(GTK_BUTTON(app->btn_delete), fsp_i18n_tr(lang, FSP_MSG_BTN_DELETE));
+    if (app->btn_perm)
+        gtk_button_set_label(GTK_BUTTON(app->btn_perm), fsp_i18n_tr(lang, FSP_MSG_BTN_PERM));
+
+    if (app->queue_frame)
+        gtk_frame_set_label(GTK_FRAME(app->queue_frame), fsp_i18n_tr(lang, FSP_MSG_FRAME_QUEUE));
+    if (app->queue_col_dir)
+        gtk_tree_view_column_set_title(app->queue_col_dir, fsp_i18n_tr(lang, FSP_MSG_COL_DIR));
+    if (app->queue_col_name)
+        gtk_tree_view_column_set_title(app->queue_col_name, fsp_i18n_tr(lang, FSP_MSG_COL_NAME));
+    if (app->queue_col_progress)
+        gtk_tree_view_column_set_title(app->queue_col_progress,
+                                       fsp_i18n_tr(lang, FSP_MSG_COL_PROGRESS));
+    if (app->queue_col_status)
+        gtk_tree_view_column_set_title(app->queue_col_status,
+                                       fsp_i18n_tr(lang, FSP_MSG_COL_STATUS));
+
+    gui_transfer_queue_retranslate(&app->transfer_queue, lang);
+    rebuild_queue_store(app);
+    app->syncing_lang_ui = false;
 }
 
 void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char *host,
@@ -954,8 +1120,8 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
     }
 
     char welcome[GUI_USER_MAX + GUI_HOST_MAX + 64];
-    snprintf(welcome, sizeof(welcome), "> Đã kết nối tới %s@%s:%u", app->current_user,
-             app->connected_host, app->connected_port);
+    snprintf(welcome, sizeof(welcome), fsp_i18n_tr(app->lang, FSP_MSG_CONNECTED_LOG_FMT),
+             app->current_user, app->connected_host, app->connected_port);
     append_log(app, welcome);
 
     refresh_local_pane(app);
@@ -976,8 +1142,9 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         return;
 
     if (ev->ev_type == CLIENT_EV_PROGRESS) {
-        int qidx = gui_transfer_queue_on_progress(&app->transfer_queue, ev->req_id, ev->percent,
-                                                  ev->bytes_done, ev->bytes_total);
+        int qidx =
+            gui_transfer_queue_on_progress_lang(&app->transfer_queue, ev->req_id, ev->percent,
+                                                ev->bytes_done, ev->bytes_total, app->lang);
         if (qidx >= 0) {
             update_queue_row(app, ev->req_id, &app->transfer_queue.items[qidx]);
         }
@@ -998,7 +1165,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         client_net_post(app->net, &disc);
 
         gtk_widget_hide(app->main_window);
-        gui_login_show(app, "Đã đăng xuất.", GUI_STATUS_INFO);
+        gui_login_show(app, fsp_i18n_tr(app->lang, FSP_MSG_LOGGED_OUT), GUI_STATUS_INFO);
         return;
     }
 
@@ -1008,19 +1175,22 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         sync_buttons_sensitivity(app);
 
         char log_line[GUI_PATH_MAX + 256];
-        gui_format_log_line(ev, log_line, sizeof(log_line));
+        gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
         append_log(app, log_line);
 
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
-            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
             handle_session_expired(app, err_msg);
         } else if (ev->status == (int)FSP_STATUS_OK) {
             gui_dialog_perm_open(app, app->perm_target_path, &ev->perm_info);
         } else {
             char err_msg[GUI_MSG_MAX];
-            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
-            gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi xem phân quyền", err_msg);
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
+            gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                                  fsp_i18n_tr(app->lang, FSP_MSG_DLG_PERM_GET_ERR_TITLE), err_msg);
         }
         return;
     }
@@ -1029,12 +1199,13 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
          ev->cmd_type == CMD_PERM_REVOKE) &&
         app->perm_set_req_id != 0 && ev->req_id == app->perm_set_req_id) {
         char log_line[GUI_PATH_MAX + 256];
-        gui_format_log_line(ev, log_line, sizeof(log_line));
+        gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
         append_log(app, log_line);
 
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
-            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
             handle_session_expired(app, err_msg);
         } else {
             gui_dialog_perm_on_result(app, ev);
@@ -1044,12 +1215,13 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
 
     if (ev->cmd_type == CMD_SEARCH && app->search_req_id != 0 && ev->req_id == app->search_req_id) {
         char log_line[GUI_PATH_MAX + 256];
-        gui_format_log_line(ev, log_line, sizeof(log_line));
+        gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
         append_log(app, log_line);
 
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
-            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
             handle_session_expired(app, err_msg);
         } else {
             gui_dialog_search_on_result(app, ev);
@@ -1059,21 +1231,21 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
 
     char err_msg[GUI_MSG_MAX];
     gui_main_outcome_t outcome =
-        gui_main_handle_event(&app->main_state, ev, err_msg, sizeof(err_msg));
+        gui_main_handle_event_lang(&app->main_state, ev, err_msg, sizeof(err_msg), app->lang);
     if (outcome == GUI_MAIN_EV_NONE)
         return;
 
     if (ev->cmd_type == CMD_UPLOAD || ev->cmd_type == CMD_DOWNLOAD ||
         ev->cmd_type == CMD_UPLOAD_DIR || ev->cmd_type == CMD_DOWNLOAD_DIR) {
-        int qidx = gui_transfer_queue_on_result(&app->transfer_queue, ev->req_id, ev->status,
-                                                ev->message, ev->skipped);
+        int qidx = gui_transfer_queue_on_result_lang(&app->transfer_queue, ev->req_id, ev->status,
+                                                     ev->message, ev->skipped, app->lang);
         if (qidx >= 0) {
             update_queue_row(app, ev->req_id, &app->transfer_queue.items[qidx]);
         }
     }
 
     char log_line[GUI_PATH_MAX + 256];
-    gui_format_log_line(ev, log_line, sizeof(log_line));
+    gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
     append_log(app, log_line);
 
     sync_buttons_sensitivity(app);
@@ -1129,7 +1301,8 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
             if (ev->cmd_type == CMD_CD && app->entry_remote_path) {
                 gtk_entry_set_text(GTK_ENTRY(app->entry_remote_path), app->main_state.remote_cwd);
             }
-            gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thao tác thất bại", err_msg);
+            gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                                  fsp_i18n_tr(app->lang, FSP_MSG_DLG_OP_FAILED_TITLE), err_msg);
             break;
 
         case GUI_MAIN_EV_NONE:
@@ -1143,10 +1316,29 @@ int main(int argc, char **argv) {
 
     fsp_gui_app_t app;
     memset(&app, 0, sizeof(app));
+    app.lang = FSP_LANG_EN;
+
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
+            fsp_lang_t parsed = FSP_LANG_EN;
+            if (fsp_i18n_parse_lang(argv[++i], &parsed) == 0) {
+                app.lang = parsed;
+            } else {
+                fprintf(stderr, "Unknown --lang value '%s', defaulting to 'en'.\n", argv[i]);
+            }
+        } else if (strncmp(argv[i], "--lang=", 7) == 0) {
+            fsp_lang_t parsed = FSP_LANG_EN;
+            if (fsp_i18n_parse_lang(argv[i] + 7, &parsed) == 0) {
+                app.lang = parsed;
+            } else {
+                fprintf(stderr, "Unknown --lang value '%s', defaulting to 'en'.\n", argv[i] + 7);
+            }
+        }
+    }
 
     app.net = client_net_start(gui_net_dispatch, &app);
     if (!app.net) {
-        fprintf(stderr, "Khong the khoi dong luong mang FSP client.\n");
+        fprintf(stderr, "Failed to start FSP client network thread.\n");
         return 1;
     }
 

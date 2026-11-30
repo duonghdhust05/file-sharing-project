@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "client/client_net.h"
+#include "client/fsp_i18n.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,11 @@ typedef struct {
     bool done;
     bool failed;
     int percent;
+    size_t bytes_done;
+    size_t bytes_total;
+    int result_status;
+    size_t skipped;
+    char raw_error[128];
     char name[GUI_NAME_MAX];
     char status_text[128];
 } gui_transfer_item_t;
@@ -89,6 +95,9 @@ bool gui_main_begin_op(gui_main_state_t *st, uint64_t req_id);
 gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_event_t *ev,
                                          char *out_err, size_t out_err_size);
 
+gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client_net_event_t *ev,
+                                              char *out_err, size_t out_err_size, fsp_lang_t lang);
+
 /**
  * Liệt kê thư mục cục bộ bằng opendir/readdir/stat (bỏ qua "." và "..").
  * Sắp xếp thư mục lên trước, sau đó theo thứ tự tên tăng dần không phân biệt hoa thường.
@@ -115,12 +124,18 @@ void gui_format_perm_str(uint16_t perm_bits, char out[10]);
 /** Chuyển fsp_sharing_level_t sang nhãn ngắn 3 ký tự ("PRV", "SHR", "PUB"). */
 const char *gui_format_sharing_level(int level);
 
-/** Định dạng thông báo lỗi tiếng Việt rõ nghĩa cho các lệnh màn hình chính (NFR-F2). */
+/** Định dạng thông báo lỗi rõ nghĩa cho các lệnh màn hình chính theo ngôn ngữ (NFR-F2). */
 void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
                            char *out_msg, size_t out_size);
 
+void gui_main_format_error_lang(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                                char *out_msg, size_t out_size, fsp_lang_t lang);
+
 /** Định dạng một dòng nhật ký lệnh kiểu FileZilla (NFR-F4). */
 void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_size);
+
+void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t out_size,
+                              fsp_lang_t lang);
 
 /** Khởi tạo hàng đợi truyền tải rỗng (M4.5 - NFR-F4). */
 void gui_transfer_queue_init(gui_transfer_queue_t *q);
@@ -132,13 +147,25 @@ void gui_transfer_queue_init(gui_transfer_queue_t *q);
 int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
                            const char *name);
 
+int gui_transfer_queue_add_lang(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload,
+                                bool is_dir, const char *name, fsp_lang_t lang);
+
 /** Cập nhật % tiến trình cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
 int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
                                    size_t bytes_done, size_t bytes_total);
 
+int gui_transfer_queue_on_progress_lang(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                        size_t bytes_done, size_t bytes_total, fsp_lang_t lang);
+
 /** Cập nhật kết quả hoàn thành/lỗi cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
 int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
                                  const char *server_msg, size_t skipped);
+
+int gui_transfer_queue_on_result_lang(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                      const char *server_msg, size_t skipped, fsp_lang_t lang);
+
+/** Cập nhật lại status_text toàn bộ mục trong hàng đợi khi đổi ngôn ngữ EN/VI. */
+void gui_transfer_queue_retranslate(gui_transfer_queue_t *q, fsp_lang_t lang);
 
 /** Đóng gói 9 cờ r/w/s của Owner/Group/Others thành perm_bits (0..0777) (M4.6 - UC13). */
 uint16_t gui_perm_bits_from_flags(bool ow_r, bool ow_w, bool ow_s, bool gr_r, bool gr_w, bool gr_s,

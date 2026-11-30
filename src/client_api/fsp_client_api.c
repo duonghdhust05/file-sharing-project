@@ -100,7 +100,7 @@ static int parse_status_and_error(fsp_client_t *cli, const fsp_frame_t *resp) {
             if (fsp_json_get_str((const char *)resp->payload, "error", err, sizeof(err)) == 0) {
                 snprintf(cli->last_error, sizeof(cli->last_error), "%s", err);
             } else {
-                snprintf(cli->last_error, sizeof(cli->last_error), "Mã lỗi %lld", status);
+                snprintf(cli->last_error, sizeof(cli->last_error), "Error code %lld", status);
             }
         }
     }
@@ -324,8 +324,7 @@ int fsp_client_connect(fsp_client_t *cli, const char *host, uint16_t port) {
 
     int fd = fsp_connect(host, port);
     if (fd < 0) {
-        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể kết nối tới %s:%u", host,
-                 port);
+        snprintf(cli->last_error, sizeof(cli->last_error), "Cannot connect to %s:%u", host, port);
         return -1;
     }
 
@@ -599,14 +598,14 @@ int fsp_client_upload_file(fsp_client_t *cli, const char *local_path, const char
 
     struct stat st_local;
     if (stat(local_path, &st_local) != 0 || !S_ISREG(st_local.st_mode)) {
-        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể mở tệp cục bộ");
+        snprintf(cli->last_error, sizeof(cli->last_error), "Cannot open local file");
         goto cleanup;
     }
     uint64_t file_size = (uint64_t)st_local.st_size;
 
     fp = fopen(local_path, "rb");
     if (!fp) {
-        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể đọc tệp cục bộ");
+        snprintf(cli->last_error, sizeof(cli->last_error), "Cannot read local file");
         goto cleanup;
     }
 
@@ -738,7 +737,7 @@ int fsp_client_download_file(fsp_client_t *cli, const char *remote_path, const c
 
     fp = fopen(part_path, "wb");
     if (!fp) {
-        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể tạo tệp tạm .part");
+        snprintf(cli->last_error, sizeof(cli->last_error), "Cannot create temporary .part file");
         goto cleanup;
     }
     part_created = 1;
@@ -768,7 +767,7 @@ int fsp_client_download_file(fsp_client_t *cli, const char *remote_path, const c
         const uint8_t *cdata = cf.payload + FSP_CHUNK_HEADER_SIZE;
         uint32_t actual_crc = fsp_crc32(cdata, hdr.chunk_size);
         if (actual_crc != hdr.chunk_crc) {
-            snprintf(cli->last_error, sizeof(cli->last_error), "Sai CRC32 ở chunk %llu",
+            snprintf(cli->last_error, sizeof(cli->last_error), "CRC32 mismatch at chunk %llu",
                      (unsigned long long)idx);
             fsp_frame_free(&cf);
             fsp_client_disconnect(cli);
@@ -800,7 +799,7 @@ int fsp_client_download_file(fsp_client_t *cli, const char *remote_path, const c
     fp = NULL;
 
     if (rename(part_path, local_path) != 0) {
-        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể hoàn tất đổi tên tệp .part");
+        snprintf(cli->last_error, sizeof(cli->last_error), "Cannot finalize temporary .part file");
         goto cleanup;
     }
     part_created = 0;

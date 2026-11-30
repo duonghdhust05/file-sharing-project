@@ -444,6 +444,49 @@ static int test_login_integration_with_server(void) {
     return 0;
 }
 
+/* @covers: NFR-F2, NFR-F5 */
+static int test_i18n_dictionary_and_login_english(void) {
+    fsp_lang_t parsed = FSP_LANG_VI;
+    CHECK(fsp_i18n_parse_lang("en", &parsed) == 0 && parsed == FSP_LANG_EN, "parse en");
+    CHECK(fsp_i18n_parse_lang("VI", &parsed) == 0 && parsed == FSP_LANG_VI, "parse VI");
+    CHECK(fsp_i18n_parse_lang("fr", &parsed) == -1, "reject unsupported lang");
+
+    size_t n = fsp_i18n_count();
+    CHECK(n > 50, "i18n dictionary populated");
+    for (size_t i = 0; i < n; ++i) {
+        const char *en = fsp_i18n_tr(FSP_LANG_EN, (fsp_msg_id_t)i);
+        const char *vi = fsp_i18n_tr(FSP_LANG_VI, (fsp_msg_id_t)i);
+        CHECK(en != NULL && en[0] != '\0', "EN entry non-empty");
+        CHECK(vi != NULL && vi[0] != '\0', "VI entry non-empty");
+        for (const unsigned char *p = (const unsigned char *)en; *p; ++p) {
+            if (p[0] == 0xE2u && p[1] == 0x86u && p[2] >= 0x90u && p[2] <= 0x93u) {
+                p += 2;
+                continue;
+            }
+            CHECK(*p < 0x80u, "EN entry must not contain Vietnamese UTF-8 characters");
+        }
+    }
+
+    char err[GUI_MSG_MAX];
+    uint16_t port = 0;
+    CHECK(!gui_login_validate_input_lang(GUI_AUTH_LOGIN, "", "8088", "alice", "pass1234", &port,
+                                         err, sizeof(err), FSP_LANG_EN),
+          "empty host rejected in EN");
+    CHECK(strstr(err, "server") != NULL || strstr(err, "Server") != NULL,
+          "EN validation error message");
+
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_UNAUTHORIZED,
+                                "Sai ten dang nhap hoac mat khau", err, sizeof(err), FSP_LANG_EN);
+    CHECK(strcmp(err, "Incorrect username or password.") == 0,
+          "EN 401 login never leaks Vietnamese server text");
+
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_UNAUTHORIZED,
+                                "Tai khoan bi tam khoa do dang nhap sai qua 5 lan", err,
+                                sizeof(err), FSP_LANG_EN);
+    CHECK(strstr(err, "locked") != NULL, "EN lockout error message");
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -452,6 +495,7 @@ int main(void) {
     RUN_TEST(test_login_error_formatting, passed);
     RUN_TEST(test_login_state_machine_and_double_submit, passed);
     RUN_TEST(test_login_integration_with_server, passed);
+    RUN_TEST(test_i18n_dictionary_and_login_english, passed);
 
     printf("\n=== ALL %d GUI LOGIN TESTS PASSED ===\n", passed);
     return 0;

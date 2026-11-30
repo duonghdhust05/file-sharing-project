@@ -64,8 +64,8 @@ bool gui_main_begin_op(gui_main_state_t *st, uint64_t req_id) {
     return true;
 }
 
-gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_event_t *ev,
-                                         char *out_err, size_t out_err_size) {
+gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client_net_event_t *ev,
+                                              char *out_err, size_t out_err_size, fsp_lang_t lang) {
     if (out_err && out_err_size > 0)
         out_err[0] = '\0';
     if (!st || !ev || ev->ev_type != CLIENT_EV_RESULT)
@@ -92,14 +92,16 @@ gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_
     }
 
     if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
-        gui_main_format_error(ev->cmd_type, ev->status, ev->message, out_err, out_err_size);
+        gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, out_err, out_err_size,
+                                   lang);
         return GUI_MAIN_EV_SESSION_EXPIRED;
     }
 
     bool ok = (ev->status == (int)FSP_STATUS_OK || ev->status == (int)FSP_STATUS_CREATED ||
                ev->status == 0);
     if (!ok) {
-        gui_main_format_error(ev->cmd_type, ev->status, ev->message, out_err, out_err_size);
+        gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, out_err, out_err_size,
+                                   lang);
         return GUI_MAIN_EV_ERROR;
     }
 
@@ -121,6 +123,11 @@ gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_
         return GUI_MAIN_EV_OP_OK_REFRESH_LOCAL;
     }
     return GUI_MAIN_EV_OP_OK_REFRESH_REMOTE;
+}
+
+gui_main_outcome_t gui_main_handle_event(gui_main_state_t *st, const client_net_event_t *ev,
+                                         char *out_err, size_t out_err_size) {
+    return gui_main_handle_event_lang(st, ev, out_err, out_err_size, FSP_LANG_VI);
 }
 
 int gui_local_list_dir(const char *dir_path, gui_local_entry_t *out, size_t max_out,
@@ -289,56 +296,25 @@ const char *gui_format_sharing_level(int level) {
     }
 }
 
-void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
-                           char *out_msg, size_t out_size) {
+void gui_main_format_error_lang(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                                char *out_msg, size_t out_size, fsp_lang_t lang) {
     if (!out_msg || out_size == 0)
         return;
 
-    const char *detail = (server_msg && server_msg[0] != '\0') ? server_msg : NULL;
-    switch (status) {
-        case -1:
-            if (detail) {
-                snprintf(out_msg, out_size, "Lỗi kết nối hoặc I/O: %s", detail);
-            } else {
-                snprintf(out_msg, out_size, "Mất kết nối máy chủ hoặc lỗi đọc/ghi tệp.");
-            }
-            break;
-        case FSP_STATUS_BAD_REQUEST:
-            snprintf(out_msg, out_size, "Yêu cầu không hợp lệ (400)%s%s.", detail ? ": " : "",
-                     detail ? detail : "");
-            break;
-        case FSP_STATUS_UNAUTHORIZED:
-            snprintf(out_msg, out_size,
-                     "Phiên đăng nhập đã hết hạn (401). Vui lòng đăng nhập lại.");
-            break;
-        case FSP_STATUS_FORBIDDEN:
-            if (cmd_type == CMD_PERM_SET || cmd_type == CMD_PERM_GET ||
-                cmd_type == CMD_PERM_GRANT || cmd_type == CMD_PERM_REVOKE) {
-                snprintf(out_msg, out_size,
-                         "Không có quyền thay đổi/xem phân quyền mục này (403).");
-            } else {
-                snprintf(out_msg, out_size, "Bạn không có quyền thực hiện thao tác này (403)%s%s.",
-                         detail ? ": " : "", detail ? detail : "");
-            }
-            break;
-        case FSP_STATUS_NOT_FOUND:
-            snprintf(out_msg, out_size, "Không tìm thấy tệp hoặc thư mục (404).");
-            break;
-        case FSP_STATUS_CONFLICT:
-            snprintf(out_msg, out_size, "Tệp hoặc thư mục đã tồn tại (409).");
-            break;
-        case FSP_STATUS_PAYLOAD_TOO_LARGE:
-            snprintf(out_msg, out_size, "Kích thước dữ liệu vượt quá giới hạn cho phép (413).");
-            break;
-        case FSP_STATUS_INTERNAL_SERVER_ERROR:
-            snprintf(out_msg, out_size, "Lỗi nội bộ máy chủ (500)%s%s.", detail ? ": " : "",
-                     detail ? detail : "");
-            break;
-        default:
-            snprintf(out_msg, out_size, "Thao tác thất bại (mã %d)%s%s.", status,
-                     detail ? ": " : "", detail ? detail : "");
-            break;
+    fsp_err_ctx_t ctx = FSP_ERR_CTX_GENERAL;
+    if (cmd_type == CMD_PERM_GET || cmd_type == CMD_PERM_SET || cmd_type == CMD_PERM_GRANT ||
+        cmd_type == CMD_PERM_REVOKE) {
+        ctx = FSP_ERR_CTX_PERM;
+    } else if (cmd_type == CMD_UPLOAD || cmd_type == CMD_DOWNLOAD || cmd_type == CMD_UPLOAD_DIR ||
+               cmd_type == CMD_DOWNLOAD_DIR) {
+        ctx = FSP_ERR_CTX_TRANSFER;
     }
+    fsp_i18n_format_error(lang, ctx, status, server_msg, out_msg, out_size);
+}
+
+void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *server_msg,
+                           char *out_msg, size_t out_size) {
+    gui_main_format_error_lang(cmd_type, status, server_msg, out_msg, out_size, FSP_LANG_VI);
 }
 
 static const char *cmd_label(client_cmd_type_t t) {
@@ -380,7 +356,8 @@ static const char *cmd_label(client_cmd_type_t t) {
     }
 }
 
-void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_size) {
+void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t out_size,
+                              fsp_lang_t lang) {
     if (!out || out_size == 0)
         return;
     if (!ev) {
@@ -393,25 +370,65 @@ void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_siz
                ev->status == 0);
     if (ok) {
         if (ev->cmd_type == CMD_LIST) {
-            snprintf(out, out_size, "> %s %s ... %d OK (%zu mục)", label,
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_LIST_OK_FMT), label,
                      ev->path[0] ? ev->path : "", ev->status, ev->dir_count);
         } else if (ev->cmd_type == CMD_SEARCH) {
-            snprintf(out, out_size, "> %s ... %d OK (%zu kết quả)", label, ev->status,
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_SEARCH_OK_FMT), label, ev->status,
                      ev->search_count);
         } else if (ev->cmd_type == CMD_DOWNLOAD_DIR && ev->skipped > 0) {
-            snprintf(out, out_size, "> %s ... %d OK (bỏ qua %zu mục thiếu quyền)", label,
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_DL_DIR_SKIP_FMT), label,
                      ev->status, ev->skipped);
         } else {
-            snprintf(out, out_size, "> %s ... %d OK", label, ev->status);
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_OK_FMT), label, ev->status);
         }
     } else {
         char err[200];
-        gui_main_format_error(ev->cmd_type, ev->status, ev->message, err, sizeof(err));
-        snprintf(out, out_size, "> %s ... Lỗi (%d): %s", label, ev->status, err);
+        gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err, sizeof(err), lang);
+        snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_ERR_FMT), label, ev->status, err);
     }
 }
 
+void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_size) {
+    gui_format_log_line_lang(ev, out, out_size, FSP_LANG_VI);
+}
+
 /* ---- Hàng đợi truyền tải (M4.5 - NFR-F4) ---- */
+
+static void format_queue_item_status(gui_transfer_item_t *it, fsp_lang_t lang) {
+    if (!it)
+        return;
+    if (!it->done) {
+        if (it->percent == 0 && it->bytes_done == 0 && it->bytes_total == 0) {
+            snprintf(it->status_text, sizeof(it->status_text), "%s",
+                     fsp_i18n_tr(lang, FSP_MSG_Q_WAITING));
+        } else if (it->bytes_total > 0) {
+            char done_str[32], total_str[32];
+            gui_format_size(false, it->bytes_done, done_str, sizeof(done_str));
+            gui_format_size(false, it->bytes_total, total_str, sizeof(total_str));
+            snprintf(it->status_text, sizeof(it->status_text),
+                     fsp_i18n_tr(lang, FSP_MSG_Q_TRANSFERRING_BYTES_FMT), done_str, total_str);
+        } else {
+            snprintf(it->status_text, sizeof(it->status_text),
+                     fsp_i18n_tr(lang, FSP_MSG_Q_TRANSFERRING_PCT_FMT), it->percent);
+        }
+        return;
+    }
+    if (!it->failed) {
+        if (it->skipped > 0) {
+            snprintf(it->status_text, sizeof(it->status_text),
+                     fsp_i18n_tr(lang, FSP_MSG_Q_DONE_SKIPPED_FMT), it->skipped);
+        } else {
+            snprintf(it->status_text, sizeof(it->status_text), "%s",
+                     fsp_i18n_tr(lang, FSP_MSG_Q_DONE));
+        }
+    } else {
+        char err[96];
+        gui_main_format_error_lang(it->is_upload ? CMD_UPLOAD : CMD_DOWNLOAD, it->result_status,
+                                   it->raw_error, err, sizeof(err), lang);
+        snprintf(it->status_text, sizeof(it->status_text), fsp_i18n_tr(lang, FSP_MSG_Q_FAILED_FMT),
+                 err);
+    }
+}
 
 void gui_transfer_queue_init(gui_transfer_queue_t *q) {
     if (q)
@@ -428,8 +445,8 @@ static int find_transfer_idx(const gui_transfer_queue_t *q, uint64_t req_id) {
     return -1;
 }
 
-int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
-                           const char *name) {
+int gui_transfer_queue_add_lang(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload,
+                                bool is_dir, const char *name, fsp_lang_t lang) {
     if (!q || req_id == 0 || !name || name[0] == '\0')
         return -1;
 
@@ -458,12 +475,17 @@ int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upl
     it->is_dir = is_dir;
     it->percent = 0;
     snprintf(it->name, sizeof(it->name), "%s", name);
-    snprintf(it->status_text, sizeof(it->status_text), "Đang chờ...");
+    format_queue_item_status(it, lang);
     return (int)idx;
 }
 
-int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
-                                   size_t bytes_done, size_t bytes_total) {
+int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
+                           const char *name) {
+    return gui_transfer_queue_add_lang(q, req_id, is_upload, is_dir, name, FSP_LANG_VI);
+}
+
+int gui_transfer_queue_on_progress_lang(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                        size_t bytes_done, size_t bytes_total, fsp_lang_t lang) {
     int idx = find_transfer_idx(q, req_id);
     if (idx < 0)
         return -1;
@@ -474,22 +496,20 @@ int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int
     if (percent > 100)
         percent = 100;
     it->percent = percent;
-
-    char done_str[32];
-    char total_str[32];
-    gui_format_size(false, bytes_done, done_str, sizeof(done_str));
-    gui_format_size(false, bytes_total, total_str, sizeof(total_str));
-    if (bytes_total > 0) {
-        snprintf(it->status_text, sizeof(it->status_text), "Đang truyền (%s / %s)", done_str,
-                 total_str);
-    } else {
-        snprintf(it->status_text, sizeof(it->status_text), "Đang truyền (%d%%)", percent);
-    }
+    it->bytes_done = bytes_done;
+    it->bytes_total = bytes_total;
+    format_queue_item_status(it, lang);
     return idx;
 }
 
-int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
-                                 const char *server_msg, size_t skipped) {
+int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                   size_t bytes_done, size_t bytes_total) {
+    return gui_transfer_queue_on_progress_lang(q, req_id, percent, bytes_done, bytes_total,
+                                               FSP_LANG_VI);
+}
+
+int gui_transfer_queue_on_result_lang(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                      const char *server_msg, size_t skipped, fsp_lang_t lang) {
     int idx = find_transfer_idx(q, req_id);
     if (idx < 0)
         return -1;
@@ -497,25 +517,36 @@ int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int s
     gui_transfer_item_t *it = &q->items[idx];
     it->active = false;
     it->done = true;
+    it->result_status = status;
+    it->skipped = skipped;
+    if (server_msg && server_msg[0] != '\0') {
+        snprintf(it->raw_error, sizeof(it->raw_error), "%s", server_msg);
+    } else {
+        it->raw_error[0] = '\0';
+    }
 
     bool ok = (status == (int)FSP_STATUS_OK || status == (int)FSP_STATUS_CREATED || status == 0);
     if (ok) {
         it->failed = false;
         it->percent = 100;
-        if (skipped > 0) {
-            snprintf(it->status_text, sizeof(it->status_text), "Thành công (bỏ qua %zu mục)",
-                     skipped);
-        } else {
-            snprintf(it->status_text, sizeof(it->status_text), "Thành công");
-        }
     } else {
         it->failed = true;
-        char err[96];
-        gui_main_format_error(it->is_upload ? CMD_UPLOAD : CMD_DOWNLOAD, status, server_msg, err,
-                              sizeof(err));
-        snprintf(it->status_text, sizeof(it->status_text), "Lỗi: %s", err);
     }
+    format_queue_item_status(it, lang);
     return idx;
+}
+
+int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                 const char *server_msg, size_t skipped) {
+    return gui_transfer_queue_on_result_lang(q, req_id, status, server_msg, skipped, FSP_LANG_VI);
+}
+
+void gui_transfer_queue_retranslate(gui_transfer_queue_t *q, fsp_lang_t lang) {
+    if (!q)
+        return;
+    for (size_t i = 0; i < q->count; ++i) {
+        format_queue_item_status(&q->items[i], lang);
+    }
 }
 
 /* ---- Phân quyền & Tìm kiếm Sans-IO (M4.6 - UC12, UC13) ---- */

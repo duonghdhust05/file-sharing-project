@@ -485,6 +485,36 @@ static int test_tier3_cli_loopback_auth_and_perm(void) {
     return 0;
 }
 
+/* @covers: NFR-H2, NFR-F5 */
+static int test_cli_language_switching(void) {
+    CHECK(fsp_cli_get_lang() == FSP_LANG_EN, "CLI defaults to EN");
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    CHECK(out != NULL && err != NULL, "tmpfile");
+
+    CHECK(fsp_cli_exec_line(NULL, "lang vi", out, err) == FSP_CLI_OK, "switch CLI to VI");
+    CHECK(fsp_cli_get_lang() == FSP_LANG_VI, "CLI lang is VI");
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(NULL, "help", out, err) == FSP_CLI_OK, "help in VI");
+    char buf[2048];
+    read_stream(out, buf, sizeof(buf));
+    CHECK(strstr(buf, "Danh sach lenh") != NULL, "VI help printed");
+
+    CHECK(fsp_cli_exec_line(NULL, "lang jp", out, err) == FSP_CLI_ERR, "invalid lang fails");
+
+    CHECK(fsp_cli_exec_line(NULL, "lang en", out, err) == FSP_CLI_OK, "switch CLI back to EN");
+    CHECK(fsp_cli_get_lang() == FSP_LANG_EN, "CLI lang is EN");
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(NULL, "help", out, err) == FSP_CLI_OK, "help in EN");
+    read_stream(out, buf, sizeof(buf));
+    CHECK(strstr(buf, "FSP CLI Commands") != NULL && strstr(buf, "List directory") != NULL,
+          "EN help printed");
+
+    fclose(out);
+    fclose(err);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -492,6 +522,7 @@ int main(void) {
     RUN_TEST(test_tier1_cli_tokenizer_and_builtin_cmds, passed);
     RUN_TEST(test_tier2_cli_fs_transfer_search_wire, passed);
     RUN_TEST(test_tier3_cli_loopback_auth_and_perm, passed);
+    RUN_TEST(test_cli_language_switching, passed);
 
     printf("\n=== ALL %d CLI CLIENT TESTS PASSED ===\n", passed);
     return 0;
