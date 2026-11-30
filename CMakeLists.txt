@@ -76,3 +76,8 @@ add_executable(fsp_test_network_core tests/test_network_core.c)
 target_link_libraries(fsp_test_network_core PRIVATE fsp_server_core)
 add_test(NAME FSP_Network_Core_Integration COMMAND fsp_test_network_core)
 set_tests_properties(FSP_Network_Core_Integration PROPERTIES TIMEOUT 120)
+
+add_executable(fsp_test_client_api tests/test_client_api.c)
+target_link_libraries(fsp_test_client_api PRIVATE fsp_client_api fsp_server_core)
+add_test(NAME FSP_M4_Client_API COMMAND fsp_test_client_api)
+set_tests_properties(FSP_M4_Client_API PROPERTIES TIMEOUT 60)

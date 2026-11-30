@@ -1,12 +1,311 @@
 #include "client/fsp_client_api.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include "common/fsp_crc32.h"
 #include "common/fsp_json.h"
 #include "common/fsp_packet.h"
 #include "common/fsp_socket.h"
+
+/* ============================================================================
+ * Tiện ích nội bộ (Big-Endian & đường dẫn an toàn)
+ * ============================================================================ */
+
+static void write_be32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static uint32_t read_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static void write_be64(uint8_t *p, uint64_t v) {
+    p[0] = (uint8_t)(v >> 56);
+    p[1] = (uint8_t)(v >> 48);
+    p[2] = (uint8_t)(v >> 40);
+    p[3] = (uint8_t)(v >> 32);
+    p[4] = (uint8_t)(v >> 24);
+    p[5] = (uint8_t)(v >> 16);
+    p[6] = (uint8_t)(v >> 8);
+    p[7] = (uint8_t)v;
+}
+
+static uint64_t read_be64(const uint8_t *p) {
+    return ((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) | ((uint64_t)p[2] << 40) |
+           ((uint64_t)p[3] << 32) | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) |
+           ((uint64_t)p[6] << 8) | (uint64_t)p[7];
+}
+
+static bool is_safe_rel_path(const char *rel) {
+    if (!rel || rel[0] == '\0' || rel[0] == '/')
+        return false;
+    const char *p = rel;
+    while (*p) {
+        if (p[0] == '.' && p[1] == '.' && (p[2] == '/' || p[2] == '\0'))
+            return false;
+        const char *slash = strchr(p, '/');
+        if (!slash)
+            break;
+        p = slash + 1;
+    }
+    return true;
+}
+
+static int mkdir_p(const char *dir) {
+    if (!dir || dir[0] == '\0')
+        return -1;
+    char tmp[1024];
+    size_t len = strlen(dir);
+    if (len >= sizeof(tmp))
+        return -1;
+    memcpy(tmp, dir, len + 1);
+    while (len > 1 && tmp[len - 1] == '/') {
+        tmp[--len] = '\0';
+    }
+    for (char *p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST)
+                return -1;
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
+static const char *find_tsv_body(const fsp_frame_t *resp) {
+    if (!resp || !resp->payload)
+        return NULL;
+    const char *nl = strchr((const char *)resp->payload, '\n');
+    return nl ? (nl + 1) : NULL;
+}
+
+static int parse_status_and_error(fsp_client_t *cli, const fsp_frame_t *resp) {
+    long long status = 500;
+    if (resp->payload) {
+        fsp_json_get_int((const char *)resp->payload, "status", &status);
+        if (status != 200 && status != 201) {
+            char err[256] = {0};
+            if (fsp_json_get_str((const char *)resp->payload, "error", err, sizeof(err)) == 0) {
+                snprintf(cli->last_error, sizeof(cli->last_error), "%s", err);
+            } else {
+                snprintf(cli->last_error, sizeof(cli->last_error), "Mã lỗi %lld", status);
+            }
+        }
+    }
+    return (int)status;
+}
+
+static int send_and_recv(fsp_client_t *cli, const char *event, const char *payload,
+                         fsp_frame_t *out_resp) {
+    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, event, payload,
+                       (uint32_t)strlen(payload)) != 0) {
+        fsp_client_disconnect(cli);
+        return -1;
+    }
+    if (fsp_recv_frame(cli->fd, out_resp) != 0) {
+        fsp_client_disconnect(cli);
+        return -1;
+    }
+    return 0;
+}
+
+/* ============================================================================
+ * 0. Tầng Sans-IO thuần (FileChunkHeader 88B & phân tích TSV)
+ * ============================================================================ */
+
+int fsp_chunk_header_pack(const FileChunkHeader *hdr, uint8_t out[FSP_CHUNK_HEADER_SIZE]) {
+    if (!hdr || !out || hdr->chunk_size > FSP_DEFAULT_CHUNK_SIZE)
+        return -1;
+    memset(out, 0, FSP_CHUNK_HEADER_SIZE);
+    size_t id_len = strnlen(hdr->transfer_id, FSP_UUID_MAX_LEN - 1u);
+    memcpy(out, hdr->transfer_id, id_len);
+    out[id_len] = '\0';
+    write_be64(out + 64, hdr->chunk_index);
+    write_be64(out + 72, hdr->total_chunks);
+    write_be32(out + 80, hdr->chunk_size);
+    write_be32(out + 84, hdr->chunk_crc);
+    return 0;
+}
+
+int fsp_chunk_header_unpack(const uint8_t in[FSP_CHUNK_HEADER_SIZE], FileChunkHeader *out) {
+    if (!in || !out)
+        return -1;
+    uint32_t csz = read_be32(in + 80);
+    if (csz > FSP_DEFAULT_CHUNK_SIZE)
+        return -1;
+    memset(out, 0, sizeof(*out));
+    size_t id_len = strnlen((const char *)in, FSP_UUID_MAX_LEN - 1u);
+    memcpy(out->transfer_id, in, id_len);
+    out->transfer_id[id_len] = '\0';
+    out->chunk_index = read_be64(in + 64);
+    out->total_chunks = read_be64(in + 72);
+    out->chunk_size = csz;
+    out->chunk_crc = read_be32(in + 84);
+    return 0;
+}
+
+static size_t split_tabs(char *line, char *cols[], size_t max_cols) {
+    size_t n = 0;
+    char *p = line;
+    while (n < max_cols) {
+        cols[n++] = p;
+        char *tab = strchr(p, '\t');
+        if (!tab)
+            break;
+        *tab = '\0';
+        p = tab + 1;
+    }
+    return n;
+}
+
+int fsp_client_parse_dir_list_tsv(const char *tsv, fsp_dir_entry_t *out, size_t max_out,
+                                  size_t *out_count) {
+    if (!out_count || (max_out > 0 && !out))
+        return -1;
+    *out_count = 0;
+    if (!tsv || tsv[0] == '\0')
+        return 0;
+
+    const char *p = tsv;
+    while (*p && *out_count < max_out) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char line[1024];
+            if (len >= sizeof(line))
+                return -1;
+            memcpy(line, p, len);
+            if (len > 0 && line[len - 1] == '\r')
+                line[len - 1] = '\0';
+            else
+                line[len] = '\0';
+
+            char *cols[8];
+            if (split_tabs(line, cols, 8) < 7)
+                return -1;
+
+            fsp_dir_entry_t *e = &out[*out_count];
+            memset(e, 0, sizeof(*e));
+            snprintf(e->name, sizeof(e->name), "%s", cols[0]);
+            e->is_dir = (cols[1][0] == 'd');
+            e->size = (uint64_t)strtoull(cols[2], NULL, 10);
+            e->mtime = (int64_t)strtoll(cols[3], NULL, 10);
+            snprintf(e->owner, sizeof(e->owner), "%s", cols[4]);
+            e->perm_bits = (uint16_t)strtoul(cols[5], NULL, 8);
+            e->sharing_level = (int)strtol(cols[6], NULL, 10);
+            (*out_count)++;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+int fsp_client_parse_search_tsv(const char *tsv, fsp_search_entry_t *out, size_t max_out,
+                                size_t *out_count) {
+    if (!out_count || (max_out > 0 && !out))
+        return -1;
+    *out_count = 0;
+    if (!tsv || tsv[0] == '\0')
+        return 0;
+
+    const char *p = tsv;
+    while (*p && *out_count < max_out) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char line[1024];
+            if (len >= sizeof(line))
+                return -1;
+            memcpy(line, p, len);
+            if (len > 0 && line[len - 1] == '\r')
+                line[len - 1] = '\0';
+            else
+                line[len] = '\0';
+
+            char *cols[4];
+            if (split_tabs(line, cols, 4) < 3)
+                return -1;
+
+            fsp_search_entry_t *e = &out[*out_count];
+            memset(e, 0, sizeof(*e));
+            snprintf(e->path, sizeof(e->path), "%s", cols[0]);
+            e->size = (uint64_t)strtoull(cols[1], NULL, 10);
+            snprintf(e->owner, sizeof(e->owner), "%s", cols[2]);
+            (*out_count)++;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+int fsp_client_parse_manifest_tsv(const char *tsv, fsp_manifest_entry_t *out, size_t max_out,
+                                  size_t *out_count) {
+    if (!out_count || (max_out > 0 && !out))
+        return -1;
+    *out_count = 0;
+    if (!tsv || tsv[0] == '\0')
+        return 0;
+
+    const char *p = tsv;
+    while (*p && *out_count < max_out) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char line[1024];
+            if (len >= sizeof(line))
+                return -1;
+            memcpy(line, p, len);
+            if (len > 0 && line[len - 1] == '\r')
+                line[len - 1] = '\0';
+            else
+                line[len] = '\0';
+
+            char *cols[4];
+            size_t ncols = split_tabs(line, cols, 4);
+            if (ncols < 2)
+                return -1;
+
+            fsp_manifest_entry_t *e = &out[*out_count];
+            memset(e, 0, sizeof(*e));
+            if (cols[0][0] == 'd' && cols[0][1] == '\0') {
+                e->is_dir = true;
+                snprintf(e->rel_path, sizeof(e->rel_path), "%s", cols[1]);
+                e->size = 0;
+            } else if (cols[0][0] == 'f' && cols[0][1] == '\0' && ncols >= 3) {
+                e->is_dir = false;
+                snprintf(e->rel_path, sizeof(e->rel_path), "%s", cols[1]);
+                e->size = (uint64_t)strtoull(cols[2], NULL, 10);
+            } else {
+                return -1;
+            }
+            (*out_count)++;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+/* ============================================================================
+ * 1. Khởi tạo & Kết nối mạng
+ * ============================================================================ */
 
 void fsp_client_init(fsp_client_t *cli) {
     if (!cli)
@@ -67,21 +366,9 @@ int fsp_client_ping(fsp_client_t *cli) {
     return ok;
 }
 
-static int parse_status_and_error(fsp_client_t *cli, const fsp_frame_t *resp) {
-    long long status = 500;
-    if (resp->payload) {
-        fsp_json_get_int((const char *)resp->payload, "status", &status);
-        if (status != 200 && status != 201) {
-            char err[256] = {0};
-            if (fsp_json_get_str((const char *)resp->payload, "error", err, sizeof(err)) == 0) {
-                snprintf(cli->last_error, sizeof(cli->last_error), "%s", err);
-            } else {
-                snprintf(cli->last_error, sizeof(cli->last_error), "Mã lỗi %lld", status);
-            }
-        }
-    }
-    return (int)status;
-}
+/* ============================================================================
+ * 2. Xác thực & Phiên (AUTH)
+ * ============================================================================ */
 
 int fsp_client_login(fsp_client_t *cli, const char *username, const char *password) {
     if (!cli || !cli->is_connected || !username || !password)
@@ -93,17 +380,9 @@ int fsp_client_login(fsp_client_t *cli, const char *username, const char *passwo
     fsp_json_escape(password, p_esc, sizeof(p_esc));
     snprintf(payload, sizeof(payload), "{\"username\":\"%s\",\"password\":\"%s\"}", u_esc, p_esc);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_AUTH_LOGIN, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_AUTH_LOGIN, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     if (status == 200 && resp.payload) {
@@ -129,17 +408,9 @@ int fsp_client_register(fsp_client_t *cli, const char *username, const char *pas
     fsp_json_escape(password, p_esc, sizeof(p_esc));
     snprintf(payload, sizeof(payload), "{\"username\":\"%s\",\"password\":\"%s\"}", u_esc, p_esc);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_AUTH_REGISTER, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_AUTH_REGISTER, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);
@@ -166,6 +437,41 @@ int fsp_client_logout(fsp_client_t *cli) {
     return 0;
 }
 
+/* ============================================================================
+ * 3. Quản lý Thư mục & Tệp (FTP-like)
+ * ============================================================================ */
+
+int fsp_client_list(fsp_client_t *cli, const char *path, fsp_dir_entry_t *out_entries,
+                    size_t max_entries, size_t *out_count) {
+    if (!cli || !cli->is_connected || !out_count || (max_entries > 0 && !out_entries))
+        return -1;
+    *out_count = 0;
+
+    char payload[640];
+    if (path && path[0] != '\0') {
+        char p_esc[512];
+        fsp_json_escape(path, p_esc, sizeof(p_esc));
+        snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+    } else {
+        snprintf(payload, sizeof(payload), "{\"token\":\"%s\"}", cli->token);
+    }
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_DIR_LIST, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status == 200) {
+        const char *tsv = find_tsv_body(&resp);
+        if (tsv && fsp_client_parse_dir_list_tsv(tsv, out_entries, max_entries, out_count) != 0) {
+            fsp_frame_free(&resp);
+            return -1;
+        }
+    }
+    fsp_frame_free(&resp);
+    return status;
+}
+
 int fsp_client_pwd(fsp_client_t *cli, char *out_path, size_t out_size) {
     if (!cli || !cli->is_connected || !out_path)
         return -1;
@@ -173,17 +479,9 @@ int fsp_client_pwd(fsp_client_t *cli, char *out_path, size_t out_size) {
     char payload[128];
     snprintf(payload, sizeof(payload), "{\"token\":\"%s\"}", cli->token);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_DIR_PWD, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_DIR_PWD, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     if (status == 200 && resp.payload) {
@@ -201,22 +499,14 @@ int fsp_client_cd(fsp_client_t *cli, const char *path) {
     if (!cli || !cli->is_connected || !path)
         return -1;
 
-    char payload[512];
-    char p_esc[256];
+    char payload[640];
+    char p_esc[512];
     fsp_json_escape(path, p_esc, sizeof(p_esc));
     snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_DIR_CHANGE, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_DIR_CHANGE, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     if (status == 200) {
@@ -230,22 +520,14 @@ int fsp_client_mkdir(fsp_client_t *cli, const char *path) {
     if (!cli || !cli->is_connected || !path)
         return -1;
 
-    char payload[512];
-    char p_esc[256];
+    char payload[640];
+    char p_esc[512];
     fsp_json_escape(path, p_esc, sizeof(p_esc));
     snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_DIR_MKDIR, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_DIR_MKDIR, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);
@@ -256,46 +538,560 @@ int fsp_client_delete(fsp_client_t *cli, const char *path) {
     if (!cli || !cli->is_connected || !path)
         return -1;
 
-    char payload[512];
-    char p_esc[256];
+    char payload[640];
+    char p_esc[512];
     fsp_json_escape(path, p_esc, sizeof(p_esc));
     snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
 
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_FS_DELETE, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
-    }
-
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_FS_DELETE, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);
     return status;
 }
 
+int fsp_client_rename(fsp_client_t *cli, const char *path, const char *new_name) {
+    if (!cli || !cli->is_connected || !path || !new_name)
+        return -1;
+
+    char payload[1024];
+    char p_esc[512], n_esc[256];
+    fsp_json_escape(path, p_esc, sizeof(p_esc));
+    fsp_json_escape(new_name, n_esc, sizeof(n_esc));
+    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\",\"new_name\":\"%s\"}",
+             cli->token, p_esc, n_esc);
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FS_RENAME, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    fsp_frame_free(&resp);
+    return status;
+}
+
+/* ============================================================================
+ * 4. Truyền Tệp 64 KB (Upload / Download + CRC32 + .part Hygiene)
+ * ============================================================================ */
+
 int fsp_client_upload_file(fsp_client_t *cli, const char *local_path, const char *remote_path,
                            fsp_progress_cb cb, void *userdata) {
-    (void)cb;
-    (void)userdata;
     if (!cli || !cli->is_connected || !local_path || !remote_path)
         return -1;
-    /* M4 và M3 phối hợp hoàn thiện chi tiết streaming 64 KB */
-    return 0;
+
+    int result = -1;
+    FILE *fp = NULL;
+    uint8_t *frame_buf = NULL;
+
+    struct stat st_local;
+    if (stat(local_path, &st_local) != 0 || !S_ISREG(st_local.st_mode)) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể mở tệp cục bộ");
+        goto cleanup;
+    }
+    uint64_t file_size = (uint64_t)st_local.st_size;
+
+    fp = fopen(local_path, "rb");
+    if (!fp) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể đọc tệp cục bộ");
+        goto cleanup;
+    }
+
+    char payload[768];
+    char p_esc[512];
+    fsp_json_escape(remote_path, p_esc, sizeof(p_esc));
+    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\",\"size\":%llu}",
+             cli->token, p_esc, (unsigned long long)file_size);
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FILE_UPLOAD_REQ, payload, &resp) != 0)
+        goto cleanup;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status != 200 && status != 201) {
+        fsp_frame_free(&resp);
+        result = status;
+        goto cleanup;
+    }
+
+    char transfer_id[FSP_UUID_MAX_LEN] = {0};
+    long long srv_chunk_size = (long long)FSP_DEFAULT_CHUNK_SIZE;
+    if (fsp_json_get_str((const char *)resp.payload, "transfer_id", transfer_id,
+                         sizeof(transfer_id)) != 0) {
+        fsp_frame_free(&resp);
+        fsp_client_disconnect(cli);
+        goto cleanup;
+    }
+    fsp_json_get_int((const char *)resp.payload, "chunk_size", &srv_chunk_size);
+    fsp_frame_free(&resp);
+
+    size_t chunk_cap = (srv_chunk_size > 0 && srv_chunk_size <= (long long)FSP_DEFAULT_CHUNK_SIZE)
+                           ? (size_t)srv_chunk_size
+                           : (size_t)FSP_DEFAULT_CHUNK_SIZE;
+
+    frame_buf = malloc(FSP_CHUNK_HEADER_SIZE + chunk_cap);
+    if (!frame_buf)
+        goto cleanup;
+
+    uint64_t total_chunks = (file_size == 0) ? 0u : ((file_size + chunk_cap - 1u) / chunk_cap);
+    size_t sent_total = 0;
+
+    for (uint64_t idx = 0; idx < total_chunks; ++idx) {
+        size_t n = fread(frame_buf + FSP_CHUNK_HEADER_SIZE, 1, chunk_cap, fp);
+        if (n == 0) {
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        FileChunkHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        snprintf(hdr.transfer_id, sizeof(hdr.transfer_id), "%s", transfer_id);
+        hdr.chunk_index = idx;
+        hdr.total_chunks = total_chunks;
+        hdr.chunk_size = (uint32_t)n;
+        hdr.chunk_crc = fsp_crc32(frame_buf + FSP_CHUNK_HEADER_SIZE, n);
+
+        if (fsp_chunk_header_pack(&hdr, frame_buf) != 0 ||
+            fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_FILE_CHUNK, "FILE_CHUNK", frame_buf,
+                           (uint32_t)(FSP_CHUNK_HEADER_SIZE + n)) != 0) {
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        sent_total += n;
+        if (cb)
+            cb(sent_total, (size_t)file_size, userdata);
+    }
+
+    char fin_payload[256];
+    char tid_esc[128];
+    fsp_json_escape(transfer_id, tid_esc, sizeof(tid_esc));
+    snprintf(fin_payload, sizeof(fin_payload), "{\"token\":\"%s\",\"transfer_id\":\"%s\"}",
+             cli->token, tid_esc);
+
+    if (send_and_recv(cli, FSP_EV_FILE_UPLOAD_FINISH, fin_payload, &resp) != 0)
+        goto cleanup;
+
+    result = parse_status_and_error(cli, &resp);
+    fsp_frame_free(&resp);
+
+cleanup:
+    if (fp)
+        fclose(fp);
+    free(frame_buf);
+    return result;
 }
 
 int fsp_client_download_file(fsp_client_t *cli, const char *remote_path, const char *local_path,
                              fsp_progress_cb cb, void *userdata) {
-    (void)cb;
-    (void)userdata;
     if (!cli || !cli->is_connected || !remote_path || !local_path)
         return -1;
-    /* M4 và M3 phối hợp hoàn thiện chi tiết streaming 64 KB */
+
+    int result = -1;
+    FILE *fp = NULL;
+    char part_path[1024];
+    int part_created = 0;
+
+    if (snprintf(part_path, sizeof(part_path), "%s.part", local_path) >= (int)sizeof(part_path))
+        return -1;
+
+    char payload[640];
+    char p_esc[512];
+    fsp_json_escape(remote_path, p_esc, sizeof(p_esc));
+    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FILE_DOWNLOAD_REQ, payload, &resp) != 0)
+        goto cleanup;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status != 200) {
+        fsp_frame_free(&resp);
+        result = status;
+        goto cleanup;
+    }
+
+    long long total_size = 0, total_chunks = 0;
+    if (fsp_json_get_int((const char *)resp.payload, "size", &total_size) != 0 ||
+        fsp_json_get_int((const char *)resp.payload, "total_chunks", &total_chunks) != 0 ||
+        total_size < 0 || total_chunks < 0) {
+        fsp_frame_free(&resp);
+        fsp_client_disconnect(cli);
+        goto cleanup;
+    }
+    fsp_frame_free(&resp);
+
+    fp = fopen(part_path, "wb");
+    if (!fp) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể tạo tệp tạm .part");
+        goto cleanup;
+    }
+    part_created = 1;
+
+    size_t received_total = 0;
+    for (uint64_t idx = 0; idx < (uint64_t)total_chunks; ++idx) {
+        fsp_frame_t cf;
+        if (fsp_recv_frame(cli->fd, &cf) != 0) {
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        if (cf.type != (uint8_t)FSP_MSG_FILE_CHUNK || cf.payload_len < FSP_CHUNK_HEADER_SIZE) {
+            fsp_frame_free(&cf);
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        FileChunkHeader hdr;
+        if (fsp_chunk_header_unpack(cf.payload, &hdr) != 0 || hdr.chunk_index != idx ||
+            cf.payload_len != FSP_CHUNK_HEADER_SIZE + hdr.chunk_size) {
+            fsp_frame_free(&cf);
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        const uint8_t *cdata = cf.payload + FSP_CHUNK_HEADER_SIZE;
+        uint32_t actual_crc = fsp_crc32(cdata, hdr.chunk_size);
+        if (actual_crc != hdr.chunk_crc) {
+            snprintf(cli->last_error, sizeof(cli->last_error), "Sai CRC32 ở chunk %llu",
+                     (unsigned long long)idx);
+            fsp_frame_free(&cf);
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        if (hdr.chunk_size > 0 && fwrite(cdata, 1, hdr.chunk_size, fp) != hdr.chunk_size) {
+            fsp_frame_free(&cf);
+            fsp_client_disconnect(cli);
+            goto cleanup;
+        }
+
+        received_total += hdr.chunk_size;
+        fsp_frame_free(&cf);
+
+        if (cb)
+            cb(received_total, (size_t)total_size, userdata);
+    }
+
+    if (received_total != (size_t)total_size) {
+        fsp_client_disconnect(cli);
+        goto cleanup;
+    }
+
+    if (fclose(fp) != 0) {
+        fp = NULL;
+        goto cleanup;
+    }
+    fp = NULL;
+
+    if (rename(part_path, local_path) != 0) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Không thể hoàn tất đổi tên tệp .part");
+        goto cleanup;
+    }
+    part_created = 0;
+    result = 200;
+
+cleanup:
+    if (fp)
+        fclose(fp);
+    if (part_created)
+        unlink(part_path);
+    return result;
+}
+
+/* ============================================================================
+ * 5. Truyền Thư mục đệ quy (Manifest + bỏ symlink), Tìm kiếm & Phân Quyền
+ * ============================================================================ */
+
+typedef struct {
+    fsp_manifest_entry_t *items;
+    size_t count;
+    size_t cap;
+} manifest_vec_t;
+
+static int manifest_vec_push(manifest_vec_t *v, bool is_dir, const char *rel_path, uint64_t size) {
+    if (v->count == v->cap) {
+        size_t new_cap = (v->cap == 0) ? 16u : v->cap * 2u;
+        fsp_manifest_entry_t *ni = realloc(v->items, new_cap * sizeof(*ni));
+        if (!ni)
+            return -1;
+        v->items = ni;
+        v->cap = new_cap;
+    }
+    fsp_manifest_entry_t *e = &v->items[v->count++];
+    memset(e, 0, sizeof(*e));
+    e->is_dir = is_dir;
+    snprintf(e->rel_path, sizeof(e->rel_path), "%s", rel_path);
+    e->size = size;
     return 0;
+}
+
+static int walk_local_dir(const char *base_dir, const char *rel_prefix, manifest_vec_t *vec) {
+    char cur_dir[1024];
+    if (rel_prefix[0] == '\0')
+        snprintf(cur_dir, sizeof(cur_dir), "%s", base_dir);
+    else
+        snprintf(cur_dir, sizeof(cur_dir), "%s/%s", base_dir, rel_prefix);
+
+    DIR *d = opendir(cur_dir);
+    if (!d)
+        return -1;
+
+    struct dirent *ent;
+    int rc = 0;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+
+        char rel[512];
+        if (rel_prefix[0] == '\0')
+            snprintf(rel, sizeof(rel), "%s", ent->d_name);
+        else
+            snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
+
+        char full[1024];
+        snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
+
+        struct stat st;
+        if (lstat(full, &st) != 0)
+            continue;
+        /* Bỏ qua symlink để chống thoát sandbox (SRS FR-4 / SDD) */
+        if (S_ISLNK(st.st_mode))
+            continue;
+
+        if (S_ISDIR(st.st_mode)) {
+            if (manifest_vec_push(vec, true, rel, 0) != 0 ||
+                walk_local_dir(base_dir, rel, vec) != 0) {
+                rc = -1;
+                break;
+            }
+        } else if (S_ISREG(st.st_mode)) {
+            if (manifest_vec_push(vec, false, rel, (uint64_t)st.st_size) != 0) {
+                rc = -1;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
+int fsp_client_upload_folder(fsp_client_t *cli, const char *local_dir, const char *remote_dir,
+                             fsp_progress_cb cb, void *userdata) {
+    if (!cli || !cli->is_connected || !local_dir || !remote_dir)
+        return -1;
+
+    int result = -1;
+    manifest_vec_t vec = {NULL, 0, 0};
+    char *payload = NULL;
+
+    if (walk_local_dir(local_dir, "", &vec) != 0)
+        goto cleanup;
+
+    size_t buf_cap = 1024u + vec.count * 600u;
+    if (buf_cap > FSP_BUFFER_SIZE)
+        buf_cap = FSP_BUFFER_SIZE;
+    payload = malloc(buf_cap);
+    if (!payload)
+        goto cleanup;
+
+    char p_esc[512];
+    fsp_json_escape(remote_dir, p_esc, sizeof(p_esc));
+    int n = snprintf(payload, buf_cap, "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+    if (n < 0 || (size_t)n >= buf_cap)
+        goto cleanup;
+    size_t used = (size_t)n;
+
+    for (size_t i = 0; i < vec.count; ++i) {
+        int wn;
+        if (vec.items[i].is_dir) {
+            wn = snprintf(payload + used, buf_cap - used, "\nd\t%s", vec.items[i].rel_path);
+        } else {
+            wn = snprintf(payload + used, buf_cap - used, "\nf\t%s\t%llu", vec.items[i].rel_path,
+                          (unsigned long long)vec.items[i].size);
+        }
+        if (wn < 0 || used + (size_t)wn >= buf_cap)
+            goto cleanup;
+        used += (size_t)wn;
+    }
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FOLDER_UPLOAD_REQ, payload, &resp) != 0)
+        goto cleanup;
+
+    int status = parse_status_and_error(cli, &resp);
+    fsp_frame_free(&resp);
+    if (status != 200 && status != 201) {
+        result = status;
+        goto cleanup;
+    }
+
+    for (size_t i = 0; i < vec.count; ++i) {
+        if (vec.items[i].is_dir)
+            continue;
+        char full_local[1024], full_remote[1024];
+        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, vec.items[i].rel_path);
+        snprintf(full_remote, sizeof(full_remote), "%s/%s", remote_dir, vec.items[i].rel_path);
+        int fst = fsp_client_upload_file(cli, full_local, full_remote, cb, userdata);
+        if (fst != 200 && fst != 201) {
+            result = fst;
+            goto cleanup;
+        }
+    }
+
+    result = status;
+
+cleanup:
+    free(payload);
+    free(vec.items);
+    return result;
+}
+
+int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const char *local_dir,
+                               fsp_progress_cb cb, void *userdata, size_t *out_skipped) {
+    if (!cli || !cli->is_connected || !remote_dir || !local_dir)
+        return -1;
+    if (out_skipped)
+        *out_skipped = 0;
+
+    int result = -1;
+    fsp_manifest_entry_t *entries = NULL;
+    fsp_frame_t resp;
+    memset(&resp, 0, sizeof(resp));
+
+    char payload[640];
+    char p_esc[512];
+    fsp_json_escape(remote_dir, p_esc, sizeof(p_esc));
+    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+
+    if (send_and_recv(cli, FSP_EV_FOLDER_DOWNLOAD_REQ, payload, &resp) != 0)
+        goto cleanup;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status != 200) {
+        result = status;
+        goto cleanup;
+    }
+
+    long long skipped = 0;
+    fsp_json_get_int((const char *)resp.payload, "skipped", &skipped);
+    if (out_skipped && skipped >= 0)
+        *out_skipped = (size_t)skipped;
+
+    const char *tsv = find_tsv_body(&resp);
+    size_t max_entries = 1024u;
+    entries = malloc(max_entries * sizeof(*entries));
+    if (!entries)
+        goto cleanup;
+
+    size_t count = 0;
+    if (tsv && fsp_client_parse_manifest_tsv(tsv, entries, max_entries, &count) != 0)
+        goto cleanup;
+
+    fsp_frame_free(&resp);
+
+    if (mkdir_p(local_dir) != 0)
+        goto cleanup;
+
+    /* Tạo thư mục con trước */
+    for (size_t i = 0; i < count; ++i) {
+        if (!entries[i].is_dir)
+            continue;
+        if (!is_safe_rel_path(entries[i].rel_path))
+            goto cleanup;
+        char full_local[1024];
+        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, entries[i].rel_path);
+        if (mkdir_p(full_local) != 0)
+            goto cleanup;
+    }
+
+    /* Tải từng tệp */
+    for (size_t i = 0; i < count; ++i) {
+        if (entries[i].is_dir)
+            continue;
+        if (!is_safe_rel_path(entries[i].rel_path))
+            goto cleanup;
+        char full_local[1024], full_remote[1024];
+        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, entries[i].rel_path);
+        snprintf(full_remote, sizeof(full_remote), "%s/%s", remote_dir, entries[i].rel_path);
+        int fst = fsp_client_download_file(cli, full_remote, full_local, cb, userdata);
+        if (fst != 200) {
+            result = fst;
+            goto cleanup;
+        }
+    }
+
+    result = 200;
+
+cleanup:
+    fsp_frame_free(&resp);
+    free(entries);
+    return result;
+}
+
+int fsp_client_search(fsp_client_t *cli, const char *keyword, const char *ext,
+                      fsp_search_entry_t *out_entries, size_t max_entries, size_t *out_count) {
+    if (!cli || !cli->is_connected || !keyword || !out_count || (max_entries > 0 && !out_entries))
+        return -1;
+    *out_count = 0;
+
+    char payload[512];
+    char kw_esc[256];
+    fsp_json_escape(keyword, kw_esc, sizeof(kw_esc));
+    if (ext && ext[0] != '\0') {
+        char ext_esc[64];
+        fsp_json_escape(ext, ext_esc, sizeof(ext_esc));
+        snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"keyword\":\"%s\",\"ext\":\"%s\"}",
+                 cli->token, kw_esc, ext_esc);
+    } else {
+        snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"keyword\":\"%s\"}", cli->token,
+                 kw_esc);
+    }
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_SEARCH_QUERY, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status == 200) {
+        const char *tsv = find_tsv_body(&resp);
+        if (tsv && fsp_client_parse_search_tsv(tsv, out_entries, max_entries, out_count) != 0) {
+            fsp_frame_free(&resp);
+            return -1;
+        }
+    }
+    fsp_frame_free(&resp);
+    return status;
+}
+
+int fsp_client_get_perm(fsp_client_t *cli, const char *path, fsp_perm_info_t *out_info) {
+    if (!cli || !cli->is_connected || !path || !out_info)
+        return -1;
+
+    char payload[640];
+    char p_esc[512];
+    fsp_json_escape(path, p_esc, sizeof(p_esc));
+    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_PERM_GET, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status == 200 && resp.payload) {
+        long long owner_id = 0, group_id = 0, perm_bits = 0, level = 0;
+        fsp_json_get_int((const char *)resp.payload, "owner_id", &owner_id);
+        fsp_json_get_int((const char *)resp.payload, "group_id", &group_id);
+        fsp_json_get_int((const char *)resp.payload, "perm_bits", &perm_bits);
+        fsp_json_get_int((const char *)resp.payload, "sharing_level", &level);
+        out_info->owner_id = (uint32_t)owner_id;
+        out_info->group_id = (uint32_t)group_id;
+        out_info->perm_bits = (uint16_t)perm_bits;
+        out_info->sharing_level = (fsp_sharing_level_t)level;
+    }
+    fsp_frame_free(&resp);
+    return status;
 }
 
 int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, const char *level,
@@ -303,25 +1099,26 @@ int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, c
     if (!cli || !cli->is_connected || !path)
         return -1;
 
-    char payload[512];
-    char p_esc[256];
-    fsp_json_escape(path, p_esc, sizeof(p_esc));
-    snprintf(payload, sizeof(payload),
-             "{\"token\":\"%s\",\"path\":\"%s\",\"mode\":\"%s\",\"level\":\"%s\",\"recursive\":%s}",
-             cli->token, p_esc, mode ? mode : "0644", level ? level : "PRIVATE",
-             recursive ? "true" : "false");
-
-    if (fsp_send_frame(cli->fd, (uint8_t)FSP_MSG_EVENT_REQ, FSP_EV_PERM_SET, payload,
-                       (uint32_t)strlen(payload)) != 0) {
-        fsp_client_disconnect(cli);
-        return -1;
+    unsigned int perm_bits = FSP_DEFAULT_FILE_PERM;
+    if (mode && mode[0] != '\0') {
+        char *end = NULL;
+        unsigned long parsed = strtoul(mode, &end, 8);
+        if (end != mode && *end == '\0' && parsed <= 0777u) {
+            perm_bits = (unsigned int)parsed;
+        }
     }
+
+    char payload[768];
+    char p_esc[512];
+    fsp_json_escape(path, p_esc, sizeof(p_esc));
+    snprintf(
+        payload, sizeof(payload),
+        "{\"token\":\"%s\",\"path\":\"%s\",\"perm_bits\":%u,\"level\":\"%s\",\"recursive\":%s}",
+        cli->token, p_esc, perm_bits, level ? level : "PRIVATE", recursive ? "true" : "false");
 
     fsp_frame_t resp;
-    if (fsp_recv_frame(cli->fd, &resp) != 0) {
-        fsp_client_disconnect(cli);
+    if (send_and_recv(cli, FSP_EV_PERM_SET, payload, &resp) != 0)
         return -1;
-    }
 
     int status = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);

@@ -108,9 +108,8 @@
   * Test: `tests/test_concurrency.c`, test tích hợp wire `fsp_client_api`, kịch bản E2E qua CLI
 * **Checklist Nhiệm vụ Chi tiết:**
   - [x] **M4.0**: Quản trị tài liệu dự án (`SRS.md` v3.1, `SDD.md` v2.1, `WBS.md` v2.1, `UC-CHECKLIST.md`, `NFR-CHECKLIST.md`, 13 đặc tả `uc-details/` v1.0, `LEARNING-ROADMAP.md`, `AGENTS.md`), cấu hình CI/CD (`ci.yml` có `ASan+UBSan` & `TSan`).
-  - [~] **M4.0b**: Hoàn thiện Client SDK (`src/client_api/fsp_client_api.c`, đã scaffold ở `df70bf5`):
-    - Đã có: `connect/disconnect/ping`, `login/register/logout`, `pwd/cd/mkdir/delete`, `set_perm`.
-    - Cần hoàn thiện: streaming 64 KB trong `fsp_client_upload_file` & `fsp_client_download_file` (đang stub), bổ sung `list`, `rename`, `get_perm`, `folder_upload/download`, `search`, và sửa lệch key JSON `"mode"` → `"perm_bits"` (theo `handle_perm_set`).
+  - [x] **M4.0b**: Hoàn thiện Client SDK (`src/client_api/fsp_client_api.c`, đã scaffold ở `df70bf5`):
+    - Đã có: `connect/disconnect/ping`, `login/register/logout`, `pwd/cd/mkdir/delete`, `set_perm` (`perm_bits`), streaming 64 KB `upload/download` (CRC32 + `.part`), `list`, `rename`, `get_perm`, `upload_folder/download_folder`, `search`, và bộ test 4 tầng `tests/test_client_api.c` sạch Release/ASan+UBSan/TSan.
   - [ ] **M4.1**: Xây dựng CLI Client (`src/client_cli/cli_main.c`, `NFR-H2` — `SHOULD` đã chốt):
     - Đọc lệnh (`register`, `login`, `ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`) để M2/M3 test độc lập và làm phương án demo dự phòng X11.
   - [ ] **M4.2**: Xây dựng kiến trúc Client đa luồng an toàn (`client_net.c`):
