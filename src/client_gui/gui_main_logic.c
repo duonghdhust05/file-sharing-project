@@ -405,3 +405,220 @@ void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_siz
         snprintf(out, out_size, "> %s ... Lỗi (%d): %s", label, ev->status, err);
     }
 }
+
+/* ---- Hàng đợi truyền tải (M4.5 - NFR-F4) ---- */
+
+void gui_transfer_queue_init(gui_transfer_queue_t *q) {
+    if (q)
+        memset(q, 0, sizeof(*q));
+}
+
+static int find_transfer_idx(const gui_transfer_queue_t *q, uint64_t req_id) {
+    if (!q || req_id == 0)
+        return -1;
+    for (size_t i = 0; i < q->count; ++i) {
+        if (q->items[i].req_id == req_id)
+            return (int)i;
+    }
+    return -1;
+}
+
+int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
+                           const char *name) {
+    if (!q || req_id == 0 || !name || name[0] == '\0')
+        return -1;
+
+    if (q->count >= GUI_QUEUE_MAX) {
+        size_t evict_idx = GUI_QUEUE_MAX;
+        for (size_t i = 0; i < q->count; ++i) {
+            if (q->items[i].done) {
+                evict_idx = i;
+                break;
+            }
+        }
+        if (evict_idx == GUI_QUEUE_MAX)
+            return -1;
+        for (size_t i = evict_idx; i + 1 < q->count; ++i) {
+            q->items[i] = q->items[i + 1];
+        }
+        --q->count;
+    }
+
+    size_t idx = q->count++;
+    gui_transfer_item_t *it = &q->items[idx];
+    memset(it, 0, sizeof(*it));
+    it->req_id = req_id;
+    it->active = true;
+    it->is_upload = is_upload;
+    it->is_dir = is_dir;
+    it->percent = 0;
+    snprintf(it->name, sizeof(it->name), "%s", name);
+    snprintf(it->status_text, sizeof(it->status_text), "Đang chờ...");
+    return (int)idx;
+}
+
+int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                   size_t bytes_done, size_t bytes_total) {
+    int idx = find_transfer_idx(q, req_id);
+    if (idx < 0)
+        return -1;
+
+    gui_transfer_item_t *it = &q->items[idx];
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    it->percent = percent;
+
+    char done_str[32];
+    char total_str[32];
+    gui_format_size(false, bytes_done, done_str, sizeof(done_str));
+    gui_format_size(false, bytes_total, total_str, sizeof(total_str));
+    if (bytes_total > 0) {
+        snprintf(it->status_text, sizeof(it->status_text), "Đang truyền (%s / %s)", done_str,
+                 total_str);
+    } else {
+        snprintf(it->status_text, sizeof(it->status_text), "Đang truyền (%d%%)", percent);
+    }
+    return idx;
+}
+
+int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                 const char *server_msg, size_t skipped) {
+    int idx = find_transfer_idx(q, req_id);
+    if (idx < 0)
+        return -1;
+
+    gui_transfer_item_t *it = &q->items[idx];
+    it->active = false;
+    it->done = true;
+
+    bool ok = (status == (int)FSP_STATUS_OK || status == (int)FSP_STATUS_CREATED || status == 0);
+    if (ok) {
+        it->failed = false;
+        it->percent = 100;
+        if (skipped > 0) {
+            snprintf(it->status_text, sizeof(it->status_text), "Thành công (bỏ qua %zu mục)",
+                     skipped);
+        } else {
+            snprintf(it->status_text, sizeof(it->status_text), "Thành công");
+        }
+    } else {
+        it->failed = true;
+        char err[96];
+        gui_main_format_error(it->is_upload ? CMD_UPLOAD : CMD_DOWNLOAD, status, server_msg, err,
+                              sizeof(err));
+        snprintf(it->status_text, sizeof(it->status_text), "Lỗi: %s", err);
+    }
+    return idx;
+}
+
+/* ---- Phân quyền & Tìm kiếm Sans-IO (M4.6 - UC12, UC13) ---- */
+
+uint16_t gui_perm_bits_from_flags(bool ow_r, bool ow_w, bool ow_s, bool gr_r, bool gr_w, bool gr_s,
+                                  bool ot_r, bool ot_w, bool ot_s) {
+    uint16_t bits = 0;
+    if (ow_r)
+        bits |= 0400u;
+    if (ow_w)
+        bits |= 0200u;
+    if (ow_s)
+        bits |= 0100u;
+    if (gr_r)
+        bits |= 0040u;
+    if (gr_w)
+        bits |= 0020u;
+    if (gr_s)
+        bits |= 0010u;
+    if (ot_r)
+        bits |= 0004u;
+    if (ot_w)
+        bits |= 0002u;
+    if (ot_s)
+        bits |= 0001u;
+    return bits;
+}
+
+void gui_perm_flags_from_bits(uint16_t perm_bits, bool *ow_r, bool *ow_w, bool *ow_s, bool *gr_r,
+                              bool *gr_w, bool *gr_s, bool *ot_r, bool *ot_w, bool *ot_s) {
+    if (ow_r)
+        *ow_r = (perm_bits & 0400u) != 0;
+    if (ow_w)
+        *ow_w = (perm_bits & 0200u) != 0;
+    if (ow_s)
+        *ow_s = (perm_bits & 0100u) != 0;
+    if (gr_r)
+        *gr_r = (perm_bits & 0040u) != 0;
+    if (gr_w)
+        *gr_w = (perm_bits & 0020u) != 0;
+    if (gr_s)
+        *gr_s = (perm_bits & 0010u) != 0;
+    if (ot_r)
+        *ot_r = (perm_bits & 0004u) != 0;
+    if (ot_w)
+        *ot_w = (perm_bits & 0002u) != 0;
+    if (ot_s)
+        *ot_s = (perm_bits & 0001u) != 0;
+}
+
+void gui_perm_format_octal(uint16_t perm_bits, char out[8]) {
+    if (!out)
+        return;
+    snprintf(out, 8, "%04o", (unsigned int)(perm_bits & 0777u));
+}
+
+const char *gui_perm_level_to_str(int level) {
+    switch (level) {
+        case FSP_LEVEL_SHARED:
+            return "SHARED";
+        case FSP_LEVEL_PUBLIC:
+            return "PUBLIC";
+        case FSP_LEVEL_PRIVATE:
+        default:
+            return "PRIVATE";
+    }
+}
+
+static void trim_ascii_copy(const char *src, char *dst, size_t dst_size) {
+    if (!dst || dst_size == 0)
+        return;
+    dst[0] = '\0';
+    if (!src)
+        return;
+
+    while (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n') {
+        ++src;
+    }
+    size_t len = strlen(src);
+    while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' || src[len - 1] == '\r' ||
+                       src[len - 1] == '\n')) {
+        --len;
+    }
+    if (len >= dst_size)
+        len = dst_size - 1;
+    if (len > 0)
+        memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+bool gui_search_normalize_input(const char *raw_kw, const char *raw_ext, char *out_kw,
+                                size_t out_kw_size, char *out_ext, size_t out_ext_size) {
+    if (!out_kw || out_kw_size == 0 || !out_ext || out_ext_size == 0)
+        return false;
+
+    trim_ascii_copy(raw_kw, out_kw, out_kw_size);
+
+    char tmp_ext[128];
+    trim_ascii_copy(raw_ext, tmp_ext, sizeof(tmp_ext));
+    const char *p = tmp_ext;
+    while (*p == '.') {
+        ++p;
+    }
+    if (*p != '\0') {
+        snprintf(out_ext, out_ext_size, ".%s", p);
+    } else {
+        out_ext[0] = '\0';
+    }
+
+    return (out_kw[0] != '\0' || out_ext[0] != '\0');
+}

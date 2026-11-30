@@ -64,6 +64,42 @@ typedef struct fsp_gui_app {
     GtkWidget *btn_delete;
     GtkWidget *btn_perm; /* Dành cho M4.6 */
 
+    /* Bảng Hàng đợi truyền tải (M4.5 - NFR-F4) */
+    GtkWidget *tree_queue;
+    GtkListStore *store_queue;
+    gui_transfer_queue_t transfer_queue;
+
+    /* Hộp thoại Phân quyền (M4.6 - UC13) */
+    GtkWidget *perm_dialog;
+    GtkWidget *perm_lbl_path;
+    GtkWidget *perm_chk_ow_r;
+    GtkWidget *perm_chk_ow_w;
+    GtkWidget *perm_chk_ow_s;
+    GtkWidget *perm_chk_gr_r;
+    GtkWidget *perm_chk_gr_w;
+    GtkWidget *perm_chk_gr_s;
+    GtkWidget *perm_chk_ot_r;
+    GtkWidget *perm_chk_ot_w;
+    GtkWidget *perm_chk_ot_s;
+    GtkWidget *perm_rb_private;
+    GtkWidget *perm_rb_shared;
+    GtkWidget *perm_rb_public;
+    GtkWidget *perm_chk_recursive;
+    GtkWidget *perm_btn_save;
+    char perm_target_path[GUI_PATH_MAX];
+    uint64_t perm_get_req_id;
+    uint64_t perm_set_req_id;
+
+    /* Hộp thoại Tìm kiếm (M4.6 - UC12) */
+    GtkWidget *search_dialog;
+    GtkWidget *search_entry_kw;
+    GtkWidget *search_entry_ext;
+    GtkWidget *search_btn_find;
+    GtkWidget *search_btn_download;
+    GtkWidget *search_tree;
+    GtkListStore *search_store;
+    uint64_t search_req_id;
+
     gui_main_state_t main_state;
     uint64_t logout_req_id;
 
@@ -96,5 +132,19 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
 
 /** Xử lý sự kiện mạng từ worker trên main thread GTK cho cửa sổ chính. */
 void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev);
+
+/** Yêu cầu làm mới danh sách thư mục Remote hiện tại. */
+void gui_main_request_remote_list(fsp_gui_app_t *app);
+
+/** Bắt đầu tải một tệp hoặc thư mục từ Remote về local_cwd và đưa vào hàng đợi truyền tải. */
+void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool is_dir);
+
+/* ---- Hộp thoại Phân quyền & Tìm kiếm (M4.6) ---- */
+void gui_dialog_show_error(GtkWindow *parent, const char *title, const char *msg);
+void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path, const fsp_perm_info_t *info);
+void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialog_search_open(fsp_gui_app_t *app);
+void gui_dialog_search_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialogs_close_all(fsp_gui_app_t *app);
 
 #endif /* FSP_GUI_H */

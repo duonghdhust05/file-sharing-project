@@ -89,6 +89,7 @@ if(GTK3_FOUND)
     add_executable(fsp_client_gui
         src/client_gui/gui_main.c
         src/client_gui/gui_login.c
+        src/client_gui/gui_dialogs.c
     )
     target_include_directories(fsp_client_gui SYSTEM PRIVATE ${GTK3_INCLUDE_DIRS})
     target_link_libraries(fsp_client_gui PRIVATE fsp_gui_login_logic fsp_gui_main_logic ${GTK3_LIBRARIES})

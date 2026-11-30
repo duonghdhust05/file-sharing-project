@@ -232,6 +232,148 @@ static int test_main_state_busy_and_event_transitions(void) {
     return 0;
 }
 
+/* @covers: UC08, UC09, UC10, UC11, FR-7.4, NFR-F2, NFR-F4 */
+static int test_transfer_queue_lifecycle_and_errors(void) {
+    gui_transfer_queue_t q;
+    gui_transfer_queue_init(&q);
+    CHECK(q.count == 0u, "queue initialized empty");
+
+    /* Fail-closed đầu vào không hợp lệ */
+    CHECK(gui_transfer_queue_add(&q, 0, true, false, "a.txt") == -1, "req_id 0 rejected");
+    CHECK(gui_transfer_queue_add(&q, 100, true, false, "") == -1, "empty name rejected");
+    CHECK(gui_transfer_queue_add(&q, 100, true, false, NULL) == -1, "NULL name rejected");
+    CHECK(q.count == 0u, "count remains 0 on invalid add");
+
+    /* Upload 1 file + progress clamping + hoàn tất 200 OK */
+    int idx0 = gui_transfer_queue_add(&q, 101, true, false, "slide.pptx");
+    CHECK(idx0 == 0, "first item at index 0");
+    CHECK(q.count == 1u, "count is 1");
+    CHECK(q.items[0].active && !q.items[0].done && q.items[0].percent == 0,
+          "new item active at 0%");
+
+    CHECK(gui_transfer_queue_on_progress(&q, 101, 62, 6200, 10000) == 0, "progress 62%");
+    CHECK(q.items[0].percent == 62, "percent updated to 62");
+    CHECK(strstr(q.items[0].status_text, "Đang truyền") != NULL,
+          "status_text reflects active transfer");
+
+    CHECK(gui_transfer_queue_on_progress(&q, 101, -5, 0, 10000) == 0, "negative pct clamped");
+    CHECK(q.items[0].percent == 0, "clamped to 0");
+    CHECK(gui_transfer_queue_on_progress(&q, 101, 150, 10000, 10000) == 0, "over 100% clamped");
+    CHECK(q.items[0].percent == 100, "clamped to 100");
+
+    CHECK(gui_transfer_queue_on_result(&q, 101, FSP_STATUS_OK, NULL, 0) == 0, "result OK");
+    CHECK(!q.items[0].active && q.items[0].done && !q.items[0].failed, "item marked succeeded");
+    CHECK(q.items[0].percent == 100, "percent 100 on success");
+    CHECK(strcmp(q.items[0].status_text, "Thành công") == 0, "exact success status");
+
+    /* Download thư mục có skipped > 0 */
+    int idx1 = gui_transfer_queue_add(&q, 102, false, true, "Docs");
+    CHECK(idx1 == 1, "second item at index 1");
+    CHECK(gui_transfer_queue_on_result(&q, 102, FSP_STATUS_OK, NULL, 2) == 1, "folder result OK");
+    CHECK(q.items[1].done && !q.items[1].failed && q.items[1].percent == 100, "folder marked done");
+    CHECK(strstr(q.items[1].status_text, "2") != NULL, "skipped count shown in status");
+
+    /* Download lỗi 403 -> failed + thông điệp tiếng Việt (NFR-F2) */
+    int idx2 = gui_transfer_queue_add(&q, 103, false, false, "secret.txt");
+    CHECK(idx2 == 2, "third item at index 2");
+    CHECK(gui_transfer_queue_on_result(&q, 103, FSP_STATUS_FORBIDDEN, "Denied", 0) == 2,
+          "403 result recorded");
+    CHECK(q.items[2].done && q.items[2].failed, "item marked failed");
+    CHECK(strstr(q.items[2].status_text, "403") != NULL, "403 code in status_text");
+
+    /* req_id lạ trả -1 */
+    CHECK(gui_transfer_queue_on_progress(&q, 9999, 10, 10, 100) == -1,
+          "unknown req_id progress returns -1");
+    CHECK(gui_transfer_queue_on_result(&q, 9999, FSP_STATUS_OK, NULL, 0) == -1,
+          "unknown req_id result returns -1");
+    return 0;
+}
+
+/* @covers: UC08, UC09, NFR-F4 */
+static int test_transfer_queue_capacity_and_eviction(void) {
+    gui_transfer_queue_t q;
+    gui_transfer_queue_init(&q);
+
+    for (size_t i = 0; i < GUI_QUEUE_MAX; ++i) {
+        char name[32];
+        snprintf(name, sizeof(name), "file_%zu.bin", i + 1);
+        int idx = gui_transfer_queue_add(&q, (uint64_t)(i + 1), true, false, name);
+        CHECK(idx == (int)i, "sequential add succeeds up to GUI_QUEUE_MAX");
+    }
+    CHECK(q.count == GUI_QUEUE_MAX, "queue full");
+
+    /* Toàn bộ đang active -> từ chối fail-closed */
+    CHECK(gui_transfer_queue_add(&q, 65, true, false, "overflow.bin") == -1,
+          "full active queue rejects new item");
+    CHECK(q.count == GUI_QUEUE_MAX, "count unchanged on rejection");
+
+    /* Đánh dấu mục 1 hoàn tất -> thêm mục 65 phải đẩy mục 1 ra */
+    CHECK(gui_transfer_queue_on_result(&q, 1, FSP_STATUS_OK, NULL, 0) == 0, "complete item 1");
+    int idx_new = gui_transfer_queue_add(&q, 65, true, false, "next.bin");
+    CHECK(idx_new == (int)(GUI_QUEUE_MAX - 1), "evicted completed item and appended at tail");
+    CHECK(q.count == GUI_QUEUE_MAX, "count stays GUI_QUEUE_MAX");
+    CHECK(q.items[GUI_QUEUE_MAX - 1].req_id == 65, "tail item has req_id 65");
+    return 0;
+}
+
+/* @covers: UC13, FR-7.6 */
+static int test_perm_dialog_bit_mapping_and_level(void) {
+    uint16_t bits =
+        gui_perm_bits_from_flags(true, true, false, true, false, false, false, false, true);
+    CHECK(bits == 0641u, "flags -> 0641");
+
+    char oct[8];
+    gui_perm_format_octal(bits, oct);
+    CHECK(strcmp(oct, "0641") == 0, "octal 0641");
+
+    gui_perm_format_octal(01755u, oct);
+    CHECK(strcmp(oct, "0755") == 0, "high bits masked to 0755");
+
+    bool ow_r, ow_w, ow_s, gr_r, gr_w, gr_s, ot_r, ot_w, ot_s;
+    gui_perm_flags_from_bits(bits, &ow_r, &ow_w, &ow_s, &gr_r, &gr_w, &gr_s, &ot_r, &ot_w, &ot_s);
+    CHECK(ow_r && ow_w && !ow_s, "owner flags roundtrip");
+    CHECK(gr_r && !gr_w && !gr_s, "group flags roundtrip");
+    CHECK(!ot_r && !ot_w && ot_s, "other flags roundtrip");
+
+    /* NULL pointer tolerance */
+    gui_perm_flags_from_bits(0700u, &ow_r, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(ow_r, "owner read decoded with NULL siblings");
+
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_PRIVATE), "PRIVATE") == 0, "PRIVATE str");
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_SHARED), "SHARED") == 0, "SHARED str");
+    CHECK(strcmp(gui_perm_level_to_str(FSP_LEVEL_PUBLIC), "PUBLIC") == 0, "PUBLIC str");
+    CHECK(strcmp(gui_perm_level_to_str(99), "PRIVATE") == 0, "unknown level defaults PRIVATE");
+    return 0;
+}
+
+/* @covers: UC12, FR-7.5 */
+static int test_search_input_normalization(void) {
+    char kw[128];
+    char ext[32];
+
+    CHECK(gui_search_normalize_input("  baocao  ", "  pdf  ", kw, sizeof(kw), ext, sizeof(ext)),
+          "trim spaces and add dot prefix");
+    CHECK(strcmp(kw, "baocao") == 0 && strcmp(ext, ".pdf") == 0, "baocao + .pdf");
+
+    CHECK(gui_search_normalize_input("slide", ".pptx", kw, sizeof(kw), ext, sizeof(ext)),
+          "keep existing dot prefix");
+    CHECK(strcmp(kw, "slide") == 0 && strcmp(ext, ".pptx") == 0, "slide + .pptx");
+
+    CHECK(gui_search_normalize_input("report", "", kw, sizeof(kw), ext, sizeof(ext)),
+          "keyword only allowed");
+    CHECK(strcmp(kw, "report") == 0 && strcmp(ext, "") == 0, "report + empty ext");
+
+    CHECK(gui_search_normalize_input("", "txt", kw, sizeof(kw), ext, sizeof(ext)),
+          "ext only allowed");
+    CHECK(strcmp(kw, "") == 0 && strcmp(ext, ".txt") == 0, "empty kw + .txt");
+
+    CHECK(!gui_search_normalize_input("   ", " . ", kw, sizeof(kw), ext, sizeof(ext)),
+          "empty kw and dot-only ext rejected fail-closed");
+    CHECK(!gui_search_normalize_input(NULL, NULL, kw, sizeof(kw), ext, sizeof(ext)),
+          "NULL inputs rejected fail-closed");
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -239,6 +381,10 @@ int main(void) {
     RUN_TEST(test_format_size_perm_and_level, passed);
     RUN_TEST(test_error_vietnamese_and_log_line, passed);
     RUN_TEST(test_main_state_busy_and_event_transitions, passed);
-    printf("All %d M4.4 GUI main logic tests passed!\n", passed);
+    RUN_TEST(test_transfer_queue_lifecycle_and_errors, passed);
+    RUN_TEST(test_transfer_queue_capacity_and_eviction, passed);
+    RUN_TEST(test_perm_dialog_bit_mapping_and_level, passed);
+    RUN_TEST(test_search_input_normalization, passed);
+    printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

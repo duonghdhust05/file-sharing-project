@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` sau WBS M4.4, 10/10 CTest PASS Release / ASan+UBSan / TSan + biên dịch sạch `fsp_client_gui` GTK 3; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3 và chưa merge vào nhánh này)
+* **Ngày rà soát hiện trạng repo:** `2026-11-30` (đối chiếu thực tế mã nguồn trên nhánh `feat/m4-client-sdk-gui` sau WBS M4.5–M4.6, 10/10 CTest PASS Release / ASan+UBSan / TSan + biên dịch sạch `fsp_client_gui` GTK 3; nhánh `origin/feat/m3-filesystem-transfer` đang làm M3 và chưa merge vào nhánh này)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -23,12 +23,12 @@
 | **UC05** | [Đổi thư mục hiện tại (`cd`, `pwd`)](UC05-doi-thu-muc-hien-tai.md) | R2 | MUST | M3 | [x] | [ ] | [x] *(4)* | [x] | [~] | **Chờ merge M3 Server** *(đã có API `pwd`/`cd`, CLI `cd`/`pwd`, `client_net` & GTK M4.4)* |
 | **UC06** | [Tạo thư mục (`mkdir`)](UC06-tao-thu-muc.md) | R2 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ merge M3 Server** *(đã có API `mkdir`, CLI `mkdir`, `client_net` & GTK M4.4)* |
 | **UC07** | [Xóa (`rm`) / Đổi tên (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ merge M3 Server** *(đã có API `delete`/`rename`, CLI `rm`/`mv`, `client_net` & GTK M4.4)* |
-| **UC08** | [Upload một file](UC08-upload-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có streaming 64 KB + CRC32 trên API/CLI/`client_net` & test wire)* |
-| **UC09** | [Download một file](UC09-download-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có streaming `.part` + CRC32 trên API/CLI/`client_net` & test wire)* |
-| **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có Manifest client API/CLI/`client_net` & test wire)* |
-| **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có Manifest client API/CLI/`client_net` & test wire)* |
-| **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [ ] | [x] | [~] | [~] | **Chờ Server M3** *(đã có API `search`, CLI `find`, `client_net` & test wire)* |
-| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [~] *(5)* | [~] *(5)* | [~] | [x] | **Cần đồng bộ `share_list` qua JSON & hộp thoại GTK M4.6** |
+| **UC08** | [Upload một file](UC08-upload-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3** *(đã có API/CLI/`client_net` & GTK M4.5)* |
+| **UC09** | [Download một file](UC09-download-file.md) | R3 | MUST | M3 + M1 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3** *(đã có API/CLI/`client_net` & GTK M4.5)* |
+| **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3** *(đã có Manifest API/CLI/`client_net` & GTK M4.5)* |
+| **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3** *(đã có Manifest API/CLI/`client_net` & GTK M4.5)* |
+| **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3** *(đã có API `search`, CLI `find`, `client_net` & GTK M4.6)* |
+| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [~] *(5)* | [~] *(5)* | [x] | [x] | **Xong GTK M4.6 (`r/w/s`, mức, đệ quy); còn thiếu `share_list` qua JSON** |
 
 ### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (các điểm mở còn lại)
 1. **UC01 (`fsp_auth_handler.c`):** `handle_auth_register` đã gọi `fsp_perm_register("/home/<username>", ...)` nhưng **chưa tạo thư mục vật lý** `./storage/server_root/home/<username>` trên đĩa.
@@ -93,12 +93,12 @@
   - [ ] Server `fsp_transfer.c`: kiểm tra `WRITE`, không ghi đè (`409`), file `.part`, buffer 64 KB, kiểm tra CRC32 từng chunk, cleanup xóa `.part` khi lỗi/disconnect, đăng ký quyền `0644` `PRIVATE`
   - [x] Client API `fsp_client_upload_file` (64 KB + CRC32 + `tests/test_client_api.c`) + CLI (`put`) + `client_net` (`CMD_UPLOAD`)
   - [ ] Test Server Probe 4 (lật 1 bit → phát hiện sai CRC32, xóa `.part`) & test file 500 MB (`NFR-A1`, `NFR-B1`)
-  - [ ] Hàng đợi truyền GTK không treo (`GtkCellRendererProgress` — M4.5, `NFR-F1`, `NFR-F4`)
+  - [x] Hàng đợi truyền GTK không treo (`GtkCellRendererProgress` — M4.5, `NFR-F1`, `NFR-F4`)
 - **UC09 — Download một file (`FILE_DOWNLOAD_REQ`, `FILE_CHUNK` — MUST)**
   - [x] Đặc tả chuẩn tại [UC09-download-file.md](UC09-download-file.md)
   - [ ] Server `fsp_transfer.c`: kiểm tra `READ` trên chính file, đọc & gửi khối ≤ 64 KB kèm `FileChunkHeader` 88B + CRC32
   - [x] Client API `fsp_client_download_file` (ghi `.part` + CRC32 + xóa `.part` khi sai CRC + `tests/test_client_api.c`) + CLI (`get`) + `client_net` (`CMD_DOWNLOAD`)
-  - [ ] Hàng đợi truyền GTK không treo (`GtkCellRendererProgress` — M4.5, `NFR-F1`, `NFR-F4`)
+  - [x] Hàng đợi truyền GTK không treo (`GtkCellRendererProgress` — M4.5, `NFR-F1`, `NFR-F4`)
 
 ### Nhóm R4 — Upload / Download cả thư mục (`UC10`–`UC11`)
 - **UC10 — Upload cả thư mục (`FOLDER_UPLOAD_REQ` — MUST)**
@@ -116,7 +116,7 @@
   - [x] Đặc tả chuẩn tại [UC12-tim-kiem-file.md](UC12-tim-kiem-file.md)
   - [ ] Server `fsp_search.c`: tìm chuỗi con không phân biệt hoa thường, lọc đuôi (`SHOULD`), lọc 100% qua `fsp_can_access(..., READ)`, giới hạn ≤ 100 kết quả
   - [x] Client API `fsp_client_search` + CLI (`find`) + `client_net` (`CMD_SEARCH`)
-  - [ ] Hộp thoại Tìm kiếm GTK có nút Download (`gui_dialogs.c` — M4.6, `FR-7.5`)
+  - [x] Hộp thoại Tìm kiếm GTK có nút Download (`gui_dialogs.c` — M4.6, `FR-7.5`)
 
 ### Nhóm R6 — Phân quyền & Chia sẻ (`UC13`)
 - **UC13 — Xem / đặt quyền và mức chia sẻ (`PERM_GET`, `PERM_SET` — MUST)**
@@ -125,7 +125,7 @@
   - [x] Test Probe 3 phủ bước 0–7 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
   - [~] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: đã thống nhất `"perm_bits"` và có `fsp_client_get_perm()`/`fsp_client_set_perm()` (test loopback `tests/test_client_api.c`, `test_client_net.c`); **còn thiếu** truyền/nhận `share_list` theo `username` qua JSON
   - [x] CLI (`chmod`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`)
-  - [ ] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`)
+  - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, đệ quy; `share_list` chờ M2 JSON)
 
 ### Nhóm Nền tảng & Tích hợp cuối (`R7` + NFR)
 - [x] **M1 Core:** Socket `send_exact`/`recv_exact`, Frame 42B + CRC32, Dispatcher, Server `1 thread/client`, `PING`/`PONG` (`tests/test_packet.c`, `tests/test_network_core.c`)

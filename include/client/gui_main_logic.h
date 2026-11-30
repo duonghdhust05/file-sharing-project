@@ -22,6 +22,24 @@ extern "C" {
 
 #define GUI_PATH_MAX 512
 #define GUI_NAME_MAX 256
+#define GUI_QUEUE_MAX 64
+
+typedef struct {
+    uint64_t req_id;
+    bool active;
+    bool is_upload;
+    bool is_dir;
+    bool done;
+    bool failed;
+    int percent;
+    char name[GUI_NAME_MAX];
+    char status_text[128];
+} gui_transfer_item_t;
+
+typedef struct {
+    gui_transfer_item_t items[GUI_QUEUE_MAX];
+    size_t count;
+} gui_transfer_queue_t;
 
 typedef struct {
     char name[GUI_NAME_MAX];
@@ -103,6 +121,45 @@ void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *s
 
 /** Định dạng một dòng nhật ký lệnh kiểu FileZilla (NFR-F4). */
 void gui_format_log_line(const client_net_event_t *ev, char *out, size_t out_size);
+
+/** Khởi tạo hàng đợi truyền tải rỗng (M4.5 - NFR-F4). */
+void gui_transfer_queue_init(gui_transfer_queue_t *q);
+
+/**
+ * Thêm một mục truyền tải mới vào hàng đợi (nếu đầy GUI_QUEUE_MAX sẽ đẩy mục cũ nhất đã xong).
+ * @return Chỉ số phần tử vừa thêm, hoặc -1 nếu tham số lỗi hoặc cả hàng đợi đều đang chạy.
+ */
+int gui_transfer_queue_add(gui_transfer_queue_t *q, uint64_t req_id, bool is_upload, bool is_dir,
+                           const char *name);
+
+/** Cập nhật % tiến trình cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
+int gui_transfer_queue_on_progress(gui_transfer_queue_t *q, uint64_t req_id, int percent,
+                                   size_t bytes_done, size_t bytes_total);
+
+/** Cập nhật kết quả hoàn thành/lỗi cho req_id; trả về chỉ số phần tử hoặc -1 nếu không tìm thấy. */
+int gui_transfer_queue_on_result(gui_transfer_queue_t *q, uint64_t req_id, int status,
+                                 const char *server_msg, size_t skipped);
+
+/** Đóng gói 9 cờ r/w/s của Owner/Group/Others thành perm_bits (0..0777) (M4.6 - UC13). */
+uint16_t gui_perm_bits_from_flags(bool ow_r, bool ow_w, bool ow_s, bool gr_r, bool gr_w, bool gr_s,
+                                  bool ot_r, bool ot_w, bool ot_s);
+
+/** Giải mã perm_bits thành 9 cờ r/w/s của Owner/Group/Others (cho phép con trỏ NULL). */
+void gui_perm_flags_from_bits(uint16_t perm_bits, bool *ow_r, bool *ow_w, bool *ow_s, bool *gr_r,
+                              bool *gr_w, bool *gr_s, bool *ot_r, bool *ot_w, bool *ot_s);
+
+/** Định dạng perm_bits (đã lọc mask 0777) thành chuỗi bát phân 4 ký tự (VD "0644"). */
+void gui_perm_format_octal(uint16_t perm_bits, char out[8]);
+
+/** Chuyển fsp_sharing_level_t sang chuỗi giao thức ("PRIVATE", "SHARED", "PUBLIC"). */
+const char *gui_perm_level_to_str(int level);
+
+/**
+ * Chuẩn hóa đầu vào tìm kiếm (cắt khoảng trắng, thêm tiền tố '.' cho ext nếu thiếu) (M4.6 - UC12).
+ * @return true nếu có ít nhất keyword hoặc ext hợp lệ; false nếu cả 2 rỗng.
+ */
+bool gui_search_normalize_input(const char *raw_kw, const char *raw_ext, char *out_kw,
+                                size_t out_kw_size, char *out_ext, size_t out_ext_size);
 
 #ifdef __cplusplus
 }

@@ -19,12 +19,55 @@ enum {
     REM_NUM_COLS
 };
 
+enum {
+    QUEUE_COL_DIR = 0,
+    QUEUE_COL_NAME,
+    QUEUE_COL_PERCENT,
+    QUEUE_COL_STATUS,
+    QUEUE_COL_REQ_ID,
+    QUEUE_NUM_COLS
+};
+
 typedef struct {
     fsp_gui_app_t *app;
     client_net_event_t *ev;
 } gui_idle_payload_t;
 
-/* ---- Tiện ích hộp thoại & nhật ký cục bộ trong M4.4 ---- */
+/* ---- Tiện ích hộp thoại, hàng đợi truyền & nhật ký cục bộ ---- */
+
+static void rebuild_queue_store(fsp_gui_app_t *app) {
+    if (!app || !app->store_queue)
+        return;
+    gtk_list_store_clear(app->store_queue);
+    for (size_t i = 0; i < app->transfer_queue.count; ++i) {
+        const gui_transfer_item_t *it = &app->transfer_queue.items[i];
+        GtkTreeIter iter;
+        gtk_list_store_append(app->store_queue, &iter);
+        gtk_list_store_set(app->store_queue, &iter, QUEUE_COL_DIR, it->is_upload ? "↑" : "↓",
+                           QUEUE_COL_NAME, it->name, QUEUE_COL_PERCENT, it->percent,
+                           QUEUE_COL_STATUS, it->status_text, QUEUE_COL_REQ_ID, (guint64)it->req_id,
+                           -1);
+    }
+}
+
+static void update_queue_row(fsp_gui_app_t *app, uint64_t req_id, const gui_transfer_item_t *it) {
+    if (!app || !app->store_queue || !it || req_id == 0)
+        return;
+
+    GtkTreeModel *model = GTK_TREE_MODEL(app->store_queue);
+    GtkTreeIter iter;
+    gboolean valid = gtk_tree_model_get_iter_first(model, &iter);
+    while (valid) {
+        guint64 row_id = 0;
+        gtk_tree_model_get(model, &iter, QUEUE_COL_REQ_ID, &row_id, -1);
+        if (row_id == (guint64)req_id) {
+            gtk_list_store_set(app->store_queue, &iter, QUEUE_COL_PERCENT, it->percent,
+                               QUEUE_COL_STATUS, it->status_text, -1);
+            return;
+        }
+        valid = gtk_tree_model_iter_next(model, &iter);
+    }
+}
 
 static void show_error_dialog(GtkWindow *parent, const char *title, const char *msg) {
     GtkWidget *dlg = gtk_message_dialog_new(
@@ -136,6 +179,10 @@ static void sync_buttons_sensitivity(fsp_gui_app_t *app) {
         gtk_widget_set_sensitive(app->btn_rename, op_en);
     if (app->btn_delete)
         gtk_widget_set_sensitive(app->btn_delete, op_en);
+    if (app->btn_perm)
+        gtk_widget_set_sensitive(app->btn_perm, op_en && app->perm_get_req_id == 0);
+    if (app->btn_search)
+        gtk_widget_set_sensitive(app->btn_search, app->logout_req_id == 0);
 }
 
 static void refresh_local_pane(fsp_gui_app_t *app) {
@@ -249,7 +296,60 @@ static void gui_net_dispatch(client_net_event_t *ev, void *ui_ctx) {
     }
 }
 
+void gui_main_request_remote_list(fsp_gui_app_t *app) {
+    if (!app)
+        return;
+    request_remote_list(app, app->main_state.remote_cwd);
+}
+
+void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool is_dir) {
+    if (!app || app->closing || !remote_path || remote_path[0] == '\0')
+        return;
+    if (app->main_state.op_busy) {
+        GtkWindow *parent =
+            app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
+        show_error_dialog(parent, "Đang bận",
+                          "Đang có thao tác truyền tệp khác, vui lòng chờ hoàn tất.");
+        return;
+    }
+
+    char base[GUI_NAME_MAX];
+    gui_path_basename(remote_path, base, sizeof(base));
+    if (base[0] == '\0' || strcmp(base, "/") == 0)
+        return;
+
+    client_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = is_dir ? CMD_DOWNLOAD_DIR : CMD_DOWNLOAD;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", remote_path);
+    gui_path_join(app->main_state.local_cwd, base, cmd.arg2, sizeof(cmd.arg2));
+
+    uint64_t id = client_net_post(app->net, &cmd);
+    if (gui_main_begin_op(&app->main_state, id)) {
+        if (gui_transfer_queue_add(&app->transfer_queue, id, false, is_dir, base) >= 0) {
+            rebuild_queue_store(app);
+        }
+        char log_msg[GUI_PATH_MAX + 64];
+        snprintf(log_msg, sizeof(log_msg), "> %s %s ...", is_dir ? "DOWNLOAD_DIR" : "DOWNLOAD",
+                 cmd.arg1);
+        append_log(app, log_msg);
+        sync_buttons_sensitivity(app);
+    } else {
+        GtkWindow *parent =
+            app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
+        show_error_dialog(parent, "Lỗi", "Không thể gửi yêu cầu Download tới luồng mạng.");
+    }
+}
+
 /* ---- Callbacks UI: Top Bar ---- */
+
+static void on_search_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing)
+        return;
+    gui_dialog_search_open(app);
+}
 
 static void on_refresh_clicked(GtkButton *button, gpointer user_data) {
     (void)button;
@@ -357,15 +457,22 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
         return;
     }
 
+    char item_name[GUI_NAME_MAX];
+    snprintf(item_name, sizeof(item_name), "%s", name);
+    g_free(name);
+
     client_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = is_dir ? CMD_UPLOAD_DIR : CMD_UPLOAD;
-    gui_path_join(app->main_state.local_cwd, name, cmd.arg1, sizeof(cmd.arg1));
-    gui_path_join(app->main_state.remote_cwd, name, cmd.arg2, sizeof(cmd.arg2));
-    g_free(name);
+    gui_path_join(app->main_state.local_cwd, item_name, cmd.arg1, sizeof(cmd.arg1));
+    gui_path_join(app->main_state.remote_cwd, item_name, cmd.arg2, sizeof(cmd.arg2));
 
     uint64_t id = client_net_post(app->net, &cmd);
     if (gui_main_begin_op(&app->main_state, id)) {
+        if (gui_transfer_queue_add(&app->transfer_queue, id, true, is_dir != FALSE, item_name) >=
+            0) {
+            rebuild_queue_store(app);
+        }
         char log_msg[GUI_PATH_MAX + 64];
         snprintf(log_msg, sizeof(log_msg), "> %s %s ...", is_dir ? "UPLOAD_DIR" : "UPLOAD",
                  cmd.arg2);
@@ -468,6 +575,9 @@ static void on_download_clicked(GtkButton *button, gpointer user_data) {
 
     uint64_t id = client_net_post(app->net, &cmd);
     if (gui_main_begin_op(&app->main_state, id)) {
+        if (gui_transfer_queue_add(&app->transfer_queue, id, false, is_dir, name) >= 0) {
+            rebuild_queue_store(app);
+        }
         char log_msg[GUI_PATH_MAX + 64];
         snprintf(log_msg, sizeof(log_msg), "> %s %s ...", is_dir ? "DOWNLOAD_DIR" : "DOWNLOAD",
                  cmd.arg1);
@@ -570,6 +680,39 @@ static void on_delete_clicked(GtkButton *button, gpointer user_data) {
         sync_buttons_sensitivity(app);
     } else {
         show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi", "Không thể gửi yêu cầu xóa.");
+    }
+}
+
+static void on_perm_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing || app->perm_get_req_id != 0)
+        return;
+
+    char name[GUI_NAME_MAX];
+    bool is_dir = false;
+    if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
+        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
+                          "Vui lòng chọn tệp hoặc thư mục ở ngăn Remote để xem/đặt quyền.");
+        return;
+    }
+
+    char target[GUI_PATH_MAX];
+    gui_path_join(app->main_state.remote_cwd, name, target, sizeof(target));
+
+    client_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_GET;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", target);
+
+    uint64_t id = client_net_post(app->net, &cmd);
+    if (id != 0) {
+        app->perm_get_req_id = id;
+        snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", target);
+        sync_buttons_sensitivity(app);
+    } else {
+        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi",
+                          "Không thể gửi yêu cầu xem phân quyền.");
     }
 }
 
@@ -684,8 +827,6 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     app->btn_rename = gtk_button_new_with_label("Đổi tên");
     app->btn_delete = gtk_button_new_with_label("Xóa");
     app->btn_perm = gtk_button_new_with_label("Quyền");
-    gtk_widget_set_sensitive(app->btn_perm, FALSE);
-    gtk_widget_set_tooltip_text(app->btn_perm, "Hộp thoại Phân quyền sẽ hoàn thiện ở WBS M4.6");
 
     gtk_box_pack_start(GTK_BOX(bar), app->btn_download, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_mkdir, FALSE, FALSE, 0);
@@ -701,6 +842,7 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     g_signal_connect(app->btn_mkdir, "clicked", G_CALLBACK(on_mkdir_clicked), app);
     g_signal_connect(app->btn_rename, "clicked", G_CALLBACK(on_rename_clicked), app);
     g_signal_connect(app->btn_delete, "clicked", G_CALLBACK(on_delete_clicked), app);
+    g_signal_connect(app->btn_perm, "clicked", G_CALLBACK(on_perm_clicked), app);
 
     return vbox;
 }
@@ -725,8 +867,6 @@ void gui_main_create(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(top_bar), app->lbl_conn_info, TRUE, TRUE, 0);
 
     app->btn_search = gtk_button_new_with_label("Tìm kiếm");
-    gtk_widget_set_sensitive(app->btn_search, FALSE);
-    gtk_widget_set_tooltip_text(app->btn_search, "Hộp thoại Tìm kiếm sẽ hoàn thiện ở WBS M4.6");
     app->btn_refresh = gtk_button_new_with_label("Làm mới");
     app->btn_logout = gtk_button_new_with_label("Đăng xuất");
 
@@ -757,12 +897,45 @@ void gui_main_create(fsp_gui_app_t *app) {
     gtk_paned_set_position(GTK_PANED(paned), 460);
     gtk_box_pack_start(GTK_BOX(vbox), paned, TRUE, TRUE, 0);
 
-    /* Khung chờ Hàng đợi truyền tải (M4.5) */
-    GtkWidget *queue_lbl = gtk_label_new(
-        "HÀNG ĐỢI TRUYỀN TẢI: bảng tiến trình % theo chunk 64 KB sẽ được bổ sung ở WBS M4.5.");
-    gtk_widget_set_halign(queue_lbl, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(vbox), queue_lbl, FALSE, FALSE, 0);
+    /* Bảng Hàng đợi truyền tải (M4.5 - NFR-F4) */
+    GtkWidget *queue_frame = gtk_frame_new("HÀNG ĐỢI TRUYỀN TẢI");
+    app->store_queue = gtk_list_store_new(QUEUE_NUM_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT,
+                                          G_TYPE_STRING, G_TYPE_UINT64);
+    app->tree_queue = gtk_tree_view_new_with_model(GTK_TREE_MODEL(app->store_queue));
+    g_object_unref(app->store_queue);
 
+    GtkCellRenderer *qr0 = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *qc0 =
+        gtk_tree_view_column_new_with_attributes("Hướng", qr0, "text", QUEUE_COL_DIR, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc0);
+
+    GtkCellRenderer *qr1 = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *qc1 =
+        gtk_tree_view_column_new_with_attributes("Tên", qr1, "text", QUEUE_COL_NAME, NULL);
+    gtk_tree_view_column_set_expand(qc1, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc1);
+
+    GtkCellRenderer *qr2 = gtk_cell_renderer_progress_new();
+    GtkTreeViewColumn *qc2 = gtk_tree_view_column_new_with_attributes("Tiến trình", qr2, "value",
+                                                                      QUEUE_COL_PERCENT, NULL);
+    gtk_tree_view_column_set_min_width(qc2, 180);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc2);
+
+    GtkCellRenderer *qr3 = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *qc3 =
+        gtk_tree_view_column_new_with_attributes("Trạng thái", qr3, "text", QUEUE_COL_STATUS, NULL);
+    gtk_tree_view_column_set_expand(qc3, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_queue), qc3);
+
+    GtkWidget *queue_scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_size_request(queue_scroll, -1, 120);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(queue_scroll), GTK_POLICY_AUTOMATIC,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_container_add(GTK_CONTAINER(queue_scroll), app->tree_queue);
+    gtk_container_add(GTK_CONTAINER(queue_frame), queue_scroll);
+    gtk_box_pack_start(GTK_BOX(vbox), queue_frame, FALSE, FALSE, 0);
+
+    g_signal_connect(app->btn_search, "clicked", G_CALLBACK(on_search_clicked), app);
     g_signal_connect(app->btn_refresh, "clicked", G_CALLBACK(on_refresh_clicked), app);
     g_signal_connect(app->btn_logout, "clicked", G_CALLBACK(on_logout_clicked), app);
     g_signal_connect(app->main_window, "delete-event", G_CALLBACK(on_main_delete_event), app);
@@ -800,6 +973,9 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
 
     refresh_local_pane(app);
     gtk_list_store_clear(app->store_remote);
+    gui_transfer_queue_init(&app->transfer_queue);
+    if (app->store_queue)
+        gtk_list_store_clear(app->store_queue);
     gtk_entry_set_text(GTK_ENTRY(app->entry_remote_path), app->main_state.remote_cwd);
 
     gtk_widget_show_all(app->main_window);
@@ -809,12 +985,25 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
 }
 
 void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
-    if (!app || !ev || ev->ev_type != CLIENT_EV_RESULT)
+    if (!app || !ev)
+        return;
+
+    if (ev->ev_type == CLIENT_EV_PROGRESS) {
+        int qidx = gui_transfer_queue_on_progress(&app->transfer_queue, ev->req_id, ev->percent,
+                                                  ev->bytes_done, ev->bytes_total);
+        if (qidx >= 0) {
+            update_queue_row(app, ev->req_id, &app->transfer_queue.items[qidx]);
+        }
+        return;
+    }
+
+    if (ev->ev_type != CLIENT_EV_RESULT)
         return;
 
     if (ev->cmd_type == CMD_LOGOUT && app->logout_req_id != 0 && ev->req_id == app->logout_req_id) {
         app->logout_req_id = 0;
         gtk_widget_set_sensitive(app->btn_logout, TRUE);
+        gui_dialogs_close_all(app);
 
         client_cmd_t disc;
         memset(&disc, 0, sizeof(disc));
@@ -826,11 +1015,92 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         return;
     }
 
+    if (ev->cmd_type == CMD_PERM_GET && app->perm_get_req_id != 0 &&
+        ev->req_id == app->perm_get_req_id) {
+        app->perm_get_req_id = 0;
+        sync_buttons_sensitivity(app);
+
+        char log_line[GUI_PATH_MAX + 256];
+        gui_format_log_line(ev, log_line, sizeof(log_line));
+        append_log(app, log_line);
+
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_dialogs_close_all(app);
+            client_cmd_t disc;
+            memset(&disc, 0, sizeof(disc));
+            disc.type = CMD_DISCONNECT;
+            client_net_post(app->net, &disc);
+            gtk_widget_hide(app->main_window);
+            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+        } else if (ev->status == (int)FSP_STATUS_OK) {
+            gui_dialog_perm_open(app, app->perm_target_path, &ev->perm_info);
+        } else {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi xem phân quyền", err_msg);
+        }
+        return;
+    }
+
+    if (ev->cmd_type == CMD_PERM_SET && app->perm_set_req_id != 0 &&
+        ev->req_id == app->perm_set_req_id) {
+        char log_line[GUI_PATH_MAX + 256];
+        gui_format_log_line(ev, log_line, sizeof(log_line));
+        append_log(app, log_line);
+
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_dialogs_close_all(app);
+            client_cmd_t disc;
+            memset(&disc, 0, sizeof(disc));
+            disc.type = CMD_DISCONNECT;
+            client_net_post(app->net, &disc);
+            gtk_widget_hide(app->main_window);
+            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+        } else {
+            gui_dialog_perm_on_result(app, ev);
+        }
+        return;
+    }
+
+    if (ev->cmd_type == CMD_SEARCH && app->search_req_id != 0 && ev->req_id == app->search_req_id) {
+        char log_line[GUI_PATH_MAX + 256];
+        gui_format_log_line(ev, log_line, sizeof(log_line));
+        append_log(app, log_line);
+
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
+            gui_dialogs_close_all(app);
+            client_cmd_t disc;
+            memset(&disc, 0, sizeof(disc));
+            disc.type = CMD_DISCONNECT;
+            client_net_post(app->net, &disc);
+            gtk_widget_hide(app->main_window);
+            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+        } else {
+            gui_dialog_search_on_result(app, ev);
+        }
+        return;
+    }
+
     char err_msg[GUI_MSG_MAX];
     gui_main_outcome_t outcome =
         gui_main_handle_event(&app->main_state, ev, err_msg, sizeof(err_msg));
     if (outcome == GUI_MAIN_EV_NONE)
         return;
+
+    if (ev->cmd_type == CMD_UPLOAD || ev->cmd_type == CMD_DOWNLOAD ||
+        ev->cmd_type == CMD_UPLOAD_DIR || ev->cmd_type == CMD_DOWNLOAD_DIR) {
+        int qidx = gui_transfer_queue_on_result(&app->transfer_queue, ev->req_id, ev->status,
+                                                ev->message, ev->skipped);
+        if (qidx >= 0) {
+            update_queue_row(app, ev->req_id, &app->transfer_queue.items[qidx]);
+        }
+    }
 
     char log_line[GUI_PATH_MAX + 256];
     gui_format_log_line(ev, log_line, sizeof(log_line));
@@ -840,6 +1110,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
 
     switch (outcome) {
         case GUI_MAIN_EV_SESSION_EXPIRED: {
+            gui_dialogs_close_all(app);
             client_cmd_t disc;
             memset(&disc, 0, sizeof(disc));
             disc.type = CMD_DISCONNECT;
@@ -928,6 +1199,7 @@ int main(int argc, char **argv) {
     while (g_main_context_iteration(NULL, FALSE)) {
     }
 
+    gui_dialogs_close_all(&app);
     if (app.main_window)
         gtk_widget_destroy(app.main_window);
     if (app.login_window)
