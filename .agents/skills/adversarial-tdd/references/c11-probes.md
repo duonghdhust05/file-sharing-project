@@ -22,3 +22,4 @@ Reference aligned with `AGENTS.md` §3 and `docs/TDD/README.md`.
    - Wrap tests with `CHECK_NO_FD_LEAK` (`/proc/self/fd`) and `CHECK_NO_PART_FILES` from `tests/test_util.h`.
    - Run full `ctest` under `-fsanitize=address,undefined` and `-fsanitize=thread`.
    - For large file transfers (500 MB, `NFR-B1`), verify constant 64 KB buffer streaming without RSS spikes.
+   - **Probe 6 M2 Concurrency Determinism:** Pre-register an `admin_seed` user (`id = 1`) before spawning concurrent non-admin test threads (`id >= 2`), synchronize with `pthread_barrier_t` before cross-user `403` assertions, and ignore `SIGPIPE` (`signal(SIGPIPE, SIG_IGN)`) when testing malformed/abruptly closed connections (`NFR-D1`).

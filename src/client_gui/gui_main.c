@@ -69,14 +69,16 @@ static void update_queue_row(fsp_gui_app_t *app, uint64_t req_id, const gui_tran
     }
 }
 
-static void show_error_dialog(GtkWindow *parent, const char *title, const char *msg) {
-    GtkWidget *dlg = gtk_message_dialog_new(
-        parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_ERROR,
-        GTK_BUTTONS_OK, "%s", msg ? msg : "Đã xảy ra lỗi.");
-    if (title)
-        gtk_window_set_title(GTK_WINDOW(dlg), title);
-    gtk_dialog_run(GTK_DIALOG(dlg));
-    gtk_widget_destroy(dlg);
+static void handle_session_expired(fsp_gui_app_t *app, const char *err_msg) {
+    if (!app)
+        return;
+    gui_dialogs_close_all(app);
+    client_cmd_t disc;
+    memset(&disc, 0, sizeof(disc));
+    disc.type = CMD_DISCONNECT;
+    client_net_post(app->net, &disc);
+    gtk_widget_hide(app->main_window);
+    gui_login_show(app, err_msg, GUI_STATUS_ERROR);
 }
 
 static bool prompt_text_dialog(GtkWindow *parent, const char *title, const char *label_text,
@@ -196,8 +198,8 @@ static void refresh_local_pane(fsp_gui_app_t *app) {
     size_t count = 0;
     if (gui_local_list_dir(app->main_state.local_cwd, entries, LOCAL_MAX_ENTRIES, &count) != 0) {
         free(entries);
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi thư mục cục bộ",
-                          "Không thể mở thư mục cục bộ đã chọn.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi thư mục cục bộ",
+                              "Không thể mở thư mục cục bộ đã chọn.");
         return;
     }
 
@@ -308,8 +310,8 @@ void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool i
     if (app->main_state.op_busy) {
         GtkWindow *parent =
             app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
-        show_error_dialog(parent, "Đang bận",
-                          "Đang có thao tác truyền tệp khác, vui lòng chờ hoàn tất.");
+        gui_dialog_show_error(parent, "Đang bận",
+                              "Đang có thao tác truyền tệp khác, vui lòng chờ hoàn tất.");
         return;
     }
 
@@ -337,7 +339,7 @@ void gui_main_start_download(fsp_gui_app_t *app, const char *remote_path, bool i
     } else {
         GtkWindow *parent =
             app->search_dialog ? GTK_WINDOW(app->search_dialog) : GTK_WINDOW(app->main_window);
-        show_error_dialog(parent, "Lỗi", "Không thể gửi yêu cầu Download tới luồng mạng.");
+        gui_dialog_show_error(parent, "Lỗi", "Không thể gửi yêu cầu Download tới luồng mạng.");
     }
 }
 
@@ -390,8 +392,8 @@ static void on_local_path_activate(GtkEntry *entry, gpointer user_data) {
     gui_local_entry_t dummy[1];
     size_t cnt = 0;
     if (gui_local_list_dir(txt, dummy, 1, &cnt) != 0) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi đường dẫn cục bộ",
-                          "Thư mục cục bộ không tồn tại hoặc không thể truy cập.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi đường dẫn cục bộ",
+                              "Thư mục cục bộ không tồn tại hoặc không thể truy cập.");
         gtk_entry_set_text(entry, app->main_state.local_cwd);
         return;
     }
@@ -444,8 +446,8 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
     GtkTreeModel *model = NULL;
     GtkTreeIter iter;
     if (!gtk_tree_selection_get_selected(sel, &model, &iter)) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
-                          "Vui lòng chọn một tệp hoặc thư mục ở ngăn Local để Upload.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
+                              "Vui lòng chọn một tệp hoặc thư mục ở ngăn Local để Upload.");
         return;
     }
 
@@ -479,8 +481,8 @@ static void on_upload_clicked(GtkButton *button, gpointer user_data) {
         append_log(app, log_msg);
         sync_buttons_sensitivity(app);
     } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi",
-                          "Không thể gửi yêu cầu Upload tới luồng mạng.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
+                              "Không thể gửi yêu cầu Upload tới luồng mạng.");
     }
 }
 
@@ -562,31 +564,14 @@ static void on_download_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
-                          "Vui lòng chọn một tệp hoặc thư mục ở ngăn Remote để Download.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
+                              "Vui lòng chọn một tệp hoặc thư mục ở ngăn Remote để Download.");
         return;
     }
 
-    client_cmd_t cmd;
-    memset(&cmd, 0, sizeof(cmd));
-    cmd.type = is_dir ? CMD_DOWNLOAD_DIR : CMD_DOWNLOAD;
-    gui_path_join(app->main_state.remote_cwd, name, cmd.arg1, sizeof(cmd.arg1));
-    gui_path_join(app->main_state.local_cwd, name, cmd.arg2, sizeof(cmd.arg2));
-
-    uint64_t id = client_net_post(app->net, &cmd);
-    if (gui_main_begin_op(&app->main_state, id)) {
-        if (gui_transfer_queue_add(&app->transfer_queue, id, false, is_dir, name) >= 0) {
-            rebuild_queue_store(app);
-        }
-        char log_msg[GUI_PATH_MAX + 64];
-        snprintf(log_msg, sizeof(log_msg), "> %s %s ...", is_dir ? "DOWNLOAD_DIR" : "DOWNLOAD",
-                 cmd.arg1);
-        append_log(app, log_msg);
-        sync_buttons_sensitivity(app);
-    } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi",
-                          "Không thể gửi yêu cầu Download tới luồng mạng.");
-    }
+    char remote_path[GUI_PATH_MAX];
+    gui_path_join(app->main_state.remote_cwd, name, remote_path, sizeof(remote_path));
+    gui_main_start_download(app, remote_path, is_dir);
 }
 
 static void on_mkdir_clicked(GtkButton *button, gpointer user_data) {
@@ -610,8 +595,8 @@ static void on_mkdir_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi",
-                          "Không thể gửi yêu cầu tạo thư mục.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
+                              "Không thể gửi yêu cầu tạo thư mục.");
     }
 }
 
@@ -624,8 +609,8 @@ static void on_rename_clicked(GtkButton *button, gpointer user_data) {
     char old_name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, old_name, sizeof(old_name), &is_dir)) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
-                          "Vui lòng chọn mục cần đổi tên ở ngăn Remote.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
+                              "Vui lòng chọn mục cần đổi tên ở ngăn Remote.");
         return;
     }
 
@@ -647,7 +632,8 @@ static void on_rename_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi", "Không thể gửi yêu cầu đổi tên.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
+                              "Không thể gửi yêu cầu đổi tên.");
     }
 }
 
@@ -660,8 +646,8 @@ static void on_delete_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
-                          "Vui lòng chọn mục cần xóa ở ngăn Remote.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
+                              "Vui lòng chọn mục cần xóa ở ngăn Remote.");
         return;
     }
 
@@ -679,7 +665,7 @@ static void on_delete_clicked(GtkButton *button, gpointer user_data) {
     if (gui_main_begin_op(&app->main_state, id)) {
         sync_buttons_sensitivity(app);
     } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi", "Không thể gửi yêu cầu xóa.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi", "Không thể gửi yêu cầu xóa.");
     }
 }
 
@@ -692,8 +678,8 @@ static void on_perm_clicked(GtkButton *button, gpointer user_data) {
     char name[GUI_NAME_MAX];
     bool is_dir = false;
     if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Thông báo",
-                          "Vui lòng chọn tệp hoặc thư mục ở ngăn Remote để xem/đặt quyền.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thông báo",
+                              "Vui lòng chọn tệp hoặc thư mục ở ngăn Remote để xem/đặt quyền.");
         return;
     }
 
@@ -711,8 +697,8 @@ static void on_perm_clicked(GtkButton *button, gpointer user_data) {
         snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", target);
         sync_buttons_sensitivity(app);
     } else {
-        show_error_dialog(GTK_WINDOW(app->main_window), "Lỗi",
-                          "Không thể gửi yêu cầu xem phân quyền.");
+        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi",
+                              "Không thể gửi yêu cầu xem phân quyền.");
     }
 }
 
@@ -946,6 +932,7 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
     if (!app || !app->main_window)
         return;
 
+    gui_dialogs_close_all(app);
     snprintf(app->current_user, sizeof(app->current_user), "%s", username ? username : "");
     snprintf(app->connected_host, sizeof(app->connected_host), "%s", host ? host : "");
     app->connected_port = port;
@@ -1027,13 +1014,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
             gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
-            gui_dialogs_close_all(app);
-            client_cmd_t disc;
-            memset(&disc, 0, sizeof(disc));
-            disc.type = CMD_DISCONNECT;
-            client_net_post(app->net, &disc);
-            gtk_widget_hide(app->main_window);
-            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+            handle_session_expired(app, err_msg);
         } else if (ev->status == (int)FSP_STATUS_OK) {
             gui_dialog_perm_open(app, app->perm_target_path, &ev->perm_info);
         } else {
@@ -1053,13 +1034,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
             gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
-            gui_dialogs_close_all(app);
-            client_cmd_t disc;
-            memset(&disc, 0, sizeof(disc));
-            disc.type = CMD_DISCONNECT;
-            client_net_post(app->net, &disc);
-            gtk_widget_hide(app->main_window);
-            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+            handle_session_expired(app, err_msg);
         } else {
             gui_dialog_perm_on_result(app, ev);
         }
@@ -1074,13 +1049,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
             char err_msg[GUI_MSG_MAX];
             gui_main_format_error(ev->cmd_type, ev->status, ev->message, err_msg, sizeof(err_msg));
-            gui_dialogs_close_all(app);
-            client_cmd_t disc;
-            memset(&disc, 0, sizeof(disc));
-            disc.type = CMD_DISCONNECT;
-            client_net_post(app->net, &disc);
-            gtk_widget_hide(app->main_window);
-            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+            handle_session_expired(app, err_msg);
         } else {
             gui_dialog_search_on_result(app, ev);
         }
@@ -1109,17 +1078,9 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
     sync_buttons_sensitivity(app);
 
     switch (outcome) {
-        case GUI_MAIN_EV_SESSION_EXPIRED: {
-            gui_dialogs_close_all(app);
-            client_cmd_t disc;
-            memset(&disc, 0, sizeof(disc));
-            disc.type = CMD_DISCONNECT;
-            client_net_post(app->net, &disc);
-
-            gtk_widget_hide(app->main_window);
-            gui_login_show(app, err_msg, GUI_STATUS_ERROR);
+        case GUI_MAIN_EV_SESSION_EXPIRED:
+            handle_session_expired(app, err_msg);
             break;
-        }
 
         case GUI_MAIN_EV_REMOTE_LIST_OK: {
             gtk_list_store_clear(app->store_remote);
@@ -1167,7 +1128,7 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
             if (ev->cmd_type == CMD_CD && app->entry_remote_path) {
                 gtk_entry_set_text(GTK_ENTRY(app->entry_remote_path), app->main_state.remote_cwd);
             }
-            show_error_dialog(GTK_WINDOW(app->main_window), "Thao tác thất bại", err_msg);
+            gui_dialog_show_error(GTK_WINDOW(app->main_window), "Thao tác thất bại", err_msg);
             break;
 
         case GUI_MAIN_EV_NONE:

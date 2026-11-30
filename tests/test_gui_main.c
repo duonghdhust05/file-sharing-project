@@ -229,6 +229,41 @@ static int test_main_state_busy_and_event_transitions(void) {
           "401 triggers session expired");
     CHECK(!st.op_busy, "op_busy cleared on 401");
     CHECK(strstr(err, "401") != NULL, "401 error message populated");
+
+    /* CMD_CD OK cập nhật remote_cwd; sự kiện nhiễu/lệch req_id giữ nguyên nav_busy */
+    CHECK(gui_main_begin_nav(&st, CMD_CD, 30), "begin CD nav");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_PROGRESS;
+    ev.req_id = 30;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_NONE,
+          "progress event ignored by main state");
+    CHECK(st.nav_busy, "nav_busy stays locked on progress event");
+
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_CD;
+    ev.req_id = 999;
+    ev.status = FSP_STATUS_OK;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_NONE,
+          "mismatched req_id ignored");
+    CHECK(st.nav_busy, "nav_busy stays locked on mismatched req_id");
+
+    ev.req_id = 30;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/docs");
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_REMOTE_CD_OK,
+          "CD OK returns GUI_MAIN_EV_REMOTE_CD_OK");
+    CHECK(!st.nav_busy && strcmp(st.remote_cwd, "/home/an/docs") == 0,
+          "remote_cwd updated on CD OK");
+
+    /* Lỗi nghiệp vụ 403 -> GUI_MAIN_EV_ERROR (mở khóa op_busy, không đá về login) */
+    CHECK(gui_main_begin_op(&st, 31), "begin delete op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_DELETE;
+    ev.req_id = 31;
+    ev.status = FSP_STATUS_FORBIDDEN;
+    CHECK(gui_main_handle_event(&st, &ev, err, sizeof(err)) == GUI_MAIN_EV_ERROR,
+          "403 returns GUI_MAIN_EV_ERROR");
+    CHECK(!st.op_busy && strstr(err, "403") != NULL, "op_busy cleared and 403 formatted");
     return 0;
 }
 
