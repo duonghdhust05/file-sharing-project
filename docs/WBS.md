@@ -112,8 +112,8 @@
     - Đã có: `connect/disconnect/ping`, `login/register/logout`, `pwd/cd/mkdir/delete`, `set_perm` (`perm_bits`), streaming 64 KB `upload/download` (CRC32 + `.part`), `list`, `rename`, `get_perm`, `upload_folder/download_folder`, `search`, và bộ test 4 tầng `tests/test_client_api.c` sạch Release/ASan+UBSan/TSan.
   - [x] **M4.1**: Xây dựng CLI Client (`src/client_cli/cli_main.c`, `NFR-H2` — `SHOULD` đã chốt):
     - Đã hoàn thành `fsp_cli.h`, `cli_cmd.c`, `cli_main.c` hỗ trợ đủ 18 lệnh (`register`, `login`, `logout`, `ping`, `ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `getperm`, `help`, `quit`), bộ test 3 tầng `tests/test_client_cli.c` sạch Release/ASan+UBSan/TSan và smoke test E2E qua pipe với `fsp_server`.
-  - [ ] **M4.2**: Xây dựng kiến trúc Client đa luồng an toàn (`client_net.c`):
-    - Luồng GTK chỉ vẽ widget; luồng mạng `pthread` chạy socket & streaming; đồng bộ bằng hàng đợi lệnh + `g_idle_add()` (`NFR-F1`).
+  - [x] **M4.2**: Xây dựng kiến trúc Client đa luồng an toàn (`client_net.c`):
+    - Đã hoàn thành `include/client/client_net.h` & `src/client_net.c` (hàng đợi FIFO + worker `pthread` + progress throttling `%` + callback seam cho GTK `g_idle_add()`), kèm bộ test 3 tầng `tests/test_client_net.c` sạch Release/ASan+UBSan/TSan.
   - [ ] **M4.3**: Màn hình Đăng nhập & Đăng ký GTK (`gui_login.c`): khóa nút khi chờ phản hồi (`NFR-F3`), thông báo lỗi tiếng Việt rõ nghĩa (`NFR-F2`).
   - [ ] **M4.4**: Màn hình chính 2 ngăn (`gui_main.c`): Local (`opendir`/`readdir`), Remote (tên, kích thước, quyền, mức), thanh địa chỉ, `[↑]`, Upload/Download, vùng nhật ký (`NFR-F4`).
   - [ ] **M4.5**: Bảng Hàng đợi truyền tải (`GtkCellRendererProgress` cập nhật `%` theo chunk 64 KB — `NFR-F4`).
