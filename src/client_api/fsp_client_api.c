@@ -1082,6 +1082,7 @@ int fsp_client_search(fsp_client_t *cli, const char *keyword, const char *ext,
 int fsp_client_get_perm(fsp_client_t *cli, const char *path, fsp_perm_info_t *out_info) {
     if (!cli || !cli->is_connected || !path || !out_info)
         return -1;
+    memset(out_info, 0, sizeof(*out_info));
 
     char payload[640];
     char p_esc[512];
@@ -1099,10 +1100,19 @@ int fsp_client_get_perm(fsp_client_t *cli, const char *path, fsp_perm_info_t *ou
         fsp_json_get_int((const char *)resp.payload, "group_id", &group_id);
         fsp_json_get_int((const char *)resp.payload, "perm_bits", &perm_bits);
         fsp_json_get_int((const char *)resp.payload, "sharing_level", &level);
+        fsp_json_get_str((const char *)resp.payload, "owner", out_info->owner,
+                         sizeof(out_info->owner));
         out_info->owner_id = (uint32_t)owner_id;
         out_info->group_id = (uint32_t)group_id;
         out_info->perm_bits = (uint16_t)perm_bits;
         out_info->sharing_level = (fsp_sharing_level_t)level;
+
+        const char *tsv = find_tsv_body(&resp);
+        if (tsv && fsp_client_parse_share_list_tsv(tsv, out_info->share_list, FSP_CLIENT_MAX_SHARES,
+                                                   &out_info->share_count) != 0) {
+            fsp_frame_free(&resp);
+            return -1;
+        }
     }
     fsp_frame_free(&resp);
     return status;
@@ -1129,6 +1139,100 @@ int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, c
         payload, sizeof(payload),
         "{\"token\":\"%s\",\"path\":\"%s\",\"perm_bits\":%u,\"level\":\"%s\",\"recursive\":%s}",
         cli->token, p_esc, perm_bits, level ? level : "PRIVATE", recursive ? "true" : "false");
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_PERM_SET, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    fsp_frame_free(&resp);
+    return status;
+}
+
+int fsp_client_parse_share_list_tsv(const char *tsv, fsp_share_entry_t *out, size_t max_out,
+                                    size_t *out_count) {
+    if (!out_count || (max_out > 0 && !out))
+        return -1;
+    *out_count = 0;
+    if (!tsv || tsv[0] == '\0')
+        return 0;
+
+    const char *p = tsv;
+    while (*p && *out_count < max_out) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char line[256];
+            if (len >= sizeof(line))
+                return -1;
+            memcpy(line, p, len);
+            if (len > 0 && line[len - 1] == '\r')
+                line[len - 1] = '\0';
+            else
+                line[len] = '\0';
+
+            char *cols[3];
+            if (split_tabs(line, cols, 3) < 2)
+                return -1;
+
+            size_t ulen = strlen(cols[0]);
+            if (ulen == 0 || ulen >= sizeof(out[*out_count].username))
+                return -1;
+
+            char *end = NULL;
+            unsigned long mask = strtoul(cols[1], &end, 10);
+            if (end == cols[1] || *end != '\0' || mask == 0 || mask > 7u)
+                return -1;
+
+            fsp_share_entry_t *e = &out[*out_count];
+            memset(e, 0, sizeof(*e));
+            memcpy(e->username, cols[0], ulen + 1u);
+            e->mask = (uint8_t)mask;
+            (*out_count)++;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+int fsp_client_grant_perm(fsp_client_t *cli, const char *path, const char *username, uint8_t mask,
+                          bool recursive) {
+    if (!cli || !cli->is_connected || !path || !username || username[0] == '\0' || mask == 0 ||
+        mask > 7u)
+        return -1;
+
+    char payload[896];
+    char p_esc[512], u_esc[128];
+    fsp_json_escape(path, p_esc, sizeof(p_esc));
+    fsp_json_escape(username, u_esc, sizeof(u_esc));
+    snprintf(payload, sizeof(payload),
+             "{\"token\":\"%s\",\"path\":\"%s\",\"grant_user\":\"%s\",\"grant_mask\":%u,"
+             "\"recursive\":%s}",
+             cli->token, p_esc, u_esc, (unsigned int)mask, recursive ? "true" : "false");
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_PERM_SET, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    fsp_frame_free(&resp);
+    return status;
+}
+
+int fsp_client_revoke_perm(fsp_client_t *cli, const char *path, const char *username,
+                           bool recursive) {
+    if (!cli || !cli->is_connected || !path || !username || username[0] == '\0')
+        return -1;
+
+    char payload[896];
+    char p_esc[512], u_esc[128];
+    fsp_json_escape(path, p_esc, sizeof(p_esc));
+    fsp_json_escape(username, u_esc, sizeof(u_esc));
+    snprintf(payload, sizeof(payload),
+             "{\"token\":\"%s\",\"path\":\"%s\",\"revoke_user\":\"%s\",\"recursive\":%s}",
+             cli->token, p_esc, u_esc, recursive ? "true" : "false");
 
     fsp_frame_t resp;
     if (send_and_recv(cli, FSP_EV_PERM_SET, payload, &resp) != 0)

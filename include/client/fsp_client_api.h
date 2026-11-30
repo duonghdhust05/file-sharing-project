@@ -50,12 +50,23 @@ typedef struct {
     char owner[64];
 } fsp_search_entry_t;
 
-/** Thông tin quyền trả về bởi PERM_GET (khớp handle_perm_get M2) */
+#define FSP_CLIENT_MAX_SHARES 32u
+
+/** Một mục trong danh sách chia sẻ đích danh (PERM_GET) */
+typedef struct {
+    char username[64];
+    uint8_t mask; /* FSP_ACCESS_READ=1 | FSP_ACCESS_WRITE=2 | FSP_ACCESS_SHARE=4 */
+} fsp_share_entry_t;
+
+/** Thông tin quyền trả về bởi PERM_GET (khớp SDD §3.4 & UC13) */
 typedef struct {
     uint32_t owner_id;
     uint32_t group_id;
     uint16_t perm_bits;
     fsp_sharing_level_t sharing_level;
+    char owner[64];
+    fsp_share_entry_t share_list[FSP_CLIENT_MAX_SHARES];
+    size_t share_count;
 } fsp_perm_info_t;
 
 /** Một mục trong Manifest của FOLDER_UPLOAD_REQ / FOLDER_DOWNLOAD_REQ */
@@ -87,6 +98,10 @@ int fsp_client_parse_search_tsv(const char *tsv, fsp_search_entry_t *out, size_t
 /** Phân tích các dòng TSV Manifest: d\trel/path hoặc f\trel/path\tsize */
 int fsp_client_parse_manifest_tsv(const char *tsv, fsp_manifest_entry_t *out, size_t max_out,
                                   size_t *out_count);
+
+/** Phân tích các dòng TSV của PERM_GET share_list: username\tmask */
+int fsp_client_parse_share_list_tsv(const char *tsv, fsp_share_entry_t *out, size_t max_out,
+                                    size_t *out_count);
 
 /* ---- 1. Khởi tạo & Kết nối mạng ------------------------------------------ */
 
@@ -174,6 +189,14 @@ int fsp_client_get_perm(fsp_client_t *cli, const char *path, fsp_perm_info_t *ou
 /** Đổi quyền chia sẻ (mode bát phân VD "0644", level "PRIVATE"|"SHARED"|"PUBLIC") */
 int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, const char *level,
                         bool recursive);
+
+/** Cấp quyền chia sẻ đích danh cho một user (mask = FSP_ACCESS_READ | WRITE | SHARE) */
+int fsp_client_grant_perm(fsp_client_t *cli, const char *path, const char *username, uint8_t mask,
+                          bool recursive);
+
+/** Thu hồi quyền chia sẻ đích danh của một user */
+int fsp_client_revoke_perm(fsp_client_t *cli, const char *path, const char *username,
+                           bool recursive);
 
 #ifdef __cplusplus
 }

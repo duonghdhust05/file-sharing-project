@@ -8,9 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "common/Config.h"
 #include "common/fsp_packet.h"
 #include "common/fsp_socket.h"
 #include "server/fsp_dispatcher.h"
@@ -28,6 +30,7 @@ struct fsp_server {
     int listen_fd;
     uint16_t port;
     atomic_int stop; /* lock-free: ghi được từ signal handler */
+    atomic_int recv_timeout_ms;
     int verbose;
 
     pthread_mutex_t lock; /* bảo vệ danh sách client + bộ đếm */
@@ -118,6 +121,7 @@ fsp_server_t *fsp_server_create(uint16_t port, int backlog) {
     }
     s->port = fsp_local_port(s->listen_fd);
     atomic_init(&s->stop, 0);
+    atomic_init(&s->recv_timeout_ms, (int)(FSP_SOCKET_TIMEOUT_S * 1000u));
     s->verbose = 1;
     s->next_conn_id = 1;
     pthread_mutex_init(&s->lock, NULL);
@@ -132,6 +136,11 @@ uint16_t fsp_server_port(const fsp_server_t *server) {
 void fsp_server_set_verbose(fsp_server_t *server, int verbose) {
     if (server)
         server->verbose = verbose;
+}
+
+void fsp_server_set_recv_timeout_ms(fsp_server_t *server, int timeout_ms) {
+    if (server)
+        atomic_store(&server->recv_timeout_ms, timeout_ms);
 }
 
 void fsp_server_request_stop(fsp_server_t *server) {
@@ -170,6 +179,14 @@ int fsp_server_run(fsp_server_t *s) {
             if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM)
                 sleep_ms(100); /* hết tài nguyên: chờ client khác ngắt rồi thử lại */
             continue;
+        }
+
+        int timeout_ms = atomic_load(&s->recv_timeout_ms);
+        if (timeout_ms > 0) {
+            struct timeval tv;
+            tv.tv_sec = timeout_ms / 1000;
+            tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+            (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         }
 
         client_node_t *node = (client_node_t *)calloc(1, sizeof(*node));

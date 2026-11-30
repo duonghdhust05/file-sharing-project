@@ -25,6 +25,10 @@ uint16_t fsp_server_port(const fsp_server_t *server);
 /** Bật/tắt log kết nối ra stdout (mặc định bật). */
 void fsp_server_set_verbose(fsp_server_t *server, int verbose);
 
+/** Đặt ngưỡng SO_RCVTIMEO (ms) cho client mới accept; <= 0 để tắt (mặc định FSP_SOCKET_TIMEOUT_S *
+ * 1000). */
+void fsp_server_set_recv_timeout_ms(fsp_server_t *server, int timeout_ms);
+
 /**
  * Chạy vòng lặp accept trên luồng gọi, chặn cho tới khi fsp_server_request_stop() được gọi.
  * Kiểm tra cờ dừng mỗi 200 ms. Trả về 0 khi dừng bình thường.

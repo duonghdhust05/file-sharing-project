@@ -124,6 +124,18 @@ static int test_tier1_chunk_header_and_tsv_parsers(void) {
     CHECK(!m_entries[1].is_dir && strcmp(m_entries[1].rel_path, "sub/a.txt") == 0 &&
               m_entries[1].size == 12u,
           "manifest file dung");
+
+    const char *share_tsv = "binh\t1\nchi\t5\n";
+    fsp_share_entry_t acl_entries[4];
+    size_t acl_count = 0;
+    CHECK(fsp_client_parse_share_list_tsv(share_tsv, acl_entries, 4, &acl_count) == 0,
+          "parse SHARE_LIST TSV");
+    CHECK(acl_count == 2, "phai parse dung 2 dong SHARE_LIST");
+    CHECK(strcmp(acl_entries[0].username, "binh") == 0 && acl_entries[0].mask == FSP_ACCESS_READ,
+          "share entry 0 dung");
+    CHECK(strcmp(acl_entries[1].username, "chi") == 0 &&
+              acl_entries[1].mask == (FSP_ACCESS_READ | FSP_ACCESS_SHARE),
+          "share entry 1 dung");
     return 0;
 }
 
@@ -663,6 +675,127 @@ static int test_tier3_loopback_auth_and_perm_real_server(void) {
     return 0;
 }
 
+/* @covers: UC13, FR-6.1, FR-6.3, FR-6.4, FR-6.5, NFR-E2 */
+static int test_tier3_perm_share_list_and_probe3(void) {
+    int fds_before = fsp_test_count_open_fds();
+    char tmp_dir[] = "/tmp/fsp_cli_perm_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "tao thu muc tam perm test");
+
+    char users_path[256], perm_path[256];
+    snprintf(users_path, sizeof(users_path), "%s/users.json", tmp_dir);
+    snprintf(perm_path, sizeof(perm_path), "%s/permissions.json", tmp_dir);
+
+    CHECK(fsp_user_db_init(users_path) == 0, "init user db");
+    CHECK(fsp_session_init() == 0, "init session");
+    CHECK(fsp_perm_db_init(perm_path) == 0, "init perm db");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+
+    fsp_server_t *srv = fsp_server_create(0, 16);
+    CHECK(srv != NULL, "create loopback server");
+    fsp_server_set_verbose(srv, 0);
+    uint16_t port = fsp_server_port(srv);
+
+    pthread_t srv_th;
+    CHECK(pthread_create(&srv_th, NULL, run_real_server, srv) == 0, "run server");
+
+    fsp_client_t cli_an, cli_chi;
+    fsp_client_init(&cli_an);
+    fsp_client_init(&cli_chi);
+    CHECK(fsp_client_connect(&cli_an, "127.0.0.1", port) == 0, "connect an");
+    CHECK(fsp_client_connect(&cli_chi, "127.0.0.1", port) == 0, "connect chi");
+
+    /* Probe 2: chua dang nhap goi PERM_GET -> 401 */
+    fsp_perm_info_t info;
+    memset(&info, 0, sizeof(info));
+    CHECK(fsp_client_get_perm(&cli_an, "/home/an/doc.txt", &info) == FSP_STATUS_UNAUTHORIZED,
+          "PERM_GET khong token phai tra 401");
+
+    CHECK(fsp_client_register(&cli_an, "an_user", "pass1234") == FSP_STATUS_CREATED, "reg an_user");
+    uint32_t binh_id = 0;
+    CHECK(fsp_user_register("binh", "pass1234", NULL, &binh_id) == FSP_STATUS_CREATED, "reg binh");
+    CHECK(fsp_client_register(&cli_chi, "chi", "pass1234") == FSP_STATUS_CREATED, "reg chi");
+
+    CHECK(fsp_client_login(&cli_an, "an_user", "pass1234") == FSP_STATUS_OK, "login an_user");
+    CHECK(fsp_client_login(&cli_chi, "chi", "pass1234") == FSP_STATUS_OK, "login chi");
+
+    fsp_user_t u_an, u_chi;
+    CHECK(fsp_user_find_by_name("an_user", &u_an) == 0, "find an_user");
+    CHECK(fsp_user_find_by_name("chi", &u_chi) == 0, "find chi");
+
+    CHECK(fsp_perm_register("/home/an_user/BaoCao", u_an.id, 0755, FSP_LEVEL_PRIVATE) ==
+              FSP_STATUS_CREATED,
+          "reg dir BaoCao");
+    CHECK(fsp_perm_register("/home/an_user/BaoCao/notes.txt", u_an.id, 0644, FSP_LEVEL_PRIVATE) ==
+              FSP_STATUS_CREATED,
+          "reg file notes.txt");
+
+    /* Chi khong co quyen -> PERM_GET & PERM_SET -> 403 */
+    CHECK(fsp_client_get_perm(&cli_chi, "/home/an_user/BaoCao/notes.txt", &info) ==
+              FSP_STATUS_FORBIDDEN,
+          "chi PERM_GET PRIVATE -> 403");
+    CHECK(fsp_client_grant_perm(&cli_chi, "/home/an_user/BaoCao", "binh", FSP_ACCESS_READ, true) ==
+              FSP_STATUS_FORBIDDEN,
+          "chi PERM_SET grant -> 403");
+
+    /* PROBE-UC13-03: user khong ton tai -> 404, khong thay doi permissions.json */
+    CHECK(fsp_client_grant_perm(&cli_an, "/home/an_user/BaoCao", "ghost_user", FSP_ACCESS_READ,
+                                true) == FSP_STATUS_NOT_FOUND,
+          "grant ghost_user -> 404");
+
+    /* Dat SHARED + grant binh READ recursive=true */
+    CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "0750", "SHARED", true) ==
+              FSP_STATUS_OK,
+          "set BaoCao SHARED recursive");
+    CHECK(fsp_client_grant_perm(&cli_an, "/home/an_user/BaoCao", "binh", FSP_ACCESS_READ, true) ==
+              FSP_STATUS_OK,
+          "grant binh READ recursive -> 200");
+
+    memset(&info, 0, sizeof(info));
+    CHECK(fsp_client_get_perm(&cli_an, "/home/an_user/BaoCao/notes.txt", &info) == FSP_STATUS_OK,
+          "get_perm child notes.txt -> 200");
+    CHECK(strcmp(info.owner, "an_user") == 0, "owner username khop 'an_user'");
+    CHECK(info.perm_bits == 0750u && info.sharing_level == FSP_LEVEL_SHARED,
+          "child ke thua perm_bits & SHARED");
+    CHECK(info.share_count == 1 && strcmp(info.share_list[0].username, "binh") == 0 &&
+              info.share_list[0].mask == FSP_ACCESS_READ,
+          "share_list child co binh:READ");
+
+    CHECK(fsp_can_access(binh_id, "/home/an_user/BaoCao/notes.txt", FSP_ACCESS_READ) == true,
+          "binh doc duoc notes.txt");
+    CHECK(fsp_can_access(u_chi.id, "/home/an_user/BaoCao/notes.txt", FSP_ACCESS_READ) == false,
+          "chi van bi tu choi notes.txt");
+
+    /* Revoke binh recursive=true */
+    CHECK(fsp_client_revoke_perm(&cli_an, "/home/an_user/BaoCao", "binh", true) == FSP_STATUS_OK,
+          "revoke binh recursive -> 200");
+    memset(&info, 0, sizeof(info));
+    CHECK(fsp_client_get_perm(&cli_an, "/home/an_user/BaoCao/notes.txt", &info) == FSP_STATUS_OK,
+          "get_perm sau revoke -> 200");
+    CHECK(info.share_count == 0, "share_list rong sau revoke");
+    CHECK(fsp_can_access(binh_id, "/home/an_user/BaoCao/notes.txt", FSP_ACCESS_READ) == false,
+          "binh bi tu choi sau revoke");
+
+    fsp_client_logout(&cli_an);
+    fsp_client_logout(&cli_chi);
+    fsp_client_disconnect(&cli_an);
+    fsp_client_disconnect(&cli_chi);
+
+    fsp_server_request_stop(srv);
+    pthread_join(srv_th, NULL);
+    fsp_server_destroy(srv);
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+
+    unlink(users_path);
+    unlink(perm_path);
+    rmdir(tmp_dir);
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -672,6 +805,7 @@ int main(void) {
     RUN_TEST(test_tier2_upload_download_multi_chunk_and_probe4, passed);
     RUN_TEST(test_tier2_folder_upload_and_download, passed);
     RUN_TEST(test_tier3_loopback_auth_and_perm_real_server, passed);
+    RUN_TEST(test_tier3_perm_share_list_and_probe3, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;

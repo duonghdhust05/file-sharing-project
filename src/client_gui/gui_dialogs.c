@@ -4,6 +4,24 @@
 #include "client/gui.h"
 
 enum { SEARCH_COL_PATH = 0, SEARCH_COL_SIZE_STR, SEARCH_COL_OWNER, SEARCH_NUM_COLS };
+enum { SHARE_COL_USER = 0, SHARE_COL_MASK_STR, SHARE_NUM_COLS };
+
+static void perm_format_mask(uint8_t mask, char *out, size_t out_size) {
+    snprintf(out, out_size, "%c%c%c", (mask & FSP_ACCESS_READ) ? 'r' : '-',
+             (mask & FSP_ACCESS_WRITE) ? 'w' : '-', (mask & FSP_ACCESS_SHARE) ? 's' : '-');
+}
+
+static void perm_set_busy(fsp_gui_app_t *app, bool busy) {
+    if (!app)
+        return;
+    gboolean sens = busy ? FALSE : TRUE;
+    if (app->perm_btn_save)
+        gtk_widget_set_sensitive(app->perm_btn_save, sens);
+    if (app->perm_btn_add)
+        gtk_widget_set_sensitive(app->perm_btn_add, sens);
+    if (app->perm_btn_remove)
+        gtk_widget_set_sensitive(app->perm_btn_remove, sens);
+}
 
 void gui_dialog_show_error(GtkWindow *parent, const char *title, const char *msg) {
     GtkWidget *dlg = gtk_message_dialog_new(
@@ -21,6 +39,8 @@ void gui_dialogs_close_all(fsp_gui_app_t *app) {
     if (app->perm_dialog) {
         gtk_widget_destroy(app->perm_dialog);
         app->perm_dialog = NULL;
+        app->perm_share_tree = NULL;
+        app->perm_share_store = NULL;
     }
     app->perm_get_req_id = 0;
     app->perm_set_req_id = 0;
@@ -73,10 +93,101 @@ static void on_perm_save_clicked(GtkButton *btn, gpointer user_data) {
     uint64_t id = client_net_post(app->net, &cmd);
     if (id != 0) {
         app->perm_set_req_id = id;
-        gtk_widget_set_sensitive(app->perm_btn_save, FALSE);
+        perm_set_busy(app, true);
     } else {
         gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Lỗi",
                               "Không thể gửi yêu cầu cập nhật phân quyền.");
+    }
+}
+
+static void on_perm_share_add_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing || app->perm_set_req_id != 0)
+        return;
+
+    const char *raw_user = gtk_entry_get_text(GTK_ENTRY(app->perm_entry_user));
+    if (!raw_user || raw_user[0] == '\0') {
+        gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Thiếu thông tin",
+                              "Vui lòng nhập tên đăng nhập cần chia sẻ.");
+        return;
+    }
+
+    uint8_t mask = 0;
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_share_r)))
+        mask |= FSP_ACCESS_READ;
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_share_w)))
+        mask |= FSP_ACCESS_WRITE;
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_share_s)))
+        mask |= FSP_ACCESS_SHARE;
+
+    if (mask == 0) {
+        gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Thiếu quyền",
+                              "Vui lòng chọn ít nhất một quyền (r, w hoặc s).");
+        return;
+    }
+
+    bool recursive = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
+    client_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_GRANT;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", app->perm_target_path);
+    snprintf(cmd.arg2, sizeof(cmd.arg2), "%s", raw_user);
+    cmd.perm_mask = mask;
+    cmd.recursive = recursive;
+
+    snprintf(app->perm_pending_user, sizeof(app->perm_pending_user), "%s", raw_user);
+    app->perm_pending_mask = mask;
+
+    uint64_t id = client_net_post(app->net, &cmd);
+    if (id != 0) {
+        app->perm_set_req_id = id;
+        perm_set_busy(app, true);
+    } else {
+        gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Lỗi",
+                              "Không thể gửi yêu cầu chia sẻ.");
+    }
+}
+
+static void on_perm_share_remove_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing || app->perm_set_req_id != 0 || !app->perm_share_tree)
+        return;
+
+    GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(app->perm_share_tree));
+    GtkTreeModel *model = NULL;
+    GtkTreeIter iter;
+    if (!gtk_tree_selection_get_selected(sel, &model, &iter)) {
+        gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Chưa chọn mục",
+                              "Vui lòng chọn một người dùng trong danh sách chia sẻ để xóa.");
+        return;
+    }
+
+    gchar *target_user = NULL;
+    gtk_tree_model_get(model, &iter, SHARE_COL_USER, &target_user, -1);
+    if (!target_user)
+        return;
+
+    bool recursive = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
+    client_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_REVOKE;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", app->perm_target_path);
+    snprintf(cmd.arg2, sizeof(cmd.arg2), "%s", target_user);
+    cmd.recursive = recursive;
+
+    snprintf(app->perm_pending_user, sizeof(app->perm_pending_user), "%s", target_user);
+    app->perm_pending_mask = 0;
+    g_free(target_user);
+
+    uint64_t id = client_net_post(app->net, &cmd);
+    if (id != 0) {
+        app->perm_set_req_id = id;
+        perm_set_busy(app, true);
+    } else {
+        gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Lỗi",
+                              "Không thể gửi yêu cầu thu hồi chia sẻ.");
     }
 }
 
@@ -86,6 +197,8 @@ static void on_perm_cancel_clicked(GtkButton *btn, gpointer user_data) {
     if (app && app->perm_dialog) {
         gtk_widget_destroy(app->perm_dialog);
         app->perm_dialog = NULL;
+        app->perm_share_tree = NULL;
+        app->perm_share_store = NULL;
         app->perm_set_req_id = 0;
     }
 }
@@ -96,6 +209,8 @@ static gboolean on_perm_delete_event(GtkWidget *w, GdkEvent *e, gpointer user_da
     fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
     if (app) {
         app->perm_dialog = NULL;
+        app->perm_share_tree = NULL;
+        app->perm_share_store = NULL;
         app->perm_set_req_id = 0;
     }
     return FALSE;
@@ -109,6 +224,8 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     if (app->perm_dialog) {
         gtk_widget_destroy(app->perm_dialog);
         app->perm_dialog = NULL;
+        app->perm_share_tree = NULL;
+        app->perm_share_store = NULL;
     }
 
     snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", remote_path);
@@ -118,14 +235,20 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     gtk_window_set_title(GTK_WINDOW(app->perm_dialog), "Phân quyền & Chia sẻ");
     gtk_window_set_transient_for(GTK_WINDOW(app->perm_dialog), GTK_WINDOW(app->main_window));
     gtk_window_set_modal(GTK_WINDOW(app->perm_dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(app->perm_dialog), 420, 320);
+    gtk_window_set_default_size(GTK_WINDOW(app->perm_dialog), 460, 460);
     gtk_container_set_border_width(GTK_CONTAINER(app->perm_dialog), 12);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_add(GTK_CONTAINER(app->perm_dialog), vbox);
 
-    char header[GUI_PATH_MAX + 64];
-    snprintf(header, sizeof(header), "Đường dẫn: %s   (Owner ID: %u)", remote_path, info->owner_id);
+    char header[GUI_PATH_MAX + 96];
+    if (info->owner[0] != '\0') {
+        snprintf(header, sizeof(header), "Đường dẫn: %s   (Chủ sở hữu: %s)", remote_path,
+                 info->owner);
+    } else {
+        snprintf(header, sizeof(header), "Đường dẫn: %s   (Owner ID: %u)", remote_path,
+                 info->owner_id);
+    }
     app->perm_lbl_path = gtk_label_new(header);
     gtk_widget_set_halign(app->perm_lbl_path, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(vbox), app->perm_lbl_path, FALSE, FALSE, 0);
@@ -202,6 +325,58 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_rb_private), TRUE);
     }
 
+    GtkWidget *lbl_share = gtk_label_new("Chia sẻ đích danh (khi chọn mức Chia sẻ):");
+    gtk_widget_set_halign(lbl_share, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(vbox), lbl_share, FALSE, FALSE, 0);
+
+    app->perm_share_store = gtk_list_store_new(SHARE_NUM_COLS, G_TYPE_STRING, G_TYPE_STRING);
+    app->perm_share_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(app->perm_share_store));
+    g_object_unref(app->perm_share_store);
+
+    GtkCellRenderer *sr0 = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *sc0 =
+        gtk_tree_view_column_new_with_attributes("Người dùng", sr0, "text", SHARE_COL_USER, NULL);
+    gtk_tree_view_column_set_expand(sc0, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->perm_share_tree), sc0);
+
+    GtkCellRenderer *sr1 = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *sc1 =
+        gtk_tree_view_column_new_with_attributes("Quyền", sr1, "text", SHARE_COL_MASK_STR, NULL);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->perm_share_tree), sc1);
+
+    for (size_t i = 0; i < info->share_count; ++i) {
+        char mask_str[8];
+        perm_format_mask(info->share_list[i].mask, mask_str, sizeof(mask_str));
+        GtkTreeIter siter;
+        gtk_list_store_append(app->perm_share_store, &siter);
+        gtk_list_store_set(app->perm_share_store, &siter, SHARE_COL_USER,
+                           info->share_list[i].username, SHARE_COL_MASK_STR, mask_str, -1);
+    }
+
+    GtkWidget *share_scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(share_scroll), GTK_POLICY_AUTOMATIC,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(share_scroll, -1, 100);
+    gtk_container_add(GTK_CONTAINER(share_scroll), app->perm_share_tree);
+    gtk_box_pack_start(GTK_BOX(vbox), share_scroll, TRUE, TRUE, 0);
+
+    GtkWidget *share_ctrl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    app->perm_entry_user = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app->perm_entry_user), "username");
+    app->perm_chk_share_r = gtk_check_button_new_with_label("r");
+    app->perm_chk_share_w = gtk_check_button_new_with_label("w");
+    app->perm_chk_share_s = gtk_check_button_new_with_label("s");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_share_r), TRUE);
+    app->perm_btn_add = gtk_button_new_with_label("Thêm");
+    app->perm_btn_remove = gtk_button_new_with_label("Xóa");
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_entry_user, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_chk_share_r, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_chk_share_w, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_chk_share_s, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_btn_add, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_btn_remove, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vbox), share_ctrl, FALSE, FALSE, 0);
+
     app->perm_chk_recursive =
         gtk_check_button_new_with_label("Áp dụng cho toàn bộ bên trong thư mục");
     gtk_box_pack_start(GTK_BOX(vbox), app->perm_chk_recursive, FALSE, FALSE, 0);
@@ -214,6 +389,9 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     gtk_box_pack_start(GTK_BOX(btn_box), btn_cancel, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(vbox), btn_box, FALSE, FALSE, 0);
 
+    g_signal_connect(app->perm_btn_add, "clicked", G_CALLBACK(on_perm_share_add_clicked), app);
+    g_signal_connect(app->perm_btn_remove, "clicked", G_CALLBACK(on_perm_share_remove_clicked),
+                     app);
     g_signal_connect(app->perm_btn_save, "clicked", G_CALLBACK(on_perm_save_clicked), app);
     g_signal_connect(btn_cancel, "clicked", G_CALLBACK(on_perm_cancel_clicked), app);
     g_signal_connect(app->perm_dialog, "delete-event", G_CALLBACK(on_perm_delete_event), app);
@@ -226,17 +404,65 @@ void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev)
         return;
 
     app->perm_set_req_id = 0;
-    if (app->perm_btn_save)
-        gtk_widget_set_sensitive(app->perm_btn_save, TRUE);
+    perm_set_busy(app, false);
 
     if (ev->status == (int)FSP_STATUS_OK || ev->status == (int)FSP_STATUS_CREATED ||
         ev->status == 0) {
-        gtk_widget_destroy(app->perm_dialog);
-        app->perm_dialog = NULL;
-        gui_main_request_remote_list(app);
+        if (ev->cmd_type == CMD_PERM_GRANT && app->perm_share_store) {
+            char mask_str[8];
+            perm_format_mask(app->perm_pending_mask, mask_str, sizeof(mask_str));
+
+            GtkTreeIter iter;
+            gboolean valid =
+                gtk_tree_model_get_iter_first(GTK_TREE_MODEL(app->perm_share_store), &iter);
+            bool updated = false;
+            while (valid) {
+                gchar *u = NULL;
+                gtk_tree_model_get(GTK_TREE_MODEL(app->perm_share_store), &iter, SHARE_COL_USER, &u,
+                                   -1);
+                if (u && strcmp(u, app->perm_pending_user) == 0) {
+                    gtk_list_store_set(app->perm_share_store, &iter, SHARE_COL_MASK_STR, mask_str,
+                                       -1);
+                    updated = true;
+                    g_free(u);
+                    break;
+                }
+                g_free(u);
+                valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(app->perm_share_store), &iter);
+            }
+            if (!updated) {
+                gtk_list_store_append(app->perm_share_store, &iter);
+                gtk_list_store_set(app->perm_share_store, &iter, SHARE_COL_USER,
+                                   app->perm_pending_user, SHARE_COL_MASK_STR, mask_str, -1);
+            }
+            if (app->perm_entry_user)
+                gtk_entry_set_text(GTK_ENTRY(app->perm_entry_user), "");
+        } else if (ev->cmd_type == CMD_PERM_REVOKE && app->perm_share_store) {
+            GtkTreeIter iter;
+            gboolean valid =
+                gtk_tree_model_get_iter_first(GTK_TREE_MODEL(app->perm_share_store), &iter);
+            while (valid) {
+                gchar *u = NULL;
+                gtk_tree_model_get(GTK_TREE_MODEL(app->perm_share_store), &iter, SHARE_COL_USER, &u,
+                                   -1);
+                if (u && strcmp(u, app->perm_pending_user) == 0) {
+                    g_free(u);
+                    gtk_list_store_remove(app->perm_share_store, &iter);
+                    break;
+                }
+                g_free(u);
+                valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(app->perm_share_store), &iter);
+            }
+        } else {
+            gtk_widget_destroy(app->perm_dialog);
+            app->perm_dialog = NULL;
+            app->perm_share_tree = NULL;
+            app->perm_share_store = NULL;
+            gui_main_request_remote_list(app);
+        }
     } else {
         char err[256];
-        gui_main_format_error(CMD_PERM_SET, ev->status, ev->message, err, sizeof(err));
+        gui_main_format_error(ev->cmd_type, ev->status, ev->message, err, sizeof(err));
         gui_dialog_show_error(GTK_WINDOW(app->perm_dialog), "Lỗi phân quyền", err);
     }
 }

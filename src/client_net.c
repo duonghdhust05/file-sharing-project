@@ -163,6 +163,13 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             ev->status = fsp_client_set_perm(cli, cmd->arg1, cmd->arg2,
                                              cmd->arg3[0] ? cmd->arg3 : "PRIVATE", cmd->recursive);
             break;
+        case CMD_PERM_GRANT:
+            ev->status =
+                fsp_client_grant_perm(cli, cmd->arg1, cmd->arg2, cmd->perm_mask, cmd->recursive);
+            break;
+        case CMD_PERM_REVOKE:
+            ev->status = fsp_client_revoke_perm(cli, cmd->arg1, cmd->arg2, cmd->recursive);
+            break;
         default:
             ev->status = -1;
             snprintf(ev->message, sizeof(ev->message), "Lenh khong hop le");

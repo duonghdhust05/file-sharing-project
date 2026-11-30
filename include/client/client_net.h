@@ -40,16 +40,19 @@ typedef enum {
     CMD_DOWNLOAD_DIR,
     CMD_SEARCH,
     CMD_PERM_GET,
-    CMD_PERM_SET
+    CMD_PERM_SET,
+    CMD_PERM_GRANT,
+    CMD_PERM_REVOKE
 } client_cmd_type_t;
 
 typedef struct {
     uint64_t req_id;
     client_cmd_type_t type;
     char arg1[512]; /* host / username / path / local_path / keyword */
-    char arg2[512]; /* password / remote_path / new_name / ext / mode */
+    char arg2[512]; /* password / remote_path / new_name / ext / mode / target_user */
     char arg3[64];  /* level: PRIVATE / SHARED / PUBLIC */
     uint16_t port;
+    uint8_t perm_mask; /* FSP_ACCESS_READ | WRITE | SHARE cho CMD_PERM_GRANT */
     bool recursive;
 } client_cmd_t;
 

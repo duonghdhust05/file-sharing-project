@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "common/Config.h"
 #include "common/FSPProtocol.h"
@@ -46,7 +47,15 @@ static int parse_port(const char *text, uint16_t *out) {
  *       dispatcher_register_cleanup(transfer_on_disconnect);   // xóa file .part dở
  * Sự kiện chưa có handler sẽ tự nhận ERROR_RESP 400 "unknown event".
  */
+static int ensure_dir(const char *path) {
+    if (mkdir(path, 0755) == 0 || errno == EEXIST)
+        return 0;
+    return -1;
+}
+
 static int register_handlers(void) {
+    if (ensure_dir("storage") != 0 || ensure_dir(FSP_DEFAULT_SERVER_STORAGE) != 0)
+        return -1;
     if (fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
         fsp_perm_db_init("storage/permissions.json") != 0)
         return -1;

@@ -1025,8 +1025,9 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         return;
     }
 
-    if (ev->cmd_type == CMD_PERM_SET && app->perm_set_req_id != 0 &&
-        ev->req_id == app->perm_set_req_id) {
+    if ((ev->cmd_type == CMD_PERM_SET || ev->cmd_type == CMD_PERM_GRANT ||
+         ev->cmd_type == CMD_PERM_REVOKE) &&
+        app->perm_set_req_id != 0 && ev->req_id == app->perm_set_req_id) {
         char log_line[GUI_PATH_MAX + 256];
         gui_format_log_line(ev, log_line, sizeof(log_line));
         append_log(app, log_line);

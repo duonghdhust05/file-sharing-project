@@ -66,9 +66,30 @@ static void print_help(FILE *out) {
             "  getdir <remote_dir> <local_dir>    Tai thu muc ve may\n"
             "  find <keyword> [ext]               Tim kiem tep theo ten/duoi\n"
             "  chmod <path> <mode> [level] [-R]   Doi quyen (VD: 0644 PUBLIC -R)\n"
+            "  share <path> <user> <rws> [-R]     Cap quyen chia se dich danh\n"
+            "  unshare <path> <user> [-R]         Thu hoi quyen chia se dich danh\n"
             "  getperm <path>                     Xem quyen cua tep/thu muc\n"
             "  help                               Hien thi huong dan nay\n"
             "  quit | exit                        Thoat CLI\n");
+}
+
+static uint8_t parse_share_mask(const char *s) {
+    if (!s || s[0] == '\0')
+        return 0;
+    if (s[0] >= '1' && s[0] <= '7' && s[1] == '\0')
+        return (uint8_t)(s[0] - '0');
+    uint8_t mask = 0;
+    for (size_t i = 0; s[i] != '\0'; ++i) {
+        if (s[i] == 'r' || s[i] == 'R')
+            mask |= FSP_ACCESS_READ;
+        else if (s[i] == 'w' || s[i] == 'W')
+            mask |= FSP_ACCESS_WRITE;
+        else if (s[i] == 's' || s[i] == 'S')
+            mask |= FSP_ACCESS_SHARE;
+        else
+            return 0;
+    }
+    return mask;
 }
 
 int fsp_cli_tokenize(const char *line, char argv[][FSP_CLI_MAX_ARG_LEN], int max_args) {
@@ -363,13 +384,52 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         print_api_error(cli, st, err);
         return FSP_CLI_ERR;
     }
+    if (strcmp(cmd, "share") == 0 && (argc == 4 || argc == 5)) {
+        uint8_t mask = parse_share_mask(argv[3]);
+        bool recursive =
+            (argc == 5 && (strcmp(argv[4], "-R") == 0 || strcmp(argv[4], "recursive") == 0));
+        if (mask == 0 || (argc == 5 && !recursive)) {
+            fprintf(err, "[Loi] Cu phap: share <path> <user> <rws|1..7> [-R]\n");
+            return FSP_CLI_ERR;
+        }
+        int st = fsp_client_grant_perm(cli, argv[1], argv[2], mask, recursive);
+        if (st == (int)FSP_STATUS_OK) {
+            fprintf(out, "Da chia se %s voi %s (mask=%u)\n", argv[1], argv[2], (unsigned)mask);
+            return FSP_CLI_OK;
+        }
+        print_api_error(cli, st, err);
+        return FSP_CLI_ERR;
+    }
+    if (strcmp(cmd, "unshare") == 0 && (argc == 3 || argc == 4)) {
+        bool recursive =
+            (argc == 4 && (strcmp(argv[3], "-R") == 0 || strcmp(argv[3], "recursive") == 0));
+        if (argc == 4 && !recursive) {
+            fprintf(err, "[Loi] Cu phap: unshare <path> <user> [-R]\n");
+            return FSP_CLI_ERR;
+        }
+        int st = fsp_client_revoke_perm(cli, argv[1], argv[2], recursive);
+        if (st == (int)FSP_STATUS_OK) {
+            fprintf(out, "Da thu hoi chia se %s cua %s\n", argv[1], argv[2]);
+            return FSP_CLI_OK;
+        }
+        print_api_error(cli, st, err);
+        return FSP_CLI_ERR;
+    }
     if (strcmp(cmd, "getperm") == 0 && argc == 2) {
         fsp_perm_info_t info;
         int st = fsp_client_get_perm(cli, argv[1], &info);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, "owner=%u group=%u mode=%04o level=%s\n", (unsigned)info.owner_id,
+            fprintf(out, "owner=%s(%u) group=%u mode=%04o level=%s\n",
+                    info.owner[0] ? info.owner : "unknown", (unsigned)info.owner_id,
                     (unsigned)info.group_id, (unsigned)info.perm_bits,
                     level_to_str(info.sharing_level));
+            for (size_t i = 0; i < info.share_count; ++i) {
+                fprintf(out, "  share: %s\t%c%c%c (%u)\n", info.share_list[i].username,
+                        (info.share_list[i].mask & FSP_ACCESS_READ) ? 'r' : '-',
+                        (info.share_list[i].mask & FSP_ACCESS_WRITE) ? 'w' : '-',
+                        (info.share_list[i].mask & FSP_ACCESS_SHARE) ? 's' : '-',
+                        (unsigned)info.share_list[i].mask);
+            }
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);

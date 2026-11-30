@@ -426,6 +426,27 @@ static int test_shutdown_with_idle_clients(void) {
     return 0;
 }
 
+/* @covers: UC03, NFR-D3, NFR-D1 */
+static int test_idle_recv_timeout(void) {
+    running_server_t rs;
+    CHECK(start_server(&rs, 0) == 0, "start server for timeout test");
+    fsp_server_set_recv_timeout_ms(rs.server, 150);
+
+    int fd = connect_to(&rs);
+    CHECK(fd >= 0, "connect client");
+    CHECK(fsp_send_frame(fd, FSP_MSG_PING, "PING", NULL, 0) == 0, "send PING");
+    fsp_frame_t r;
+    CHECK(fsp_recv_frame(fd, &r) == 0 && r.type == FSP_MSG_PONG, "recv PONG");
+    fsp_frame_free(&r);
+
+    /* Không gửi gì thêm -> quá SO_RCVTIMEO (150ms) server phải tự đóng & chạy cleanup */
+    CHECK(peer_closed(fd, 1500), "idle client closed after SO_RCVTIMEO");
+    fsp_close(fd);
+    stop_server(&rs);
+    CHECK(atomic_load(&g_cleanups) == 1, "cleanup hook ran on timeout");
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -438,6 +459,7 @@ int main(void) {
     RUN_TEST(test_malformed_frame_closes_connection, passed);
     RUN_TEST(test_handler_can_close_and_type_routing, passed);
     RUN_TEST(test_shutdown_with_idle_clients, passed);
+    RUN_TEST(test_idle_recv_timeout, passed);
     printf("ALL NETWORK CORE TESTS PASSED (%d/%d)\n", passed, passed);
     dispatcher_reset();
     return 0;

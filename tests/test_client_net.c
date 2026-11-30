@@ -451,11 +451,26 @@ static int test_tier3_net_loopback_real_server_m1_m2(void) {
     cmd.type = CMD_PERM_SET;
     snprintf(cmd.arg1, sizeof(cmd.arg1), "/home/netuser/f.txt");
     snprintf(cmd.arg2, sizeof(cmd.arg2), "0640");
-    snprintf(cmd.arg3, sizeof(cmd.arg3), "PUBLIC");
+    snprintf(cmd.arg3, sizeof(cmd.arg3), "SHARED");
     cmd.recursive = false;
     id = client_net_post(net, &cmd);
     CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
           "async CMD_PERM_SET -> 200");
+
+    /* Tao them user binh de test CMD_PERM_GRANT / CMD_PERM_REVOKE */
+    uint32_t binh_id = 0;
+    CHECK(fsp_user_register("netbinh", "pass1234", NULL, &binh_id) == FSP_STATUS_CREATED,
+          "tao netbinh");
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_GRANT;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "/home/netuser/f.txt");
+    snprintf(cmd.arg2, sizeof(cmd.arg2), "netbinh");
+    cmd.perm_mask = FSP_ACCESS_READ | FSP_ACCESS_WRITE;
+    cmd.recursive = false;
+    id = client_net_post(net, &cmd);
+    CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
+          "async CMD_PERM_GRANT -> 200");
 
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_PERM_GET;
@@ -463,8 +478,28 @@ static int test_tier3_net_loopback_real_server_m1_m2(void) {
     id = client_net_post(net, &cmd);
     CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
           "async CMD_PERM_GET -> 200");
-    CHECK(ev.perm_info.perm_bits == 0640u && ev.perm_info.sharing_level == FSP_LEVEL_PUBLIC,
-          "perm_info khop 0640 PUBLIC");
+    CHECK(ev.perm_info.perm_bits == 0640u && ev.perm_info.sharing_level == FSP_LEVEL_SHARED,
+          "perm_info khop 0640 SHARED");
+    CHECK(ev.perm_info.share_count == 1 &&
+              strcmp(ev.perm_info.share_list[0].username, "netbinh") == 0 &&
+              ev.perm_info.share_list[0].mask == (FSP_ACCESS_READ | FSP_ACCESS_WRITE),
+          "perm_info co share_list netbinh");
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_REVOKE;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "/home/netuser/f.txt");
+    snprintf(cmd.arg2, sizeof(cmd.arg2), "netbinh");
+    id = client_net_post(net, &cmd);
+    CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
+          "async CMD_PERM_REVOKE -> 200");
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_PERM_GET;
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "/home/netuser/f.txt");
+    id = client_net_post(net, &cmd);
+    CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
+          "async CMD_PERM_GET sau revoke -> 200");
+    CHECK(ev.perm_info.share_count == 0, "share_list rong sau revoke");
 
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_LOGOUT;

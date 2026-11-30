@@ -86,6 +86,16 @@ typedef struct fsp_gui_app {
     GtkWidget *perm_rb_public;
     GtkWidget *perm_chk_recursive;
     GtkWidget *perm_btn_save;
+    GtkWidget *perm_share_tree;
+    GtkListStore *perm_share_store;
+    GtkWidget *perm_entry_user;
+    GtkWidget *perm_chk_share_r;
+    GtkWidget *perm_chk_share_w;
+    GtkWidget *perm_chk_share_s;
+    GtkWidget *perm_btn_add;
+    GtkWidget *perm_btn_remove;
+    char perm_pending_user[64];
+    uint8_t perm_pending_mask;
     char perm_target_path[GUI_PATH_MAX];
     uint64_t perm_get_req_id;
     uint64_t perm_set_req_id;

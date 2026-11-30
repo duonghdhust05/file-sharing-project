@@ -443,16 +443,26 @@ static int test_tier3_cli_loopback_auth_and_perm(void) {
           "dang ky metadata file test");
 
     CHECK(
-        fsp_cli_exec_line(&cli, "chmod /home/cliuser/doc.txt 0640 PUBLIC", out, err) == FSP_CLI_OK,
+        fsp_cli_exec_line(&cli, "chmod /home/cliuser/doc.txt 0640 SHARED", out, err) == FSP_CLI_OK,
         "chmod -> FSP_CLI_OK");
+
+    uint32_t peer_id = 0;
+    CHECK(fsp_user_register("clibinh", "pass1234", NULL, &peer_id) == FSP_STATUS_CREATED,
+          "tao clibinh");
+    CHECK(fsp_cli_exec_line(&cli, "share /home/cliuser/doc.txt clibinh r", out, err) == FSP_CLI_OK,
+          "share -> FSP_CLI_OK");
 
     reset_stream(out);
     CHECK(fsp_cli_exec_line(&cli, "getperm /home/cliuser/doc.txt", out, err) == FSP_CLI_OK,
           "getperm -> FSP_CLI_OK");
     char out_buf[1024];
     read_stream(out, out_buf, sizeof(out_buf));
-    CHECK(strstr(out_buf, "0640") != NULL && strstr(out_buf, "PUBLIC") != NULL,
-          "getperm phai hien 0640 va PUBLIC");
+    CHECK(strstr(out_buf, "0640") != NULL && strstr(out_buf, "SHARED") != NULL &&
+              strstr(out_buf, "clibinh") != NULL,
+          "getperm phai hien 0640, SHARED va clibinh");
+
+    CHECK(fsp_cli_exec_line(&cli, "unshare /home/cliuser/doc.txt clibinh", out, err) == FSP_CLI_OK,
+          "unshare -> FSP_CLI_OK");
 
     CHECK(fsp_cli_exec_line(&cli, "logout", out, err) == FSP_CLI_OK, "logout -> FSP_CLI_OK");
     CHECK(!cli.is_logged_in, "sau logout is_logged_in phai false");

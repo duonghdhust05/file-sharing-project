@@ -312,7 +312,8 @@ void gui_main_format_error(client_cmd_type_t cmd_type, int status, const char *s
                      "Phiên đăng nhập đã hết hạn (401). Vui lòng đăng nhập lại.");
             break;
         case FSP_STATUS_FORBIDDEN:
-            if (cmd_type == CMD_PERM_SET || cmd_type == CMD_PERM_GET) {
+            if (cmd_type == CMD_PERM_SET || cmd_type == CMD_PERM_GET ||
+                cmd_type == CMD_PERM_GRANT || cmd_type == CMD_PERM_REVOKE) {
                 snprintf(out_msg, out_size,
                          "Không có quyền thay đổi/xem phân quyền mục này (403).");
             } else {
@@ -368,6 +369,10 @@ static const char *cmd_label(client_cmd_type_t t) {
             return "PERM_GET";
         case CMD_PERM_SET:
             return "PERM_SET";
+        case CMD_PERM_GRANT:
+            return "PERM_GRANT";
+        case CMD_PERM_REVOKE:
+            return "PERM_REVOKE";
         case CMD_LOGOUT:
             return "LOGOUT";
         default:
