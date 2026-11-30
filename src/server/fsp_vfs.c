@@ -204,9 +204,17 @@ static fsp_status_t list_directory(int fd, const char* vpath, uint32_t user_id, 
         if (!fsp_can_access(user_id, child, FSP_ACCESS_READ) ||
             fsp_perm_get_meta(child, &meta) != 0)
             continue;
-        n = snprintf(lines + used, capacity - used, "%s\t%c\t%lld\t%lld\t%u\t%04o\t%d\n", name,
+        char owner_name[64];
+        fsp_user_t owner_rec;
+        if (fsp_user_find_by_id(meta.owner_id, &owner_rec) == 0 && safe_text(owner_rec.username) &&
+            owner_rec.username[0] != '\0') {
+            snprintf(owner_name, sizeof(owner_name), "%s", owner_rec.username);
+        } else {
+            snprintf(owner_name, sizeof(owner_name), "%u", meta.owner_id);
+        }
+        n = snprintf(lines + used, capacity - used, "%s\t%c\t%lld\t%lld\t%s\t%04o\t%d\n", name,
                      S_ISDIR(st.st_mode) ? 'd' : 'f', (long long)st.st_size, (long long)st.st_mtime,
-                     meta.owner_id, (unsigned)meta.perm_bits, (int)meta.sharing_level);
+                     owner_name, (unsigned)meta.perm_bits, (int)meta.sharing_level);
         if (n < 0 || (size_t)n >= capacity - used) {
             status = FSP_STATUS_PAYLOAD_TOO_LARGE;
             break;
@@ -513,6 +521,29 @@ int fsp_vfs_register_handlers(void) {
     return dispatcher_register_cleanup(vfs_disconnect);
 }
 
+static int ensure_storage_root(const char* path) {
+    char tmp[PATH_MAX];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(tmp)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(tmp, path, len + 1);
+    while (len > 1 && tmp[len - 1] == '/')
+        tmp[--len] = '\0';
+    for (char* p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            if (strcmp(tmp, ".") != 0 && mkdir(tmp, 0755) != 0 && errno != EEXIST)
+                return -1;
+            *p = '/';
+        }
+    }
+    if (strcmp(tmp, ".") != 0 && mkdir(tmp, 0755) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
 fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]) {
     fsp_user_t user;
     fsp_path_meta_t meta;
@@ -522,7 +553,7 @@ fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX])
     int root = -1, home = -1, personal = -1;
     fsp_status_t status = FSP_STATUS_INTERNAL_SERVER_ERROR;
     pthread_mutex_lock(&vfs_lock);
-    if (mkdir(FSP_DEFAULT_SERVER_STORAGE, 0755) != 0 && errno != EEXIST)
+    if (ensure_storage_root(FSP_DEFAULT_SERVER_STORAGE) != 0)
         goto done;
     root = open(FSP_DEFAULT_SERVER_STORAGE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (root < 0)

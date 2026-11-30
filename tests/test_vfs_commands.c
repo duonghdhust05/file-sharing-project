@@ -189,8 +189,8 @@ static int test_navigation_and_listing(void) {
     CHECK(fsp_json_get_int(output, "count", &count) == 0 && count == 3, "accurate visible count");
     char row[512];
     CHECK(stat("storage/server_root/home/alice/file.txt", &st) == 0, "read actual file metadata");
-    snprintf(row, sizeof(row), "file.txt\tf\t%lld\t%lld\t%u\t0666\t0\n", (long long)st.st_size,
-             (long long)st.st_mtime, alice_id);
+    snprintf(row, sizeof(row), "file.txt\tf\t%lld\t%lld\t%s\t0666\t0\n", (long long)st.st_size,
+             (long long)st.st_mtime, "alice");
     CHECK(strstr(output, row) != NULL, "listing includes real size, mtime and M2 metadata");
     CHECK(strstr(output, "docs\td\t") != NULL && strstr(output, ".part") == NULL &&
               strstr(output, "alias") == NULL,
