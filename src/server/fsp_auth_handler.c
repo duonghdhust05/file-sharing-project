@@ -9,7 +9,9 @@
 #include "common/fsp_packet.h"
 #include "server/fsp_perm.h"
 #include "server/fsp_session.h"
+#include "server/fsp_transfer.h"
 #include "server/fsp_user.h"
+#include "server/fsp_vfs.h"
 
 static int handle_auth_register(client_ctx_t *ctx, const fsp_frame_t *req) {
     if (!req->payload) {
@@ -35,9 +37,10 @@ static int handle_auth_register(client_ctx_t *ctx, const fsp_frame_t *req) {
     }
 
     /* Tạo thư mục home cá nhân mặc định /home/<username> */
-    char home_path[128];
-    snprintf(home_path, sizeof(home_path), "/home/%s", username);
-    fsp_perm_register(home_path, user_id, FSP_DEFAULT_DIR_PERM, FSP_LEVEL_PRIVATE);
+    char home_path[FSP_PATH_MAX];
+    rc = fsp_vfs_prepare_home(user_id, home_path);
+    if (rc != FSP_STATUS_OK)
+        return fsp_send_error(ctx->fd, req->event, rc, "Khong the tao thu muc home");
 
     char fields[128];
     fsp_json_fields_t jf;
@@ -73,19 +76,38 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Sai ten dang nhap hoac mat khau");
     }
 
+    char home_path[FSP_PATH_MAX];
+    rc = fsp_vfs_prepare_home(user.id, home_path);
+    if (rc != FSP_STATUS_OK)
+        return fsp_send_error(ctx->fd, req->event, rc, "Khong the chuan bi thu muc home");
+
     char token[65];
     if (fsp_session_create(user.id, user.username, token, sizeof(token)) != 0) {
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
                               "Khong the khoi tao phien lam viec");
     }
 
+    if (fsp_session_set_cwd(token, home_path) != 0) {
+        fsp_session_destroy(token);
+        return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Khong the dat thu muc hien tai");
+    }
+    if (fsp_transfer_abort(ctx) != 0) {
+        fsp_session_destroy(token);
+        return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Khong the don dep upload cu");
+    }
+    if (ctx->token[0])
+        fsp_session_destroy(ctx->token);
+    snprintf(ctx->cwd, sizeof(ctx->cwd), "%s", home_path);
     snprintf(ctx->token, sizeof(ctx->token), "%s", token);
     ctx->user_id = user.id;
 
-    char fields[128];
+    char fields[FSP_PATH_MAX * 6 + 128];
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
     fsp_jf_str(&jf, "token", token);
+    fsp_jf_str(&jf, "home", home_path);
 
     return fsp_send_response(ctx->fd, req->event, (int)FSP_STATUS_OK, fields, NULL);
 }
@@ -110,6 +132,9 @@ static int handle_auth_logout(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Phien khong ton tai hoac da het han");
     }
 
+    if (fsp_transfer_abort(ctx) != 0)
+        return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Khong the don dep upload");
     fsp_session_destroy(token);
     ctx->token[0] = '\0';
     ctx->user_id = 0;

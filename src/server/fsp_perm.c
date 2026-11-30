@@ -346,6 +346,38 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
         return (int)FSP_STATUS_CONFLICT;
     }
 
+    /* M3 directory rename must not truncate descendant paths or leave partially
+     * renamed in-memory metadata if persistence fails. Keep an exact snapshot. */
+    fsp_path_meta_t *backup = malloc(g_meta_count * sizeof(*backup));
+    if (!backup) {
+        pthread_mutex_unlock(&g_perm_lock);
+        return (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
+    }
+    memcpy(backup, g_metas, g_meta_count * sizeof(*backup));
+    for (size_t i = 0; i < g_meta_count; ++i) {
+        if (strcmp(g_metas[i].path, old_path) != 0 &&
+            strncmp(g_metas[i].path, prefix, prefix_len) != 0)
+            continue;
+        size_t suffix_len = strlen(g_metas[i].path + old_len);
+        char candidate[sizeof(g_metas[i].path)], escaped[sizeof(g_metas[i].path)];
+        if (strlen(new_path) + suffix_len >= sizeof(candidate)) {
+            free(backup);
+            pthread_mutex_unlock(&g_perm_lock);
+            return (int)FSP_STATUS_BAD_REQUEST;
+        }
+        snprintf(candidate, sizeof(candidate), "%s%s", new_path, g_metas[i].path + old_len);
+        if (fsp_json_escape(candidate, escaped, sizeof(escaped)) >= sizeof(escaped)) {
+            free(backup);
+            pthread_mutex_unlock(&g_perm_lock);
+            return (int)FSP_STATUS_BAD_REQUEST;
+        }
+        if (find_meta_locked(candidate) != NULL) {
+            free(backup);
+            pthread_mutex_unlock(&g_perm_lock);
+            return (int)FSP_STATUS_CONFLICT;
+        }
+    }
+
     /* Thực hiện di chuyển đường dẫn */
     for (size_t i = 0; i < g_meta_count; ++i) {
         if (strcmp(g_metas[i].path, old_path) == 0) {
@@ -358,11 +390,13 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
     }
 
     if (save_db_locked() != 0) {
-        load_db_locked(); /* Rollback từ đĩa */
+        memcpy(g_metas, backup, g_meta_count * sizeof(*backup));
+        free(backup);
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
     }
 
+    free(backup);
     pthread_mutex_unlock(&g_perm_lock);
     return (int)FSP_STATUS_OK;
 }
