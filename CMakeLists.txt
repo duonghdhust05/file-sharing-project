@@ -58,6 +58,11 @@ target_link_libraries(fsp_client_api PUBLIC fsp_common)
 # ---------------------------------------------------------------------------
 enable_testing()
 
+add_executable(fsp_test_folder_transfer tests/test_folder_transfer.c)
+target_link_libraries(fsp_test_folder_transfer PRIVATE fsp_server_core)
+add_test(NAME FSP_M3_Folder_Transfer COMMAND fsp_test_folder_transfer)
+set_tests_properties(FSP_M3_Folder_Transfer PROPERTIES TIMEOUT 120)
+
 add_executable(fsp_test_vfs tests/test_vfs.c)
 target_link_libraries(fsp_test_vfs PRIVATE fsp_server_core)
 add_test(NAME FSP_Probe5_VFS COMMAND fsp_test_vfs)
