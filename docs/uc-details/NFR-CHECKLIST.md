@@ -123,3 +123,42 @@
 | **UC11** | `A1–A4, B1, B2, C1, C2, D1, E1, E2, F1, F2, G1–G3, H1` | `F4, H2` | Lọc từng mục con theo `can_access(READ)`, Zero-Leak file `PRIVATE`, báo `skipped` |
 | **UC12** | `A4, B2, C2, E1, E2, F1, F2, F3, G1–G3, H1` *(+ kế thừa UC09)* | `B3, E4, F4, H2` | Zero-Leak tìm kiếm, giới hạn 100 kết quả, phản hồi ≤ 1s LAN, chạy nền không treo UI |
 | **UC13** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, C3, F4, H2` | Đủ 8 bước `0–7`, `PRIVATE`+`0666` vẫn `403`, đệ quy an toàn, lưu bền vững `.tmp` |
+
+---
+
+## BẢN ĐỒ GIẢI MÃ KHÁI NIỆM KỸ THUẬT → FR & NFR TRONG DỰ ÁN FSP (C11)
+
+Bảng dưới đây ánh xạ các khái niệm kỹ thuật hệ thống phổ biến về đúng phạm vi kiến trúc C11/POSIX của dự án để phục vụ rà soát (`tdd-refactor`) và nâng cấp tuần tự mà không gây phình phạm vi:
+
+| Trụ cột khái niệm | Diễn giải cốt lõi | Hiện thực thực tế trong FSP C11 | Mã FR / NFR & Tiêu chuẩn (`A–F`) |
+| :--- | :--- | :--- | :--- |
+| **Authentication & Session** | Xác thực danh tính & vòng đời phiên | `AUTH_REGISTER`/`LOGIN`/`LOGOUT`, Salted SHA-256, token UUID v4 trong RAM (`fsp_user.c`, `fsp_session.c`) | `FR-1` · `NFR-E2/E3/E4` · `[A3, E2, E3]` |
+| **Authorization (RBAC vs DAC vs ACL)** | Ai được làm gì trên tài nguyên nào | **Mô hình Lai (Hybrid):** Minimal RBAC (`Guest`/`User`/`Admin id=1`) + Linux DAC 9-bit (`r/w/s`) + Sharing Level (`PRIVATE`/`SHARED`/`PUBLIC`) + Per-User ACL (`share_list`) qua 8 bước `fsp_can_access` | `FR-6` · `NFR-E2` · `[A3, E2]` |
+| **Concurrency** | Tránh data race, deadlock, non-reentrant, treo UI | `1 thread/client`, khóa `pthread_mutex_t` theo thứ tự cứng **`fsp_vfs_lock -> g_perm_lock -> g_user_lock`** (cấm giữ khóa khi chờ socket I/O), cấm hàm non-reentrant (`strtok`), GTK đẩy qua `g_idle_add()` | `NFR-C1..C3`, `NFR-F1` · `[C3]` |
+| **Database / Persistence Reliability & Perf** | Atomicity, Durability (`fsync`), Consistency/Rollback, tránh cắt cụt & ghi thừa | 3 tầng lưu trữ: `storage/users.json` & `storage/permissions.json` (JSON-lines `.tmp + rename`), RAM session table, POSIX VFS `./storage/server_root` (`.part + linkat`, rollback Disk ↔ Metadata) | `FR-6.5` · `NFR-A3/A5`, `NFR-B3` · `[B1–B4]` |
+| **Security (Defense in Depth)** | Sandbox, TOCTOU, bounds, timing, brute-force | `realpath()` + `O_NOFOLLOW` + `*at()`, chặn `payload_len > 128 KB`, constant-time compare, lockout 5 lần/5 phút, Zero-Leak `DIR_LIST`/`SEARCH_QUERY`/`FOLDER_DOWNLOAD_REQ` *(không TLS trên LAN — SRS §5.3)* | `NFR-E1..E4`, `NFR-B2` · `[E1–E4]` |
+| **Network Protocol & Resilience** | Framing dòng byte TCP, chống sập & treo kết nối | `FSPHeader` 42B + `FileChunkHeader` 88B, `send_exact`/`recv_exact` + CRC32 64 KB, `SIGPIPE` ignore, `SO_REUSEADDR`, `SO_RCVTIMEO` & `SO_SNDTIMEO`, `PING`/`PONG`, Fail-Closed cleanup hook | `FR-3` · `NFR-A1..A4`, `NFR-D1..D3` · `[A1, C4, D2]` |
+| **Memory, Resource & UX Safety** | O(1) RAM streaming, 0 leak/UB, UI phản hồi mượt | Bộ đệm cố định 64 KB (500 MB phẳng RSS), `goto cleanup`, `CHECK_NO_FD_LEAK`, khóa `busy` theo `req_id`, i18n EN/VI (`fsp_i18n`) | `NFR-B1`, `NFR-F1..F4`, `NFR-G1..G3` · `[C1, D1, D4, D5]` |
+| **Verification (Stress & Boundary/Fuzz)** | Chủ động kiểm thử đối kháng, tranh chấp & đầu vào biên | 4 tầng test CTest, 6 Probe, stress đa luồng `≥ 5` client (`pthread_barrier_t`), deterministic malformed-input/boundary fuzzing dưới `ASan+UBSan` & `TSan` | `NFR-G1/G2`, `NFR-C3` · `[F1–F5]` |
+
+---
+
+## CHECKLIST NÂNG CẤP TIER 2 — C11 HARDENING (RÀ SOÁT `develop` @ `fbe3ceb`)
+
+> Các mục dưới đây là **nâng cấp độ bền & bảo mật trong cùng kiến trúc C11/POSIX** (không đổi `FSPProtocol.h`, không thêm thư viện ngoài), đối chiếu trực tiếp với [fsp-standards-framework.md](../../.agents/skills/tdd-refactor/references/fsp-standards-framework.md) để xử lý ở **Wave 2** (`tdd-refactor` Repo Audit) và **Wave 3** (Verification).
+
+| Trạng thái | Mã Hardening | Chuẩn | Hạng mục & vị trí thực tế phát hiện trên `develop` (`fbe3ceb`) | Module |
+| :---: | :--- | :-: | :--- | :---: |
+| [ ] | **NFR-A5b** | `[B1]` | Kiểm tra lỗi `fprintf()`/`ferror()` và gọi `fsync(fileno(f))` trước `fclose()` + `rename()` trong `save_db_locked()` (`src/server/fsp_user.c:L58-L94`, `src/server/fsp_perm.c:L76-L114`) | M2 |
+| [ ] | **NFR-A5c** | `[B1, B4]` | Sửa nguy cơ cắt cụt buffer tuần tự hóa trong `src/server/fsp_perm.c:L89-L93` (`p_esc[512]` → `>= 1024`, `acl_str[256]` → `>= 512`, thay `strcat()` bằng `snprintf` kiểm tra biên) | M2 |
+| [ ] | **NFR-A5d** | `[B3]` | Bổ sung rollback hoặc thu hồi user nếu `fsp_vfs_prepare_home()` thất bại sau `fsp_user_register()` (`src/server/fsp_auth_handler.c:L41-L43`) và kiểm tra `jf.overflow` (`L108-L112`) | M2 |
+| [ ] | **NFR-C2b** | `[C3]` | Thay hàm không an toàn đa luồng `strtok()` bằng `strtok_r()` trong `decode_acl()` (`src/server/fsp_perm.c:L44,L57`) | M2 |
+| [ ] | **NFR-C2c** | `[C3]` | Bảo vệ mutex an toàn cho `fsp_user_db_destroy()` (`src/server/fsp_user.c:L151`) và `fsp_session_destroy_all()` (`src/server/fsp_session.c:L42`) thông qua hàm nội bộ `*_destroy_locked()` | M2 |
+| [ ] | **NFR-C2d** | `[C3]` | Giới hạn số client đồng thời tối đa (`FSP_MAX_CLIENTS`) trong `src/server/fsp_server.c` chống DoS cạn thread, và tự động dọn (reap) session quá TTL 30 phút trong `src/server/fsp_session.c` | M1 / M2 |
+| [ ] | **NFR-D3b** | `[C4]` | Đặt thêm `SO_SNDTIMEO` bên cạnh `SO_RCVTIMEO` trong `src/server/fsp_server.c:L189` chống treo thread do slow-reader; chuyển bộ đếm TTL/lockout sang `CLOCK_MONOTONIC` (`fsp_session.c`, `fsp_user.c`) | M1 / M2 |
+| [ ] | **NFR-E3b** | `[E3, E4]` | Sửa buffer `char password[128]` → `[129]` trong `src/server/fsp_auth_handler.c:L22,L59` để nhận đủ mật khẩu 128 ký tự đúng `FR-1.1`; dùng `fsp_constant_time_memcmp()` khi so khớp token (`fsp_session.c:L99,L127`) | M2 |
+| [ ] | **NFR-E4b** | `[E3]` | Xả các entry đã hết hạn khóa trong `g_failures[MAX_FAILURES]` (`src/server/fsp_user.c:L241`) để bảng chống brute-force không bị vô hiệu khi đầy 1.000 username | M2 |
+| [ ] | **NFR-G5** | `[F3]` | Mở rộng Stress & Concurrency Race Tests (≥ 5 thread tranh chấp đăng ký trùng, upload trùng đích `409`, `rename`/`delete` đụng upload đang chạy `409` busy, bão ngắt kết nối giữa chunk) sạch dưới TSan | All |
+| [ ] | **NFR-G6** | `[F4]` | Mở rộng Deterministic Boundary & Malformed-Input Fuzz Tests (password 5/6/128/129B, path 511/512/1024B, 32 ACL đầy, `payload_len = 0xFFFFFFFF`/`128KB+1`, `\t`/`\n`/`\u0000`, chunk sai thứ tự/trùng) sạch dưới ASan+UBSan | All |
+
+> **Ghi chú Tier 3 (Nâng cấp Kiến trúc mở rộng — KHÔNG tự kích hoạt):** Full Multi-Role RBAC + Audit Log, SQLite/Hash Index + WAL, TLS 1.3 (OpenSSL), ThreadPool/`epoll`, File Resume + SHA-256 toàn file. Chỉ mở khi hoàn tất 100% Tier 1 + Tier 2, có ADR trong `docs/adrs/` và được cả nhóm/Lead duyệt cập nhật SRS.

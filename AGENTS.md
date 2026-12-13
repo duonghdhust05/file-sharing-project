@@ -70,11 +70,15 @@ Kiểm thử end-to-end bắt buộc trước demo: bảng truy vết SRS §9.
 
 1. **Xác định module & nhánh** (M1–M4) trước khi sinh mã; chỉ sửa file thuộc phạm vi đó, trừ khi được yêu cầu tích hợp.
 2. **Đối chiếu SRS** (mã FR/NFR, mức ưu tiên). Nếu yêu cầu của thành viên vượt SRS → hỏi lại trước khi làm.
-3. **Micro-plan & Light Dual-Gate:** Với tính năng nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`), chạy skill `plan-drift` (lập Micro-plan < 80 dòng) rồi `adversarial-tdd` (Gate 1 RED → Gate 2 GREEN dưới ASan+UBSan & TSan; bỏ qua cho widget GTK thuần túy).
+3. **Contract-First Vertical-Slice TDD (RED → Min GREEN → REFACTOR):** Với tính năng nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`, bỏ qua code vẽ widget GTK thuần túy), áp dụng chu trình 4 bước lặp theo từng lát cắt dọc nhỏ:
+   * `plan-drift` (Phase 0): rà `HEAD`, Call-Graph, chốt **Contract & Invariants** (I/O, state transitions, bất biến, schema lưu trữ/wire) & chia **Vertical Slices** (< 80 dòng).
+   * `adversarial-tdd` (Phase 1–2): **RED** theo từng slice + AI rà bổ sung edge case/lỗi nghiệp vụ → **Minimum GREEN** tối giản (tránh over-engineer sớm).
+   * `tdd-refactor` (Phase 3): chuyển hoàn toàn sang vai trò **Reviewer & Architect** dựa trên **Bộ khung tiêu chuẩn cố định A–F**, giữ test luôn GREEN qua các bước nhỏ an toàn, xuất **Báo cáo Refactor** và chuyển các edge case mới phát hiện sang vòng RED tiếp theo.
+   * `preflight-audit` (Phase 4): kiểm chứng CI (`clang-format` 18.1.3, Release, ASan+UBSan, TSan).
 4. **C11 sạch:**
    * Quyền sở hữu con trỏ rõ ràng; mọi nhánh lỗi (`goto cleanup`) giải phóng `malloc` và đóng `fd`/`FILE*`.
    * Truyền file bằng **bộ đệm cố định 64 KB**, không đọc cả file vào RAM.
-   * Dữ liệu dùng chung giữa các thread (bảng user, phiên, quyền) bảo vệ bằng `pthread_mutex_t` (hoặc `pthread_rwlock_t`), khóa theo một thứ tự cố định để tránh deadlock.
+   * Dữ liệu dùng chung giữa các thread bảo vệ bằng `pthread_mutex_t` theo thứ tự cố định **`fsp_vfs_lock` → `g_perm_lock` → `g_user_lock`** (không bao giờ giữ `fsp_vfs_lock` khi chặn I/O socket).
    * Dùng `snprintf`/`memcpy` có kiểm tra độ dài; kiểm tra `payload_len` trước khi cấp phát/đọc.
 5. **Giải thích được:** mã sinh ra phải đủ đơn giản để thành viên phụ trách tự giải thích trước giảng viên (xem [docs/archive/LEARNING-ROADMAP.md](docs/archive/LEARNING-ROADMAP.md)). Tránh kỹ thuật "khoe" không cần thiết.
 6. **Format & build:** tuân thủ `.clang-format`; cập nhật `CMakeLists.txt` khi thêm file nguồn/test.
@@ -116,20 +120,22 @@ ctest --test-dir build-tsan --output-on-failure
 
 ---
 
-## 7. SKILLS WORKSPACE (`.agents/skills/` — TẢI THEO NHU CẦU)
+## 7. SKILLS & AGENTS WORKSPACE (`.agents/` — TẢI THEO NHU CẦU)
 
-| Skill | Khi nào sử dụng |
+| Skill / Agent | Khi nào sử dụng |
 | :--- | :--- |
-| `.agents/skills/plan-drift/SKILL.md` | Trước khi code tính năng/bugfix M1–M4: rà `HEAD`, Call-Graph, đối chiếu SRS & xuất Micro-Plan (< 80 dòng) |
-| `.agents/skills/adversarial-tdd/SKILL.md` | Gate 1 (RED): viết stub `.h/.c` + test C11 theo `c11_test_template.c`, 6 Probe (`references/c11-probes.md`) |
-| `.agents/skills/preflight-audit/SKILL.md` | Sau khi test xanh: chạy `clang-format`, `Release`, `ASan+UBSan`, `TSan` & soi 4 bẫy C11 trước khi commit/PR |
+| `.agents/skills/plan-drift/SKILL.md` | Phase 0: rà `HEAD`, Call-Graph, chốt Contract/Invariants/State Transitions & chia Vertical Slice Micro-Plan (< 80 dòng) |
+| `.agents/skills/adversarial-tdd/SKILL.md` | Phase 1–2: RED theo từng Vertical Slice + AI Edge-Case Harvest (`references/c11-probes.md`) → Minimum GREEN không over-engineer |
+| `.agents/skills/tdd-refactor/SKILL.md` | Phase 3 & Repo Audit: vai trò **Reviewer & Architect**, 4 Guardrails, Bộ khung tiêu chuẩn cố định A–F (`references/fsp-standards-framework.md`), Báo cáo Refactor |
+| `.agents/skills/preflight-audit/SKILL.md` | Phase 4 (sau `tdd-refactor`): chạy `clang-format` 18.1.3, `Release`, `ASan+UBSan`, `TSan` & đối chiếu diff trước khi commit/PR |
 | `.agents/skills/build-fix/SKILL.md` | Sửa lỗi biên dịch `-Wall -Wextra -Wpedantic`, CMake, pthread/GTK3, ASan/UBSan/TSan từng bước tối thiểu |
-| `.agents/skills/code-review/SKILL.md` | Review diff local hoặc PR: bảo mật FSP, săn lỗi bị nuốt (fail-closed) & chống test ảo |
+| `.agents/skills/code-review/SKILL.md` | Review diff local hoặc PR dựa trên Bộ khung tiêu chuẩn cố định A–F: bảo mật, fail-closed, persistence & chống test ảo |
 | `.agents/skills/pr/SKILL.md` | Tạo PR từ nhánh `feat/m1..m4-*` kèm phạm vi `@covers` và trạng thái kiểm chứng CI |
-| `.agents/skills/session-checkout/SKILL.md` | Cuối phiên: lưu checkpoint nhánh vào `.scratch/checkpoints/` và xuất Daily Report |
-| `.agents/skills/error-handling/SKILL.md` | Mẫu xử lý lỗi C11 (`goto cleanup`, `EINTR`, bảng mã `fsp_status_t`, xóa `.part`) |
+| `.agents/skills/session-checkout/SKILL.md` | Cuối phiên: lưu checkpoint nhánh (gồm cả test RED đề xuất còn tồn) vào `.scratch/checkpoints/` và xuất Daily Report |
+| `.agents/skills/error-handling/SKILL.md` | Mẫu xử lý lỗi C11 (`goto cleanup`, `send_exact`/`recv_exact`, `EINTR`, `fsp_status_t`, thứ tự khóa mutex, xóa `.part`) |
 | `.agents/skills/architecture-decision-records/SKILL.md` | Ghi nhận quyết định kiến trúc quan trọng vào `docs/adrs/` |
 | `.agents/skills/living-docs-governance/SKILL.md` | Giữ `SRS.md`, `SDD.md`, `WBS.md`, `UC-CHECKLIST.md` đồng bộ với `HEAD` |
-| `.agents/skills/context-budget/SKILL.md` | Rà soát độ gọn của `AGENTS.md` và `.agents/skills/` tránh phình ngữ cảnh |
-| `.agents/skills/strategic-compact/SKILL.md` | Gợi ý thời điểm chạy `/compact` hợp lý giữa các pha làm việc dài |
+| `.agents/skills/context-budget/SKILL.md` | Rà soát độ gọn của `AGENTS.md` và `.agents/` tránh phình ngữ cảnh |
+| `.agents/skills/strategic-compact/SKILL.md` | Gợi ý thời điểm chạy `/compact` tại ranh giới pha (`plan-drift` / `Min GREEN` / `tdd-refactor`) |
+| `.agents/agents/code-architect.md`, `code-explorer.md` | Chuyên gia khảo sát call-chain/lock/cleanup (`code-explorer`) và thiết kế Contract/Slice hoặc rà soát Refactor (`code-architect`) |
 

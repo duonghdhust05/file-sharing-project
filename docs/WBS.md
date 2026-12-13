@@ -16,9 +16,9 @@
 2. **Thống nhất Ngôn ngữ C (C11) & Sans-IO Seam**:
    * Toàn bộ mã nguồn Server, Shared Core Library (`libfsp_common`), CLI test client và Client GUI sử dụng C11.
    * Tách logic xử lý buffer/trạng thái khỏi `recv`/`send`/`open` để test độc lập ở Tầng 1–2.
-3. **Quy trình Kiểm thử & Git Branching (Light Dual-Gate)**:
+3. **Quy trình Kiểm thử & Git Branching (Contract-First Vertical-Slice TDD)**:
    * Mỗi thành viên phát triển trên nhánh riêng (`feat/m1-network-engine`, `feat/m2-auth-permissions`, `feat/m3-filesystem-transfer`, `feat/m4-gui-client`).
-   * Với module nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`), áp dụng **Light Dual-Gate**: Gate 1 viết `.h` + stub `.c` + test (`ctest` FAIL) → Gate 2 khóa assertion test và triển khai `src/*.c` theo [c11_test_template.c](TDD/templates/c11_test_template.c) & [test_util.h](../tests/test_util.h).
+   * Với module nghiệp vụ/mạng (M1–M3, tích hợp `fsp_client_api`, `client_net`, Sans-IO `gui_*_logic`), áp dụng chu trình **Contract-First Vertical-Slice TDD**: chốt Contract/Invariants (`plan-drift`) → RED theo từng slice nhỏ kèm AI bổ sung edge case → Minimum GREEN tối giản (`adversarial-tdd`) → **Purposeful REFACTOR** theo Bộ khung tiêu chuẩn cố định A–F (`tdd-refactor`) trên nền [c11_test_template.c](TDD/templates/c11_test_template.c) & [test_util.h](../tests/test_util.h).
    * Mỗi hàm `test_*()` gắn comment `/* @covers: UCxx, FR-x.y, NFR-xx */` và kiểm tra `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES`.
    * Chỉ tạo PR vào nhánh `develop` sau khi chạy sạch `clang-format` (v18.1.3) và toàn bộ test CTest qua được cả `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
 
@@ -71,7 +71,7 @@
 ---
 
 ### THÀNH VIÊN 3 (M3 - Vũ Nhật Minh Dương - 20235925): HỆ THỐNG FILE ẢO, TRUYỀN DỮ LIỆU & TÌM KIẾM
-> **Trọng tâm:** VFS Sandbox (`realpath`), lệnh duyệt file FTP (`ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`), truyền file 64 KB (`.part` + CRC32), truyền thư mục đệ quy qua Manifest, tìm kiếm lọc theo quyền. Áp dụng **Light Dual-Gate** + `@covers` + `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES`.
+> **Trọng tâm:** VFS Sandbox (`realpath`), lệnh duyệt file FTP (`ls`, `cd`, `pwd`, `mkdir`, `rm`, `mv`), truyền file 64 KB (`.part` + CRC32), truyền thư mục đệ quy qua Manifest, tìm kiếm lọc theo quyền. Áp dụng **Contract-First Vertical-Slice TDD (RED → Min GREEN → REFACTOR)** + `@covers` + `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES`.
 
 * **Tập tin chịu trách nhiệm:**
   * Header: `include/server/fsp_vfs.h`, `include/server/fsp_transfer.h`, `include/server/fsp_search.h`
@@ -88,11 +88,11 @@
     - Upload: `FILE_UPLOAD_REQ` (`WRITE`, `409` nếu trùng) → `<file>.part` (`NFR-A3`) → từng `FILE_CHUNK` kiểm tra CRC32 (`NFR-A2`) → `FILE_UPLOAD_FINISH` commit no-clobber bằng `linkat` + `unlinkat` + `fsp_perm_register(0644, PRIVATE)`.
     - Sai CRC32 hoặc ngắt kết nối (`on_disconnect` / logout / re-login) → hủy phiên, xóa sạch `.part` (`NFR-D1`).
     - Download: `FILE_DOWNLOAD_REQ` (`READ` trên chính file) → đọc từng khối ≤ 64 KB bằng bộ đệm cố định (`NFR-B1`, đã đo roundtrip 500 MB giữ RSS cố định `2628 KiB`), gửi `FILE_CHUNK` kèm CRC32, kiểm tra lại quyền/phiên mỗi chunk.
-  - [ ] **M3.4**: Hiện thực truyền thư mục đệ quy (`FOLDER_UPLOAD_REQ` / `FOLDER_DOWNLOAD_REQ`, `UC10`–`UC11`):
+  - [ ] **M3.4**: Hiện thực truyền thư mục đệ quy (`FOLDER_UPLOAD_REQ` / `FOLDER_DOWNLOAD_REQ`, `UC10`–`UC11`) *(đã có commit `7805380` trên `origin/feat/m3-filesystem-transfer`, chờ tích hợp & kiểm chứng vào `develop` ở Wave 1)*:
     - Duyệt đệ quy `opendir`/`readdir`, bỏ symlink (`lstat`), dựng Manifest.
     - Upload: tạo trước toàn bộ thư mục con + đăng ký quyền → nhận từng file qua `M3.3`.
     - Download: chỉ đưa vào manifest mục có quyền `READ` (`NFR-E2`), báo lại `skipped` (`FR-4.3`).
-  - [ ] **M3.5**: Hiện thực tìm kiếm lọc theo quyền (`fsp_search.c`, `UC12`):
+  - [ ] **M3.5**: Hiện thực tìm kiếm lọc theo quyền (`fsp_search.c`, `UC12`) *(đã có commit `3d77bc5` trên `origin/feat/m3-filesystem-transfer`, chờ tích hợp & kiểm chứng vào `develop` ở Wave 1)*:
     - Tìm chuỗi con không phân biệt hoa thường + lọc đuôi file (`FR-5.2` SHOULD), tối đa 100 kết quả, phản hồi ≤ 1s trên LAN (`NFR-B3`).
     - Lọc 100% qua `fsp_can_access(user, vpath, READ)`: Zero-Leak file `PRIVATE` (`NFR-E2`).
   - [~] **M3.6**: Viết bộ test 4 tầng (gắn `@covers`, `CHECK_NO_FD_LEAK`, `CHECK_NO_PART_FILES`) phủ Probe 4, Probe 5 và chạy sạch dưới `ASan+UBSan` (`NFR-G1`) & `TSan` (`NFR-C3`): đã hoàn tất cho M3.1–M3.3 (`tests/test_vfs.c`, `test_vfs_commands.c`, `test_transfer.c`, 15/15 CTest CI xanh); còn lại phần test cho M3.4–M3.5 (`test_search.c`).
@@ -155,3 +155,14 @@ Nếu tiến độ gặp khó khăn, nhóm tuân thủ nghiêm ngặt thứ tự
 1. **Cắt giảm cấp 1 (Mục `COULD`):** Bỏ thread pool (giữ `1 thread/client`); bỏ `chown` và đổi nhóm user (`FR-6.6`); bỏ kiểm tra SHA-256 toàn file (`FR-3.6`, giữ CRC32 từng chunk); bỏ kế thừa quyền thư mục cha (`FR-6.7`); bỏ kéo-thả GTK (`FR-7.8`).
 2. **Cắt giảm cấp 2 (Mục `SHOULD` chưa cài đặt):** Bỏ lệnh `rm`/`mv` (`UC07`, `FR-2.5/2.6`); bỏ lọc tìm kiếm theo đuôi file (`FR-5.2`). *(Lưu ý: `NFR-A5` atomic JSON và `NFR-E4` lockout/TTL đã có sẵn ở M1/M2 nên không cắt; `NFR-H2` CLI và `NFR-F4` thanh `%` nên giữ để phục vụ demo.)*
 3. **RANH GIỚI BẤT BIẾN:** Tuyệt đối không cắt bỏ bất kỳ mục nào trong 7 yêu cầu gốc (Đăng ký/đăng nhập, Lệnh FTP cơ bản, Upload/download file, Upload/download thư mục, Tìm kiếm có tải, Phân quyền Linux + mức chia sẻ, GUI 2 ngăn).
+
+---
+
+## 5. LỘ TRÌNH NÂNG CẤP TUẦN TỰ THEO WAVE (TRÊN `develop`)
+
+Áp dụng quy trình **Contract-First Vertical-Slice TDD** (`plan-drift` → `adversarial-tdd` → `tdd-refactor` → `preflight-audit`) và bộ tiêu chuẩn cố định **A–F** tại [fsp-standards-framework.md](../.agents/skills/tdd-refactor/references/fsp-standards-framework.md):
+
+- [ ] **Wave 1 — Hoàn tất 100% Tier 1 MUST (`UC10`–`UC12`):** Tích hợp & rà soát `origin/feat/m3-filesystem-transfer` (`7805380`, `3d77bc5`) vào `develop`, kiểm tra hợp đồng JSON/TSV giữa M3 Server và M4 Client API/CLI/GUI, chạy `tdd-refactor` + `preflight-audit` + kịch bản E2E An–Bình–Chi (`SRS §3.4`).
+- [ ] **Wave 2 — Tier 2 C11 Hardening (`tdd-refactor` Repo Audit M1 → M2 → M3 → M4):** Hoàn tất 9 mục hardening mã nguồn trong [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) (`NFR-A5b/c/d`, `NFR-C2b/c/d`, `NFR-D3b`, `NFR-E3b`, `NFR-E4b`), xuất Báo cáo Refactor cho từng module và giữ 100% `ctest` xanh trên `Release`/`ASan+UBSan`/`TSan`.
+- [ ] **Wave 3 — Tier 2 Verification (Stress & Boundary/Fuzz):** Đưa toàn bộ mục *Đề xuất test bổ sung* từ Wave 1–2 vào vòng RED mới (`NFR-G5`, `NFR-G6`: stress đa luồng `≥ 5` client tranh chấp & bộ ca biên/dị dạng cố định trong CTest).
+- [ ] **Wave 4 *(Tùy chọn — Tier 3)*:** Chỉ kích hoạt sau khi xong Wave 1–3 và có ADR + xác nhận cập nhật SRS (SQLite/Hash Index, Full Multi-Role RBAC + Audit Log, TLS 1.3, ThreadPool/`epoll`).

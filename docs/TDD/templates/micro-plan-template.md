@@ -1,40 +1,40 @@
 # 📋 1-PAGE MICRO-PLAN: [TÊN TÍNH NĂNG / USE CASE]
 ## DỰ ÁN: CLIENT-SERVER FILE SHARING (C11 POSIX SOCKETS)
 
-> **Kỷ luật:** Toàn bộ bản kế hoạch giữ gọn **DƯỚI 60–80 DÒNG**.  
-> **Nguyên tắc:** Áp dụng **Light Dual-Gate (Gate 1 Red → Gate 2 Green)** cho các module nghiệp vụ/mạng (M2, M3, tích hợp `fsp_client_api`).
+> **Kỷ luật:** Toàn bộ bản kế hoạch giữ gọn **DƯỚI 60–80 DÒNG**.
+> **Nguyên tắc:** Áp dụng **Contract-First Vertical-Slice TDD (RED → Min GREEN → Purposeful REFACTOR)** cho các module nghiệp vụ/mạng (M1–M3, `fsp_client_api`, `client_net`, Sans-IO `gui_*_logic`).
 
 ---
 
-### 1. PHÂN ĐỊNH RANH GIỚI (STRICT vs FLEXIBLE)
-- **STRICT (Bắt buộc 100%):**
-  - [ ] **Protocol Boundary:** Tuân thủ `FSPHeader` (42 bytes) và `FileChunkHeader` (88 bytes) trong `include/common/FSPProtocol.h`.
-  - [ ] **Sans-IO Seam:** Tách logic xử lý buffer/trạng thái khỏi `recv`/`send`/`open` để test độc lập.
-  - [ ] **VFS Sandbox:** Không truy cập ngoài `./storage/server_root` (chuẩn hóa + `realpath()`).
-  - [ ] **Access Control:** Kiểm tra `fsp_can_access()` (bước 0–7 theo SRS FR-6) trước mọi thao tác.
-  - [ ] **Memory, FD & `.part` Hygiene:** Giải phóng mọi `malloc`, `fd`, `FILE*` trên tất cả nhánh lỗi (`goto cleanup`); `CHECK_NO_FD_LEAK` và `CHECK_NO_PART_FILES`.
-  - [ ] **Data Integrity:** Bộ đệm cố định 64 KB; kiểm tra CRC32 từng khối; upload dùng `.part` (xóa `.part` khi lỗi/ngắt kết nối). *(SHA-256 toàn file là COULD.)*
-- **FLEXIBLE (Linh hoạt tinh chỉnh):**
-  - [Thông điệp log hoặc bố cục widget GTK]
+### 1. CHỐT CONTRACT & INVARIANTS (TRƯỚC KHI VIẾT TEST RED)
+- **Input / Output & Schema (Wire / Storage):**
+  - Chữ ký hàm / sự kiện `FSP_EV_*`, khóa JSON/TSV, mã trả về `fsp_status_t` (`200`/`201`/`400`/`401`/`403`/`404`/`409`/`413`/`500`) hoặc `0`/`-1`.
+  - Tác động lưu trữ: `storage/users.json`, `storage/permissions.json`, `fsp_session_t`, `./storage/server_root` (`.tmp` + `rename`, `.part` + `linkat`).
+- **State Transitions (Hợp lệ & Bị cấm):**
+  - Hợp lệ: `[Trạng thái A -> Trạng thái B]`
+  - Bị cấm: `[Sự kiện X ở trạng thái Y -> từ chối 4xx, không làm bẩn trạng thái/đĩa]`
+- **Domain Invariants (Bất biến bắt buộc):**
+  - [ ] `FSPHeader` (42B) & `FileChunkHeader` (88B) bất biến; Sans-IO seam tách logic thuần khỏi socket/FS/GTK.
+  - [ ] VFS Sandbox (`realpath()` + `O_NOFOLLOW`), `fsp_can_access()` (bước 0–7), thứ tự khóa `fsp_vfs_lock -> g_perm_lock -> g_user_lock` (không giữ khóa khi chặn I/O socket).
+  - [ ] Bộ đệm cố định 64 KB + CRC32; `goto cleanup` + `CHECK_NO_FD_LEAK` + `CHECK_NO_PART_FILES`.
 
 ---
 
-### 2. CÁC TẬP TIN TÁC ĐỘNG & MÃ YÊU CẦU PHỦ (`@covers`)
-1. **Header Interface:** `include/[server|client|common]/[module].h`
-2. **Implementation:** `src/[server|client|common]/[module].c`
-3. **Adversarial Test File:** `tests/test_[module].c` (dùng `test_util.h` + `c11_test_template.c`)
-4. **Phạm vi `@covers`:** `[UCxx, FR-x.y, NFR-xx]`
+### 2. CHIA LÁT CẮT DỌC (VERTICAL SLICES)
+1. **Slice 1 (Core Contract & Happy Flow):** `[Luồng chính + xác nhận schema/output]`
+2. **Slice 2 (Authz, Sandbox & Business Errors):** `[401/403/404/409, lỗi nghiệp vụ, từ chối trạng thái sai]`
+3. **Slice 3 (Adversarial, Stress & Boundary-Fuzz):** `[CRC hỏng/ngắt kết nối, ≥ 5 client song song, payload/path biên]`
 
 ---
 
-### 3. MA TRẬN TEST 4 TẦNG & PROBES ĐỐI KHÁNG
-- [ ] **Tầng 1 — Sans-IO Unit (`@covers`):** Parse/serialize buffer, `fsp_can_access`, chuẩn hóa path không cần socket.
-- [ ] **Tầng 2 — Component (`socketpair` + `mkdtemp`):** Bơm thiếu byte / dính gói / ngắt kết nối giữa chừng; kiểm tra `CHECK_NO_PART_FILES`.
-- [ ] **Tầng 3 — In-Process Loopback (`port = 0`):** Client socket thật qua `fsp_client_api`, `401`/`403`/`409`.
-- [ ] **Tầng 4 — Concurrency & Hygiene:** ≥ 5 client `pthread` song song; `CHECK_NO_FD_LEAK`; file lớn (500 MB) RSS ổn định.
+### 3. TẬP TIN TÁC ĐỘNG & PHẠM VI `@covers`
+- **Header:** `include/[server|client|common]/[module].h` · **Source:** `src/...` · **Test:** `tests/test_[module].c` + `CMakeLists.txt`
+- **Phạm vi `@covers`:** `[UCxx, FR-x.y, NFR-xx]` · **Ngoài phạm vi (Flexible / Out-of-Scope):** `[...]`
 
 ---
 
-### 4. QUY TRÌNH LIGHT DUAL-GATE
-- **GATE 1 (SPEC & RED):** Chỉ sửa `.h`, viết hàm stub trả lỗi mặc định trong `.c`, viết đầy đủ `tests/test_[module].c` (có `/* @covers: ... */`) → chạy `ctest` xác nhận **FAIL (RED)**.
-- **GATE 2 (GREEN & HYGIENE):** Khóa assertion trong `tests/test_[module].c`; cài đặt C11 trong `src/` cho tới khi `ctest` **PASS 100%** dưới cả `ASan + UBSan` và `TSan` (`-fsanitize=thread`).
+### 4. CHU TRÌNH THỰC THI CHO MỖI SLICE
+- **Phase 1 (RED + Edge-Case Harvest):** Sửa `.h` + stub `.c` + viết test cho slice + AI rà bổ sung edge case/lỗi nghiệp vụ → `ctest` FAIL đúng hành vi → khóa assertion.
+- **Phase 2 (Minimum GREEN):** Cài đặt mã C11 tối giản nhất để pass bộ test (không over-engineer sớm) → xác nhận 100% GREEN.
+- **Phase 3 (Purposeful REFACTOR — `tdd-refactor`):** Chuyển vai trò **Reviewer & Architect**, rà theo Bộ khung tiêu chuẩn cố định **A–F** qua từng bước nhỏ an toàn, xuất **Báo cáo Refactor** và đưa edge case mới phát hiện vào vòng RED kế tiếp.
+- **Phase 4 (`preflight-audit`):** `clang-format` 18.1.3 + `ctest` trên `Release`, `ASan+UBSan` và `TSan`.

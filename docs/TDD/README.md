@@ -45,15 +45,22 @@ Mỗi tính năng trong dự án phải được bao phủ bởi **6 Probe** sau
 
 ---
 
-## 4. QUY TRÌNH LIGHT DUAL-GATE (OPTIONAL WORKFLOW GATES)
+## 4. QUY TRÌNH TDD THEO LÁT CẮT DỌC (CONTRACT-FIRST: RED → MIN GREEN → PURPOSEFUL REFACTOR)
 
-Với các module nghiệp vụ/mạng (đặc biệt M3 và phần tích hợp mạng M2/M4; không ép lên code vẽ widget GTK thuần túy), áp dụng chu trình **Light Dual-Gate**:
-1. **Micro-Plan (< 80 dòng):** Chốt phạm vi bằng [micro-plan-template.md](templates/micro-plan-template.md) (ranh giới bộ nhớ, Sans-IO seam, file chạm vào, 4 tầng test dự kiến).
-2. **Gate 1 — Spec & Red Test:** Chỉ sửa `.h`, viết hàm stub trả lỗi mặc định trong `.c` và viết trước `tests/test_[module].c` theo mẫu [c11_test_template.c](templates/c11_test_template.c) (dựa trên [test_util.h](../../tests/test_util.h), gắn `/* @covers: ... */`) → chạy `ctest` xác nhận **FAIL (RED)**.
-3. **Gate 2 — Green & 4-Trap Audit:** Giữ nguyên assertion của test; cài đặt code C11 trong `src/` với mẫu dọn dẹp `goto cleanup` và rà 4 bẫy:
-   * Có nhánh `return` sớm nào quên `free()`/`fclose()`/`close()` (kiểm tra thêm bằng `CHECK_NO_FD_LEAK`)?
-   * Có kiểm tra `payload_len <= FSP_BUFFER_SIZE` (128 KB) và dùng `snprintf`/`memcpy` an toàn biên không?
-   * Có hàm giả/hardcode trả `true` để qua mặt test không?
-   * `recv()`/`send()` `<= 0` (khác `EINTR`) có đóng socket, hủy phiên và xóa `.part` (`CHECK_NO_PART_FILES`) ngay không?
-4. **Nghiệm thu CI (`ASan+UBSan` & `TSan`):**
-   * Chạy `clang-format` (v18.1.3) và `ctest --output-on-failure` dưới cả `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
+Thay thế quy trình 2 cổng cũ (vốn dễ bỏ sót edge case ở RED, over-engineer ở GREEN và thiếu pha Refactor có chủ đích), các module nghiệp vụ/mạng (M1–M3, `fsp_client_api`, `client_net`, Sans-IO `gui_*_logic`; không ép lên code vẽ widget GTK thuần túy) áp dụng chu trình **4 pha khép kín theo từng lát cắt dọc (Vertical Slice)**:
+
+1. **Phase 0 — Contract & Vertical-Slice Micro-Plan (`plan-drift`, < 80 dòng):**
+   * Chốt trước **Contract & Invariants** bằng [micro-plan-template.md](templates/micro-plan-template.md): Input/Output & mã trạng thái, **State Transitions** (hợp lệ & bị cấm), **Domain Invariants**, schema lưu trữ/wire (`users.json`, `permissions.json`, VFS, `FSPProtocol.h`), và chia tính năng thành **2–4 Vertical Slices** nhỏ độc lập.
+2. **Phase 1 — Vertical-Slice RED & AI Edge-Case Harvest (`adversarial-tdd`):**
+   * Thực hiện **từng slice nhỏ** thay vì cố phủ 100% domain ngay từ lần đầu: chỉ sửa `.h`, viết hàm stub trả lỗi mặc định trong `.c` và viết test trong `tests/test_[module].c` theo mẫu [c11_test_template.c](templates/c11_test_template.c) (dựa trên [test_util.h](../../tests/test_util.h), gắn `/* @covers: ... */`).
+   * **Bổ sung Edge Case trước khi khóa RED:** Đối chiếu Contract, State Transitions, Invariants và ma trận 6 Probe / Boundary-Fuzz để AI liệt kê thêm các edge case và lỗi nghiệp vụ còn thiếu, gộp vào bộ test đỏ.
+   * Biên dịch sạch (`-Wall -Wextra -Wpedantic`) và chạy `ctest` xác nhận **FAIL đúng assertion hành vi (RED)** rồi khóa assertion.
+3. **Phase 2 — Minimum GREEN (`adversarial-tdd`):**
+   * Giữ nguyên 100% assertion đã khóa; cài đặt mã C11 **đơn giản nhất, ít phức tạp nhất** trong `src/` để xác nhận thiết kế test & contract là đúng và đưa bộ test sang **100% GREEN** (tuyệt đối không tối ưu hóa sớm, không tạo abstraction dư thừa, không viết nhánh đối phó).
+4. **Phase 3 — Purposeful REFACTOR: Reviewer & Architect (`tdd-refactor`):**
+   * Sau khi nhóm test xanh, Agent **chuyển hoàn toàn sang vai trò Reviewer & Architect** dựa trên **Bộ khung tiêu chuẩn cố định toàn dự án (Nhóm A–F)** tại [.agents/skills/tdd-refactor/references/fsp-standards-framework.md](../../.agents/skills/tdd-refactor/references/fsp-standards-framework.md) *(A: Domain & Protocol · B: Persistence & Metadata · C: Performance, Memory & Concurrency · D: Architecture & Fail-Closed Error Handling · E: Security · F: Adversarial, Stress & Boundary/Fuzz Tests)*.
+   * **4 Guardrails bắt buộc:** (1) Đầu vào phải 100% GREEN, (2) Bảo toàn hành vi & khóa assertion, (3) Bước nhỏ an toàn — chạy lại `ctest` sau mỗi bước, (4) Không over-engineering.
+   * **Quy trình 5 bước:** Xác nhận baseline GREEN → Đọc diff GREEN + contract/schema → Liệt kê điểm cần sửa theo Checklist A→F trước khi sửa → Áp dụng từng cải thiện & chạy lại test → Nếu lộ ra edge case chưa có test, **không tự ý đổi hành vi** mà ghi vào mục **Đề xuất test bổ sung** để đưa vào vòng **RED** tiếp theo.
+   * **Báo cáo bắt buộc sau Refactor:** gồm 3 phần: *Các thay đổi đã thực hiện* (file, vấn đề gốc, lý do tối ưu), *Các điểm đã kiểm tra và đạt chuẩn*, và *Đề xuất test bổ sung (nếu có)*.
+5. **Phase 4 — Nghiệm thu CI (`preflight-audit`):**
+   * Sau khi hoàn tất Refactor, chạy `clang-format` (v18.1.3) và `ctest --output-on-failure` dưới cả `Release`, `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).

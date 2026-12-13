@@ -25,7 +25,7 @@ Choose the failing configuration from `.github/workflows/ci.yml`:
 
 1. Capture compiler/linker/sanitizer stderr.
 2. Group errors by file path and fix in dependency order:
-   - `CMakeLists.txt` / missing source files or link targets (`fsp_common`, `fsp_server_core`, `fsp_client_api`, `Threads::Threads`)
+   - `CMakeLists.txt` / missing source files or link targets (`fsp_common`, `fsp_server_core`, `fsp_client_api`, `fsp_cli_core`, `fsp_client_net`, `fsp_gui_login_logic`, `fsp_gui_main_logic`, `Threads::Threads`)
    - Header declarations (`include/`) and `_POSIX_C_SOURCE=200809L` visibility
    - C11 strict warnings (`-Wall -Wextra -Wpedantic`: signed/unsigned mismatch, unused params, implicit conversions, non-standard extensions)
    - Linker undefined references

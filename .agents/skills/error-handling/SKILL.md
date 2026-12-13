@@ -1,10 +1,10 @@
 ---
 name: error-handling
 description: >-
-  C11, POSIX socket, and FSP fail-closed error handling patterns. Covers return
-  codes, errno/EINTR handling, single-exit `goto cleanup` resource release,
-  FSP status code mapping (400/401/403/404/409/413/500), and `.part` cleanup.
-  Use when designing or reviewing error paths in server, common, or client C11 code.
+  C11, POSIX socket, and FSP fail-closed error handling patterns: return codes,
+  errno/EINTR, single-exit `goto cleanup`, FSP status mapping
+  (400/401/403/404/409/413/500), global mutex order, and `.part` cleanup. Use
+  when designing or reviewing C11 error paths.
 ---
 
 # Skill: C11 & POSIX Fail-Closed Error Handling (FSP)
@@ -52,7 +52,7 @@ cleanup:
 
 ## 3. POSIX Socket `EINTR` & Short Read/Write Discipline
 
-- Always use `fsp_send_exact()` / `fsp_recv_exact()` (`src/common/fsp_socket.c`) for framed I/O.
+- Always use `send_exact()` / `recv_exact()` (`include/common/fsp_socket.h`, `src/common/fsp_socket.c`) for framed I/O.
 - Retry ONLY when `ret < 0 && errno == EINTR`.
 - Treat `ret == 0` (peer closed) and any other `ret < 0` as fatal connection errors: close socket, clean up session state, and remove `.part` files.
 - Always validate `header.payload_len` against the protocol limit before allocating or reading payload bytes.
@@ -72,4 +72,5 @@ cleanup:
 ## 5. Mutex Safety on Error Paths
 
 - Always pair `pthread_mutex_lock()` with `pthread_mutex_unlock()` on every exit path (never `return` while holding a lock).
-- Acquire multiple locks in a single documented global order to prevent deadlocks.
+- Acquire multiple locks strictly in the verified global order: **`fsp_vfs_lock` -> `g_perm_lock` -> `g_user_lock`** (leaf locks: `g_session_lock`, dispatcher `g_lock`, `server->lock`, `client_net->mu`).
+- **NEVER** hold `fsp_vfs_lock()` or DB locks while blocking on socket I/O.

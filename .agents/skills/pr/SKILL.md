@@ -1,10 +1,10 @@
 ---
 name: pr
 description: >-
-  Create a GitHub Pull Request from the current feature branch (feat/m1..m4-*):
-  validates branch and commits, summarizes changes and SRS @covers coverage,
-  pushes, and opens the PR with CI verification status. Use when ready to open
-  a PR to main or develop.
+  Create a GitHub Pull Request from a feature branch (`feat/m1..m4-*`):
+  validates branch and commits, summarizes changes and SRS `@covers` coverage,
+  pushes, and opens the PR with CI verification status. Use when opening a PR to
+  main or develop.
 ---
 
 # Skill: Create Pull Request (FSP Repo)
@@ -55,6 +55,7 @@ PR body template (if no repo template overrides it):
 - `tests/...` — <role>
 
 ## Verification
+- [ ] `tdd-refactor` pass & Refactor Report completed (if code changes apply)
 - [ ] `clang-format --dry-run --Werror` (v18.1.3)
 - [ ] `ctest` Release build
 - [ ] `ctest` Debug (`-fsanitize=address,undefined`)

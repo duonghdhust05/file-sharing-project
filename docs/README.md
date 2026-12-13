@@ -16,7 +16,7 @@ flowchart TD
     B --> C["3. docs/archive/LEARNING-ROADMAP.md<br><i>(Kiến thức nền, 6 nguyên tắc cứng & Ôn vấn đáp)</i>"]
     C --> D["4. docs/WBS.md (v2.1)<br><i>(Checklist nhiệm vụ cá nhân & Mốc demo)</i>"]
     C --> E["5. docs/pdf-document/SDD.md (v2.1)<br><i>(Thiết kế kỹ thuật: Cấu trúc hàm, frame, luồng)</i>"]
-    E --> F["6. AGENTS.md & docs/TDD/*<br><i>(Quy chuẩn code sạch, chống nuốt lỗi, 6 Probes)</i>"]
+    E --> F["6. AGENTS.md & docs/TDD/*<br><i>(Contract-First TDD, tdd-refactor A–F, 6 Probes)</i>"]
 ```
 
 | Thứ tự đọc | Tập tin | Mục đích & Nội dung chính | Đối tượng cần đọc |
@@ -26,8 +26,8 @@ flowchart TD
 | **3** | [docs/archive/LEARNING-ROADMAP.md](archive/LEARNING-ROADMAP.md) | 6 nguyên tắc kỹ thuật cứng, lộ trình tự học của từng người, kế hoạch 2 tuần, 11 câu hỏi giảng viên hay vặn | **Cả 4 thành viên** (Bắt buộc) |
 | **4** | [docs/WBS.md](WBS.md) *(v2.1)* | Checklist từng đầu việc nhỏ, phân rã công việc chi tiết theo từng ngày | **Cả 4 thành viên** |
 | **5** | [docs/pdf-document/SDD.md](pdf-document/SDD.md) *(v2.1)* | Thiết kế chi tiết hàm, struct, bảng sự kiện FSP, sơ đồ sequence diagram | Đọc kỹ chương module của mình |
-| **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", ma trận 6 Probes đối kháng, chuẩn ASan/TSan | Khi bắt đầu viết mã & test |
-| **7** | [docs/uc-details/UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) & [uc-details/](uc-details/README.md) | Checklist tiến độ 13 Use Case chính thức & đặc tả chi tiết từng UC | **Cả 4 thành viên** |
+| **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", chu trình TDD (`plan-drift` → `adversarial-tdd` → `tdd-refactor` chuẩn A–F → `preflight-audit`), 6 Probes, ASan/TSan | Khi bắt đầu viết mã & test |
+| **7** | [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) · [uc-details/](uc-details/README.md) | Tiến độ 13 UC, 27 NFR + Bản đồ Khái niệm + Checklist Tier 2 Hardening & đặc tả chi tiết từng UC | **Cả 4 thành viên** |
 
 ---
 
@@ -90,9 +90,9 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 5. [docs/WBS.md](WBS.md) Mục Checklist M2.
 
 #### 2. Danh sách tập tin phụ trách:
-* Header: `include/server/fsp_sha256.h`, `include/server/fsp_user.h`, `include/server/fsp_session.h`, `include/server/fsp_perm.h`
-* Mã nguồn: `src/common/fsp_sha256.c`, `src/server/fsp_user.c`, `src/server/fsp_session.c`, `src/server/fsp_perm.c`
-* Test: `tests/test_auth.c`, `tests/test_perm.c`
+* Header: `include/common/fsp_sha256.h`, `include/server/fsp_user.h`, `include/server/fsp_session.h`, `include/server/fsp_perm.h`, `include/server/fsp_auth_handler.h`
+* Mã nguồn: `src/common/fsp_sha256.c`, `src/server/fsp_user.c`, `src/server/fsp_session.c`, `src/server/fsp_perm.c`, `src/server/fsp_auth_handler.c`
+* Test: `tests/test_auth_permissions.c`
 
 #### 3. Sản phẩm bàn giao (Expected Outputs):
 * Module User (`fsp_user.c`):
@@ -101,11 +101,11 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
   - Lưu bền vững vào `storage/users.json` (ghi file tạm `.tmp` rồi `rename`).
 * Module Session (`fsp_session.c`):
   - Sinh token ngẫu nhiên 32 bytes (64 hex). Quản lý bảng phiên trong RAM có `pthread_mutex_t`.
-  - Cung cấp `session_lookup(token, &user_id)` trả về `-1` (401) nếu sai/hết hạn.
+  - Cung cấp `fsp_session_validate(token, &out_session)` trả về `-1` (`401`) nếu sai/hết hạn.
 * Module Permission (`fsp_perm.c`):
-  - Cài đặt hàm `perm_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng bước 0–7** trong SRS FR-6.
-  - Cung cấp `perm_register()`, `perm_unregister()`, `perm_rename()`.
-  - Cung cấp `perm_set()` hỗ trợ cờ `recursive=true` để chia sẻ cả cây thư mục cho user khác trong 1 thao tác.
+  - Cài đặt hàm `fsp_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng bước 0–7** trong SRS FR-6.
+  - Cung cấp `fsp_perm_register()`, `fsp_perm_remove()`, `fsp_perm_rename()`.
+  - Cung cấp `fsp_perm_set_recursive()` hỗ trợ cờ `recursive=true` để chia sẻ cả cây thư mục cho user khác trong 1 thao tác.
 * **Tiêu chí nghiệm thu:**
   - Vượt qua **Probe 2**: Token rỗng, token giả, token đã logout đều bị trả về `401`.
   - Vượt qua **Probe 3**: Mỗi bước 0–7 có ít nhất 1 test case; file `PRIVATE` có bit `0666` vẫn chặn đứng người ngoài (`403`).

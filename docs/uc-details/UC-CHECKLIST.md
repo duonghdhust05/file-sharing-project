@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-12-01` (đối chiếu thực tế mã nguồn trên nhánh `main`: đã hoàn tất M1–M2–M3.1–M3.3–M4 gồm `UC01`–`UC09` & `UC13` đủ `share_list`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` và tự tạo `./storage` khi `fsp_server` khởi chạy từ thư mục trống; **15/15 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`)
+* **Ngày rà soát hiện trạng repo:** `2026-12-14` (đối chiếu thực tế nhánh `develop` @ `fbe3ceb`: đã hoàn tất M1–M2–M3.1–M3.3–M4 gồm `UC01`–`UC09` & `UC13` đủ `share_list`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` và tự tạo `./storage` khi `fsp_server` khởi chạy từ thư mục trống; **15/15 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`. Ghi chú: nhánh remote `origin/feat/m3-filesystem-transfer` @ `3d77bc5` đã có 2 commit `UC10`–`UC12` chờ tích hợp/kiểm chứng ở Wave 1)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -30,10 +30,11 @@
 | **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.5** *(đã có API `search`, CLI `find`, `client_net` & GTK M4.6)* |
 | **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c`)* |
 
-### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (các điểm mở còn lại)
-1. **M3.4 & M3.5 (`UC10`–`UC12`):** Chưa triển khai server handler cho `FOLDER_UPLOAD_REQ`, `FOLDER_DOWNLOAD_REQ` và `SEARCH_QUERY` (`fsp_search.c`).
+### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`develop` @ `fbe3ceb`)
+1. **Wave 1 — M3.4 & M3.5 (`UC10`–`UC12`):** Chưa merge vào `develop`. Trên `origin/feat/m3-filesystem-transfer` (`3d77bc5`) đã có sẵn 2 commit (`7805380` folder transfer và `3d77bc5` `fsp_search.c` kèm 2 file test) cần review, tích hợp vào `develop` và chạy full `tdd-refactor` + `preflight-audit` + E2E.
+2. **Wave 2 — Tier 2 C11 Hardening (chi tiết 11 mục trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Phát hiện các điểm cần gia cố trên `develop`: `fsp_auth_handler.c` (`password[128]` cắt cụt mật khẩu 128 ký tự theo `FR-1.1`, thiếu rollback khi `prepare_home` lỗi, chưa check `jf.overflow`), `fsp_perm.c` (`strtok()` không thread-safe, `strcat()`, cắt cụt `p_esc[512]`/`acl_str[256]`, thiếu `fsync`/`ferror`), `fsp_user.c` & `fsp_session.c` (`*_destroy` lock, `g_failures` eviction, constant-time token, `CLOCK_MONOTONIC`, reap session hết hạn), và `fsp_server.c` (`SO_SNDTIMEO`, giới hạn `FSP_MAX_CLIENTS`).
 
-> **Các điểm đã được xử lý trên `HEAD`:** hoàn thành tích hợp M3.1–M3.3 (`UC01`–`UC09`), `UC13` `share_list` TSV/JSON qua `fsp_auth_handler.c` / `fsp_client_api.c` / CLI `share`/`unshare` / GTK `gui_dialogs.c`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` (`fsp_server.c`), tự tạo `./storage` & `./storage/server_root` khi `fsp_server` khởi chạy (`server_main.c`), và đồng bộ `@covers` + `CHECK_NO_FD_LEAK` + `CHECK_NO_PART_FILES`.
+> **Các điểm đã được xử lý trên `develop` (`fbe3ceb`):** hoàn thành tích hợp M3.1–M3.3 (`UC01`–`UC09`), `UC13` `share_list` TSV/JSON qua `fsp_auth_handler.c` / `fsp_client_api.c` / CLI `share`/`unshare` / GTK `gui_dialogs.c`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` (`fsp_server.c`), tự tạo `./storage` & `./storage/server_root` khi `fsp_server` khởi chạy (`server_main.c`), và đồng bộ `@covers` + `CHECK_NO_FD_LEAK` + `CHECK_NO_PART_FILES`.
 
 ---
 
