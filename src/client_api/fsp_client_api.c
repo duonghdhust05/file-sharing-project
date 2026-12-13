@@ -170,6 +170,16 @@ static size_t split_tabs(char *line, char *cols[], size_t max_cols) {
     return n;
 }
 
+static int copy_bounded(char *dst, size_t dst_size, const char *src) {
+    if (!dst || dst_size == 0 || !src)
+        return -1;
+    size_t len = strlen(src);
+    if (len >= dst_size)
+        return -1;
+    memcpy(dst, src, len + 1u);
+    return 0;
+}
+
 int fsp_client_parse_dir_list_tsv(const char *tsv, fsp_dir_entry_t *out, size_t max_out,
                                   size_t *out_count) {
     if (!out_count || (max_out > 0 && !out))
@@ -198,11 +208,12 @@ int fsp_client_parse_dir_list_tsv(const char *tsv, fsp_dir_entry_t *out, size_t 
 
             fsp_dir_entry_t *e = &out[*out_count];
             memset(e, 0, sizeof(*e));
-            snprintf(e->name, sizeof(e->name), "%s", cols[0]);
+            if (copy_bounded(e->name, sizeof(e->name), cols[0]) != 0 ||
+                copy_bounded(e->owner, sizeof(e->owner), cols[4]) != 0)
+                return -1;
             e->is_dir = (cols[1][0] == 'd');
             e->size = (uint64_t)strtoull(cols[2], NULL, 10);
             e->mtime = (int64_t)strtoll(cols[3], NULL, 10);
-            snprintf(e->owner, sizeof(e->owner), "%s", cols[4]);
             e->perm_bits = (uint16_t)strtoul(cols[5], NULL, 8);
             e->sharing_level = (int)strtol(cols[6], NULL, 10);
             (*out_count)++;
@@ -242,9 +253,10 @@ int fsp_client_parse_search_tsv(const char *tsv, fsp_search_entry_t *out, size_t
 
             fsp_search_entry_t *e = &out[*out_count];
             memset(e, 0, sizeof(*e));
-            snprintf(e->path, sizeof(e->path), "%s", cols[0]);
+            if (copy_bounded(e->path, sizeof(e->path), cols[0]) != 0 ||
+                copy_bounded(e->owner, sizeof(e->owner), cols[2]) != 0)
+                return -1;
             e->size = (uint64_t)strtoull(cols[1], NULL, 10);
-            snprintf(e->owner, sizeof(e->owner), "%s", cols[2]);
             (*out_count)++;
         }
         if (!nl)
@@ -285,11 +297,13 @@ int fsp_client_parse_manifest_tsv(const char *tsv, fsp_manifest_entry_t *out, si
             memset(e, 0, sizeof(*e));
             if (cols[0][0] == 'd' && cols[0][1] == '\0') {
                 e->is_dir = true;
-                snprintf(e->rel_path, sizeof(e->rel_path), "%s", cols[1]);
+                if (copy_bounded(e->rel_path, sizeof(e->rel_path), cols[1]) != 0)
+                    return -1;
                 e->size = 0;
             } else if (cols[0][0] == 'f' && cols[0][1] == '\0' && ncols >= 3) {
                 e->is_dir = false;
-                snprintf(e->rel_path, sizeof(e->rel_path), "%s", cols[1]);
+                if (copy_bounded(e->rel_path, sizeof(e->rel_path), cols[1]) != 0)
+                    return -1;
                 e->size = (uint64_t)strtoull(cols[2], NULL, 10);
             } else {
                 return -1;
@@ -903,6 +917,36 @@ static int walk_local_dir(const char *base_dir, const char *rel_prefix, manifest
     return rc;
 }
 
+static int trim_trailing_slashes(const char *path, char *out, size_t out_size) {
+    if (!path || !out || out_size == 0 || path[0] == '\0')
+        return -1;
+    size_t len = strlen(path);
+    while (len > 1u && path[len - 1u] == '/')
+        --len;
+    if (len >= out_size)
+        return -1;
+    memcpy(out, path, len);
+    out[len] = '\0';
+    return 0;
+}
+
+static int join_clean_path(const char *base, const char *rel, char *out, size_t out_size) {
+    if (!base || !rel || !out || out_size == 0 || base[0] == '\0')
+        return -1;
+    size_t blen = strlen(base);
+    while (blen > 1u && base[blen - 1u] == '/')
+        --blen;
+    size_t sep = (blen == 1u && base[0] == '/') ? 0u : 1u;
+    size_t rlen = strlen(rel);
+    if (blen + sep + rlen >= out_size)
+        return -1;
+    memcpy(out, base, blen);
+    if (sep)
+        out[blen] = '/';
+    memcpy(out + blen + sep, rel, rlen + 1u);
+    return 0;
+}
+
 int fsp_client_upload_folder(fsp_client_t *cli, const char *local_dir, const char *remote_dir,
                              fsp_progress_cb cb, void *userdata) {
     if (!cli || !cli->is_connected || !local_dir || !remote_dir)
@@ -911,19 +955,25 @@ int fsp_client_upload_folder(fsp_client_t *cli, const char *local_dir, const cha
     int result = -1;
     manifest_vec_t vec = {NULL, 0, 0};
     char *payload = NULL;
+    char clean_local[1024], clean_remote[FSP_PATH_MAX];
 
-    if (walk_local_dir(local_dir, "", &vec) != 0)
+    if (trim_trailing_slashes(local_dir, clean_local, sizeof(clean_local)) != 0 ||
+        trim_trailing_slashes(remote_dir, clean_remote, sizeof(clean_remote)) != 0)
         goto cleanup;
 
-    size_t buf_cap = 1024u + vec.count * 600u;
+    if (walk_local_dir(clean_local, "", &vec) != 0)
+        goto cleanup;
+
+    size_t buf_cap = 1536u + vec.count * 600u;
     if (buf_cap > FSP_BUFFER_SIZE)
         buf_cap = FSP_BUFFER_SIZE;
     payload = malloc(buf_cap);
     if (!payload)
         goto cleanup;
 
-    char p_esc[512];
-    fsp_json_escape(remote_dir, p_esc, sizeof(p_esc));
+    char p_esc[1024];
+    if (fsp_json_escape(clean_remote, p_esc, sizeof(p_esc)) >= sizeof(p_esc))
+        goto cleanup;
     int n = snprintf(payload, buf_cap, "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
     if (n < 0 || (size_t)n >= buf_cap)
         goto cleanup;
@@ -956,9 +1006,12 @@ int fsp_client_upload_folder(fsp_client_t *cli, const char *local_dir, const cha
     for (size_t i = 0; i < vec.count; ++i) {
         if (vec.items[i].is_dir)
             continue;
-        char full_local[1024], full_remote[1024];
-        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, vec.items[i].rel_path);
-        snprintf(full_remote, sizeof(full_remote), "%s/%s", remote_dir, vec.items[i].rel_path);
+        char full_local[1024], full_remote[FSP_PATH_MAX];
+        if (join_clean_path(clean_local, vec.items[i].rel_path, full_local, sizeof(full_local)) !=
+                0 ||
+            join_clean_path(clean_remote, vec.items[i].rel_path, full_remote,
+                            sizeof(full_remote)) != 0)
+            goto cleanup;
         int fst = fsp_client_upload_file(cli, full_local, full_remote, cb, userdata);
         if (fst != 200 && fst != 201) {
             result = fst;
@@ -985,11 +1038,20 @@ int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const 
     fsp_manifest_entry_t *entries = NULL;
     fsp_frame_t resp;
     memset(&resp, 0, sizeof(resp));
+    char clean_remote[FSP_PATH_MAX], clean_local[1024];
 
-    char payload[640];
-    char p_esc[512];
-    fsp_json_escape(remote_dir, p_esc, sizeof(p_esc));
-    snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+    if (trim_trailing_slashes(remote_dir, clean_remote, sizeof(clean_remote)) != 0 ||
+        trim_trailing_slashes(local_dir, clean_local, sizeof(clean_local)) != 0)
+        goto cleanup;
+
+    char payload[1280];
+    char p_esc[1024];
+    if (fsp_json_escape(clean_remote, p_esc, sizeof(p_esc)) >= sizeof(p_esc))
+        goto cleanup;
+    int pn =
+        snprintf(payload, sizeof(payload), "{\"token\":\"%s\",\"path\":\"%s\"}", cli->token, p_esc);
+    if (pn < 0 || (size_t)pn >= sizeof(payload))
+        goto cleanup;
 
     if (send_and_recv(cli, FSP_EV_FOLDER_DOWNLOAD_REQ, payload, &resp) != 0)
         goto cleanup;
@@ -1017,7 +1079,7 @@ int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const 
 
     fsp_frame_free(&resp);
 
-    if (mkdir_p(local_dir) != 0)
+    if (mkdir_p(clean_local) != 0)
         goto cleanup;
 
     /* Tạo thư mục con trước */
@@ -1027,8 +1089,9 @@ int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const 
         if (!is_safe_rel_path(entries[i].rel_path))
             goto cleanup;
         char full_local[1024];
-        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, entries[i].rel_path);
-        if (mkdir_p(full_local) != 0)
+        if (join_clean_path(clean_local, entries[i].rel_path, full_local, sizeof(full_local)) !=
+                0 ||
+            mkdir_p(full_local) != 0)
             goto cleanup;
     }
 
@@ -1038,9 +1101,12 @@ int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const 
             continue;
         if (!is_safe_rel_path(entries[i].rel_path))
             goto cleanup;
-        char full_local[1024], full_remote[1024];
-        snprintf(full_local, sizeof(full_local), "%s/%s", local_dir, entries[i].rel_path);
-        snprintf(full_remote, sizeof(full_remote), "%s/%s", remote_dir, entries[i].rel_path);
+        char full_local[1024], full_remote[FSP_PATH_MAX];
+        if (join_clean_path(clean_local, entries[i].rel_path, full_local, sizeof(full_local)) !=
+                0 ||
+            join_clean_path(clean_remote, entries[i].rel_path, full_remote, sizeof(full_remote)) !=
+                0)
+            goto cleanup;
         int fst = fsp_client_download_file(cli, full_remote, full_local, cb, userdata);
         if (fst != 200) {
             result = fst;
