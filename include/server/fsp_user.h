@@ -66,6 +66,18 @@ int fsp_user_find_by_name(const char *username, fsp_user_t *out_user);
 /** Đổi group_id của user (chỉ Admin actor_id == 1 mới có quyền) */
 int fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id);
 
+/**
+ * Xóa tài khoản theo user_id (dùng để rollback khi chuẩn bị home thất bại).
+ * @return 0 = thành công, -1 = không tồn tại hoặc lỗi lưu CSDL (giữ nguyên dữ liệu)
+ */
+int fsp_user_remove(uint32_t user_id);
+
+/**
+ * Đặt thời gian khóa brute-force theo ms (<= 0 để về mặc định FSP_LOCKOUT_SECONDS * 1000).
+ * Chủ yếu phục vụ kiểm thử tất định không phải ngủ 5 phút.
+ */
+void fsp_user_set_lockout_ms(int64_t lockout_ms);
+
 #ifdef __cplusplus
 }
 #endif

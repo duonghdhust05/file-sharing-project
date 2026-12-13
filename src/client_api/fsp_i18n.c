@@ -48,8 +48,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
         {"Username must be 3-32 characters (letters, digits, or '_').",
          "Tên đăng ký phải dài 3-32 ký tự và chỉ gồm chữ cái, số hoặc '_'."},
     [FSP_MSG_VAL_EMPTY_PASS] = {"Please enter your password.", "Vui lòng nhập mật khẩu."},
-    [FSP_MSG_VAL_BAD_REG_PASS] = {"Password must be 6 to 127 characters long.",
-                                  "Mật khẩu đăng ký phải dài từ 6 đến 127 ký tự."},
+    [FSP_MSG_VAL_BAD_REG_PASS] = {"Password must be 6 to 128 characters long.",
+                                  "Mật khẩu đăng ký phải dài từ 6 đến 128 ký tự."},
     [FSP_MSG_VAL_LONG_PASS] = {"Password exceeds the maximum allowed length.",
                                "Mật khẩu vượt quá độ dài tối đa cho phép."},
 
@@ -406,10 +406,10 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
         }
         if (status == 400) {
             snprintf(out, out_size, "%s",
-                     vi ? "Thông tin đăng ký không hợp lệ (tên 3-32 ký tự chữ/số/_, mật khẩu 6-127 "
+                     vi ? "Thông tin đăng ký không hợp lệ (tên 3-32 ký tự chữ/số/_, mật khẩu 6-128 "
                           "ký tự)."
                         : "Invalid registration details (username: 3-32 alphanumeric/'_' chars; "
-                          "password: 6-127 chars).");
+                          "password: 6-128 chars).");
             return;
         }
         if (status == 500) {

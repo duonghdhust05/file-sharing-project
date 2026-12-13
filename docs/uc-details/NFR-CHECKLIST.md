@@ -149,15 +149,15 @@ Bảng dưới đây ánh xạ các khái niệm kỹ thuật hệ thống phổ
 
 | Trạng thái | Mã Hardening | Chuẩn | Hạng mục & vị trí thực tế phát hiện trên `develop` (`fbe3ceb`) | Module |
 | :---: | :--- | :-: | :--- | :---: |
-| [ ] | **NFR-A5b** | `[B1]` | Kiểm tra lỗi `fprintf()`/`ferror()` và gọi `fsync(fileno(f))` trước `fclose()` + `rename()` trong `save_db_locked()` (`src/server/fsp_user.c:L58-L94`, `src/server/fsp_perm.c:L76-L114`) | M2 |
-| [ ] | **NFR-A5c** | `[B1, B4]` | Sửa nguy cơ cắt cụt buffer tuần tự hóa trong `src/server/fsp_perm.c:L89-L93` (`p_esc[512]` → `>= 1024`, `acl_str[256]` → `>= 512`, thay `strcat()` bằng `snprintf` kiểm tra biên) | M2 |
-| [ ] | **NFR-A5d** | `[B3]` | Bổ sung rollback hoặc thu hồi user nếu `fsp_vfs_prepare_home()` thất bại sau `fsp_user_register()` (`src/server/fsp_auth_handler.c:L41-L43`) và kiểm tra `jf.overflow` (`L108-L112`) | M2 |
-| [ ] | **NFR-C2b** | `[C3]` | Thay hàm không an toàn đa luồng `strtok()` bằng `strtok_r()` trong `decode_acl()` (`src/server/fsp_perm.c:L44,L57`) | M2 |
-| [ ] | **NFR-C2c** | `[C3]` | Bảo vệ mutex an toàn cho `fsp_user_db_destroy()` (`src/server/fsp_user.c:L151`) và `fsp_session_destroy_all()` (`src/server/fsp_session.c:L42`) thông qua hàm nội bộ `*_destroy_locked()` | M2 |
-| [ ] | **NFR-C2d** | `[C3]` | Giới hạn số client đồng thời tối đa (`FSP_MAX_CLIENTS`) trong `src/server/fsp_server.c` chống DoS cạn thread, và tự động dọn (reap) session quá TTL 30 phút trong `src/server/fsp_session.c` | M1 / M2 |
-| [ ] | **NFR-D3b** | `[C4]` | Đặt thêm `SO_SNDTIMEO` bên cạnh `SO_RCVTIMEO` trong `src/server/fsp_server.c:L189` chống treo thread do slow-reader; chuyển bộ đếm TTL/lockout sang `CLOCK_MONOTONIC` (`fsp_session.c`, `fsp_user.c`) | M1 / M2 |
-| [ ] | **NFR-E3b** | `[E3, E4]` | Sửa buffer `char password[128]` → `[129]` trong `src/server/fsp_auth_handler.c:L22,L59` để nhận đủ mật khẩu 128 ký tự đúng `FR-1.1`; dùng `fsp_constant_time_memcmp()` khi so khớp token (`fsp_session.c:L99,L127`) | M2 |
-| [ ] | **NFR-E4b** | `[E3]` | Xả các entry đã hết hạn khóa trong `g_failures[MAX_FAILURES]` (`src/server/fsp_user.c:L241`) để bảng chống brute-force không bị vô hiệu khi đầy 1.000 username | M2 |
+| [x] | **NFR-A5b** | `[B1]` | Kiểm tra lỗi `fprintf()`/`ferror()` và gọi `fsync(fileno(f))` (retry `EINTR`) + `fclose() == 0` trước `rename()` trong `save_db_locked()` (`src/server/fsp_user.c`, `src/server/fsp_perm.c`) | M2 |
+| [x] | **NFR-A5c** | `[B1, B4]` | Sửa nguy cơ cắt cụt buffer tuần tự hóa trong `src/server/fsp_perm.c` (`p_esc[3072]`, `acl_str[512]`, `line[4096]`, thay `strcat()` bằng `snprintf` kiểm tra biên) và `fn_esc[768]` trong `src/server/fsp_user.c` | M2 |
+| [x] | **NFR-A5d** | `[B3]` | Bổ sung rollback `fsp_user_remove()` khi `fsp_vfs_prepare_home()` thất bại sau `fsp_user_register()` (`src/server/fsp_auth_handler.c`) và kiểm tra `jf.overflow` trước khi đổi trạng thái `ctx` | M2 |
+| [x] | **NFR-C2b** | `[C3]` | Thay hàm không an toàn đa luồng `strtok()` bằng `strtok_r()` trong `decode_acl()` (`src/server/fsp_perm.c`) | M2 |
+| [x] | **NFR-C2c** | `[C3]` | Bảo vệ mutex an toàn cho `fsp_user_db_destroy()`, `fsp_perm_db_destroy()`, `fsp_session_destroy_all()` qua `*_destroy_locked()`; truyền lỗi & rollback RAM trong `fsp_perm_grant()`/`revoke()`/`set_recursive()` | M2 |
+| [x] | **NFR-C2d** | `[C3]` | Giới hạn số client đồng thời tối đa (`FSP_MAX_CLIENTS = 64`, `fsp_server_set_max_clients()`) trong `src/server/fsp_server.c`, và chủ động thu hồi (reap) session quá TTL trong `src/server/fsp_session.c` (`fsp_session_reap_expired()`) | M1 / M2 |
+| [x] | **NFR-D3b** | `[C4]` | Đặt thêm `SO_SNDTIMEO` (`fsp_server_set_send_timeout_ms()`) bên cạnh `SO_RCVTIMEO` trong `src/server/fsp_server.c`; chuyển bộ đếm TTL/lockout sang `CLOCK_MONOTONIC` (`fsp_session.c`, `fsp_user.c`) | M1 / M2 |
+| [x] | **NFR-E3b** | `[E3, E4]` | Đồng bộ mật khẩu 6–128 ký tự đúng `FR-1.1` (`password[129]`, `GUI_PASS_MAX=129`, `gui_login.c` max 128, `fsp_i18n.c` `"6-128"`, `fsp_client_api.c` `build_auth_payload()`); so khớp token constant-time `fsp_constant_time_memcmp()` trong `fsp_session.c` | M2 / M4 |
+| [x] | **NFR-E4b** | `[E3]` | Xả các entry hết hạn khóa/quá hạn thử sai (và entry chưa khóa cũ nhất khi đầy) trong `g_failures[MAX_FAILURES]` (`src/server/fsp_user.c`) | M2 |
 | [ ] | **NFR-G5** | `[F3]` | Mở rộng Stress & Concurrency Race Tests (≥ 5 thread tranh chấp đăng ký trùng, upload trùng đích `409`, `rename`/`delete` đụng upload đang chạy `409` busy, bão ngắt kết nối giữa chunk) sạch dưới TSan | All |
 | [ ] | **NFR-G6** | `[F4]` | Mở rộng Deterministic Boundary & Malformed-Input Fuzz Tests (password 5/6/128/129B, path 511/512/1024B, 32 ACL đầy, `payload_len = 0xFFFFFFFF`/`128KB+1`, `\t`/`\n`/`\u0000`, chunk sai thứ tự/trùng) sạch dưới ASan+UBSan | All |
 

@@ -183,7 +183,7 @@ void gui_login_create(fsp_gui_app_t *app) {
     app->entry_pass = gtk_entry_new();
     gtk_entry_set_visibility(GTK_ENTRY(app->entry_pass), FALSE);
     gtk_entry_set_invisible_char(GTK_ENTRY(app->entry_pass), '*');
-    gtk_entry_set_max_length(GTK_ENTRY(app->entry_pass), 127);
+    gtk_entry_set_max_length(GTK_ENTRY(app->entry_pass), 128);
     gtk_widget_set_hexpand(app->entry_pass, TRUE);
 
     gtk_grid_attach(GTK_GRID(grid), app->login_lbl_pass, 0, 3, 1, 1);

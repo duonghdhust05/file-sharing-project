@@ -29,6 +29,13 @@ void fsp_server_set_verbose(fsp_server_t *server, int verbose);
  * 1000). */
 void fsp_server_set_recv_timeout_ms(fsp_server_t *server, int timeout_ms);
 
+/** Đặt ngưỡng SO_SNDTIMEO (ms) cho client mới accept; <= 0 để tắt (mặc định FSP_SOCKET_TIMEOUT_S *
+ * 1000). */
+void fsp_server_set_send_timeout_ms(fsp_server_t *server, int timeout_ms);
+
+/** Đặt giới hạn tối đa client đồng thời (<= 0 để về mặc định FSP_MAX_CLIENTS). */
+void fsp_server_set_max_clients(fsp_server_t *server, int max_clients);
+
 /**
  * Chạy vòng lặp accept trên luồng gọi, chặn cho tới khi fsp_server_request_stop() được gọi.
  * Kiểm tra cờ dừng mỗi 200 ms. Trả về 0 khi dừng bình thường.

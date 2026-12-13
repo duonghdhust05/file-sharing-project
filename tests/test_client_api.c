@@ -1114,6 +1114,101 @@ static int test_tier3_e2e_folder_transfer_and_search_an_binh_chi(void) {
     return 0;
 }
 
+/* @covers: UC01, UC02, FR-1.1, NFR-E3b */
+static int test_tier3_password_128_with_json_escapes(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char saved_cwd[512] = {0};
+    char tmp_dir[] = "/tmp/fsp_cli_pw128_XXXXXX";
+    fsp_server_t *srv = NULL;
+    pthread_t srv_th;
+    int srv_running = 0;
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+
+    if (getcwd(saved_cwd, sizeof(saved_cwd)) == NULL || mkdtemp(tmp_dir) == NULL ||
+        chdir(tmp_dir) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0 ||
+        fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
+        fsp_perm_db_init("storage/permissions.json") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    srv = fsp_server_create(0, 8);
+    if (!srv) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_server_set_verbose(srv, 0);
+    if (pthread_create(&srv_th, NULL, run_real_server, srv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv_running = 1;
+
+    if (fsp_client_connect(&cli, "127.0.0.1", fsp_server_port(srv)) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Mật khẩu đúng 128 ký tự có chứa " và \ (sau JSON-escape dài > 200B, vượt xa p_esc[64] cũ) */
+    char pw128[129];
+    for (int i = 0; i < 126; i += 2) {
+        pw128[i] = '"';
+        pw128[i + 1] = '\\';
+    }
+    pw128[126] = 'X';
+    pw128[127] = '9';
+    pw128[128] = '\0';
+
+    char pw128_bad[129];
+    memcpy(pw128_bad, pw128, sizeof(pw128));
+    pw128_bad[127] = '8';
+
+    if (fsp_client_register(&cli, "pw128_cli", pw128) != FSP_STATUS_CREATED) {
+        fprintf(stderr, "[FAIL] fsp_client_register 128B escaped password\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_login(&cli, "pw128_cli", pw128_bad) != FSP_STATUS_UNAUTHORIZED) {
+        fprintf(stderr, "[FAIL] mutated 128th char must return 401\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_login(&cli, "pw128_cli", pw128) != FSP_STATUS_OK || !cli.is_logged_in) {
+        fprintf(stderr, "[FAIL] exact 128B escaped password login must return 200\n");
+        rc = 1;
+        goto cleanup;
+    }
+    (void)fsp_client_logout(&cli);
+
+cleanup:
+    fsp_client_disconnect(&cli);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_running)
+            pthread_join(srv_th, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (saved_cwd[0] != '\0' && chdir(saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -1125,6 +1220,7 @@ int main(void) {
     RUN_TEST(test_tier3_loopback_auth_and_perm_real_server, passed);
     RUN_TEST(test_tier3_perm_share_list_and_probe3, passed);
     RUN_TEST(test_tier3_e2e_folder_transfer_and_search_an_binh_chi, passed);
+    RUN_TEST(test_tier3_password_128_with_json_escapes, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;

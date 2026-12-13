@@ -155,8 +155,8 @@ static int restore_meta(const fsp_path_meta_t* meta) {
         if (fsp_perm_grant(meta->owner_id, meta->path, meta->acl[i].user_id, meta->acl[i].mask) !=
             FSP_STATUS_OK)
             return -1;
-    /* grant() in the current M2 API does not expose its save result; this final
-     * checked save persists the complete restored metadata, including ACLs. */
+    /* All grant() mutations propagate persistence errors directly; confirm final
+     * perm_bits match meta before returning success. */
     return fsp_perm_chmod(meta->owner_id, meta->path, meta->perm_bits) == FSP_STATUS_OK ? 0 : -1;
 }
 
