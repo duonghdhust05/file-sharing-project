@@ -612,7 +612,8 @@ fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, ch
         out_realpath[0] = '\0';
     if (cwd == NULL || input == NULL || out_vpath == NULL || out_realpath == NULL ||
         vpath_size == 0 || realpath_size == 0 || cwd[0] != '/' || input[0] == '\0' ||
-        strnlen(cwd, FSP_PATH_MAX) == FSP_PATH_MAX || strnlen(input, FSP_PATH_MAX) == FSP_PATH_MAX)
+        strnlen(cwd, FSP_PATH_MAX) == FSP_PATH_MAX ||
+        strnlen(input, FSP_PATH_MAX) == FSP_PATH_MAX || !safe_text(cwd) || !safe_text(input))
         return FSP_STATUS_BAD_REQUEST;
 
     status = normalize(cwd, vpath);

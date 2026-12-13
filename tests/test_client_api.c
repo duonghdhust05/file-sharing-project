@@ -1209,18 +1209,480 @@ cleanup:
     return 0;
 }
 
+/* @covers: UC04, UC10, UC11, UC12, NFR-G6 */
+static int test_tier1_tsv_parser_rejects_oversized_columns(void) {
+    char long_name[260], long_owner[70], long_path[520];
+    char line[1024];
+    size_t count = 0;
+
+    /* 1. DIR_LIST: name >= 256 hoặc owner >= 64 -> phải trả -1 fail-closed */
+    memset(long_name, 'a', 256);
+    long_name[256] = '\0';
+    snprintf(line, sizeof(line), "%s\tf\t10\t1700000000\talice\t0644\t0\n", long_name);
+    fsp_dir_entry_t dir_out[2];
+    CHECK(fsp_client_parse_dir_list_tsv(line, dir_out, 2, &count) == -1,
+          "DIR_LIST rejects 256-char name instead of truncating");
+
+    memset(long_owner, 'u', 64);
+    long_owner[64] = '\0';
+    snprintf(line, sizeof(line), "ok.txt\tf\t10\t1700000000\t%s\t0644\t0\n", long_owner);
+    CHECK(fsp_client_parse_dir_list_tsv(line, dir_out, 2, &count) == -1,
+          "DIR_LIST rejects 64-char owner instead of truncating");
+
+    /* Biên hợp lệ: name = 255, owner = 63 -> thành công và giữ nguyên từng byte */
+    long_name[255] = '\0';
+    long_owner[63] = '\0';
+    snprintf(line, sizeof(line), "%s\tf\t10\t1700000000\t%s\t0644\t2\n", long_name, long_owner);
+    CHECK(fsp_client_parse_dir_list_tsv(line, dir_out, 2, &count) == 0 && count == 1 &&
+              strcmp(dir_out[0].name, long_name) == 0 && strcmp(dir_out[0].owner, long_owner) == 0,
+          "DIR_LIST accepts exact 255-char name and 63-char owner");
+
+    /* 2. SEARCH_QUERY: path >= 512 hoặc owner >= 64 -> phải trả -1 */
+    memset(long_path, 'p', 512);
+    long_path[0] = '/';
+    long_path[512] = '\0';
+    snprintf(line, sizeof(line), "%s\t42\talice\n", long_path);
+    fsp_search_entry_t search_out[2];
+    CHECK(fsp_client_parse_search_tsv(line, search_out, 2, &count) == -1,
+          "SEARCH_QUERY rejects 512-char path instead of truncating");
+
+    memset(long_owner, 'o', 64);
+    long_owner[64] = '\0';
+    snprintf(line, sizeof(line), "/home/alice/ok.txt\t42\t%s\n", long_owner);
+    CHECK(fsp_client_parse_search_tsv(line, search_out, 2, &count) == -1,
+          "SEARCH_QUERY rejects 64-char owner instead of truncating");
+
+    long_path[511] = '\0';
+    long_owner[63] = '\0';
+    snprintf(line, sizeof(line), "%s\t42\t%s\n", long_path, long_owner);
+    CHECK(fsp_client_parse_search_tsv(line, search_out, 2, &count) == 0 && count == 1 &&
+              strcmp(search_out[0].path, long_path) == 0 &&
+              strcmp(search_out[0].owner, long_owner) == 0,
+          "SEARCH_QUERY accepts exact 511-char path and 63-char owner");
+
+    /* 3. MANIFEST: rel_path >= 512 -> phải trả -1 */
+    memset(long_path, 'm', 512);
+    long_path[512] = '\0';
+    snprintf(line, sizeof(line), "f\t%s\t9\n", long_path);
+    fsp_manifest_entry_t man_out[2];
+    CHECK(fsp_client_parse_manifest_tsv(line, man_out, 2, &count) == -1,
+          "MANIFEST rejects 512-char rel_path instead of truncating");
+
+    long_path[511] = '\0';
+    snprintf(line, sizeof(line), "f\t%s\t9\n", long_path);
+    CHECK(fsp_client_parse_manifest_tsv(line, man_out, 2, &count) == 0 && count == 1 &&
+              strcmp(man_out[0].rel_path, long_path) == 0,
+          "MANIFEST accepts exact 511-char rel_path");
+    return 0;
+}
+
+typedef struct {
+    int fd;
+    int wire_ok;
+} trailing_slash_peer_t;
+
+static void *peer_trailing_slash_server(void *arg) {
+    trailing_slash_peer_t *p = (trailing_slash_peer_t *)arg;
+    int fd = p->fd;
+    p->wire_ok = 1;
+    fsp_frame_t req;
+    char path[512];
+
+    /* 1. FOLDER_UPLOAD_REQ: path phải bỏ dấu '/' cuối */
+    if (fsp_recv_frame(fd, &req) != 0 || strcmp(req.event, FSP_EV_FOLDER_UPLOAD_REQ) != 0) {
+        p->wire_ok = 0;
+        return NULL;
+    }
+    if (fsp_json_get_str((const char *)req.payload, "path", path, sizeof(path)) != 0 ||
+        strcmp(path, "/home/an_user/BaoCao") != 0) {
+        p->wire_ok = 0;
+    }
+    fsp_frame_free(&req);
+    fsp_send_response(fd, FSP_EV_FOLDER_UPLOAD_REQ, FSP_STATUS_CREATED, "\"dirs\":1", NULL);
+
+    /* 2. FILE_UPLOAD_REQ: path tuyệt đối KHÔNG chứa "//" */
+    if (fsp_recv_frame(fd, &req) != 0 || strcmp(req.event, FSP_EV_FILE_UPLOAD_REQ) != 0) {
+        p->wire_ok = 0;
+        return NULL;
+    }
+    if (fsp_json_get_str((const char *)req.payload, "path", path, sizeof(path)) != 0 ||
+        strcmp(path, "/home/an_user/BaoCao/sub/item.txt") != 0) {
+        p->wire_ok = 0;
+    }
+    fsp_frame_free(&req);
+    fsp_send_response(fd, FSP_EV_FILE_UPLOAD_REQ, FSP_STATUS_OK,
+                      "\"transfer_id\":\"tx-ts1\",\"chunk_size\":65536,\"total_chunks\":1", NULL);
+    fsp_frame_t cf, fin;
+    if (fsp_recv_frame(fd, &cf) == 0)
+        fsp_frame_free(&cf);
+    if (fsp_recv_frame(fd, &fin) == 0) {
+        fsp_send_response(fd, fin.event, FSP_STATUS_CREATED, NULL, NULL);
+        fsp_frame_free(&fin);
+    }
+
+    /* 3. FOLDER_DOWNLOAD_REQ: path bỏ chuỗi "///"" cuối */
+    if (fsp_recv_frame(fd, &req) != 0 || strcmp(req.event, FSP_EV_FOLDER_DOWNLOAD_REQ) != 0) {
+        p->wire_ok = 0;
+        return NULL;
+    }
+    if (fsp_json_get_str((const char *)req.payload, "path", path, sizeof(path)) != 0 ||
+        strcmp(path, "/home/an_user/BaoCao") != 0) {
+        p->wire_ok = 0;
+    }
+    fsp_frame_free(&req);
+    fsp_send_response(fd, FSP_EV_FOLDER_DOWNLOAD_REQ, FSP_STATUS_OK, "\"count\":2,\"skipped\":0",
+                      "d\tsub\nf\tsub/item.txt\t4\n");
+
+    /* 4. FILE_DOWNLOAD_REQ: path tuyệt đối KHÔNG chứa "//" */
+    if (fsp_recv_frame(fd, &req) != 0 || strcmp(req.event, FSP_EV_FILE_DOWNLOAD_REQ) != 0) {
+        p->wire_ok = 0;
+        return NULL;
+    }
+    if (fsp_json_get_str((const char *)req.payload, "path", path, sizeof(path)) != 0 ||
+        strcmp(path, "/home/an_user/BaoCao/sub/item.txt") != 0) {
+        p->wire_ok = 0;
+    }
+    fsp_frame_free(&req);
+    fsp_send_response(fd, FSP_EV_FILE_DOWNLOAD_REQ, FSP_STATUS_OK,
+                      "\"transfer_id\":\"tx-ts2\",\"size\":4,\"total_chunks\":1", NULL);
+    uint8_t buf[FSP_CHUNK_HEADER_SIZE + 4];
+    memset(buf, 0, sizeof(buf));
+    snprintf((char *)buf, FSP_UUID_MAX_LEN, "tx-ts2");
+    be64_write(buf + 64, 0);
+    be64_write(buf + 72, 1);
+    be32_write(buf + 80, 4);
+    memcpy(buf + FSP_CHUNK_HEADER_SIZE, "DATA", 4);
+    be32_write(buf + 84, fsp_crc32("DATA", 4));
+    fsp_send_frame(fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", buf, sizeof(buf));
+    return NULL;
+}
+
+/* @covers: UC10, UC11, FR-3.5, NFR-G6 */
+static int test_tier2_folder_trailing_slash_wire_and_e2e(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char saved_cwd[512] = {0};
+    char tmp_dir[] = "/tmp/fsp_cli_tslash_XXXXXX";
+    int sv[2] = {-1, -1};
+    pthread_t peer_th;
+    int peer_running = 0;
+    fsp_server_t *srv = NULL;
+    pthread_t srv_th;
+    int srv_running = 0;
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+
+    if (getcwd(saved_cwd, sizeof(saved_cwd)) == NULL || mkdtemp(tmp_dir) == NULL) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    char up_dir[1024], up_sub[1024], up_file[1024], up_dir_slash[1024];
+    char dl_dir[1024], dl_dir_slash[1024], dl_file[1024];
+    snprintf(up_dir, sizeof(up_dir), "%s/up", tmp_dir);
+    snprintf(up_sub, sizeof(up_sub), "%s/up/sub", tmp_dir);
+    snprintf(up_file, sizeof(up_file), "%s/up/sub/item.txt", tmp_dir);
+    snprintf(up_dir_slash, sizeof(up_dir_slash), "%s/up/", tmp_dir);
+    snprintf(dl_dir, sizeof(dl_dir), "%s/dl", tmp_dir);
+    snprintf(dl_dir_slash, sizeof(dl_dir_slash), "%s/dl///", tmp_dir);
+    snprintf(dl_file, sizeof(dl_file), "%s/dl/sub/item.txt", tmp_dir);
+
+    if (mkdir(up_dir, 0755) != 0 || mkdir(up_sub, 0755) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    FILE *fp = fopen(up_file, "wb");
+    if (!fp || fwrite("DATA", 1, 4, fp) != 4 || fclose(fp) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Phần A: Kiểm tra trực tiếp chuỗi đường dẫn trên dây (zero "//") */
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    trailing_slash_peer_t peer = {sv[1], 0};
+    if (pthread_create(&peer_th, NULL, peer_trailing_slash_server, &peer) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    peer_running = 1;
+
+    cli.fd = sv[0];
+    sv[0] = -1;
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-ts");
+
+    int st = fsp_client_upload_folder(&cli, up_dir_slash, "/home/an_user/BaoCao/", NULL, NULL);
+    size_t skipped = 99;
+    int dst = fsp_client_download_folder(&cli, "/home/an_user/BaoCao///", dl_dir_slash, NULL, NULL,
+                                         &skipped);
+    fsp_client_disconnect(&cli);
+    pthread_join(peer_th, NULL);
+    peer_running = 0;
+    close(sv[1]);
+    sv[1] = -1;
+
+    if ((st != 200 && st != 201) || dst != 200 || skipped != 0 || !peer.wire_ok) {
+        fprintf(stderr,
+                "[FAIL] trailing slash wire paths normalized cleanly (st=%d dst=%d wire_ok=%d)\n",
+                st, dst, peer.wire_ok);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Phần B: Round-trip thật trên loopback server M1+M2+M3 với dấu '/' cuối */
+    if (chdir(tmp_dir) != 0 || mkdir("storage", 0700) != 0 ||
+        mkdir("storage/server_root", 0755) != 0 || fsp_user_db_init("storage/users.json") != 0 ||
+        fsp_session_init() != 0 || fsp_perm_db_init("storage/permissions.json") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    if (fsp_vfs_register_handlers() != 0 || fsp_transfer_register_handlers() != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv = fsp_server_create(0, 8);
+    if (!srv) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_server_set_verbose(srv, 0);
+    if (pthread_create(&srv_th, NULL, run_real_server, srv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv_running = 1;
+
+    fsp_client_init(&cli);
+    if (fsp_client_connect(&cli, "127.0.0.1", fsp_server_port(srv)) != 0 ||
+        fsp_client_register(&cli, "an_user", "secret123") != FSP_STATUS_CREATED ||
+        fsp_client_login(&cli, "an_user", "secret123") != FSP_STATUS_OK) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    char dl2_dir_slash[1024], dl2_file[1024];
+    snprintf(dl2_dir_slash, sizeof(dl2_dir_slash), "%s/dl_e2e/", tmp_dir);
+    snprintf(dl2_file, sizeof(dl2_file), "%s/dl_e2e/sub/item.txt", tmp_dir);
+    st = fsp_client_upload_folder(&cli, up_dir_slash, "/home/an_user/BaoCao/", NULL, NULL);
+    dst = fsp_client_download_folder(&cli, "/home/an_user/BaoCao///", dl2_dir_slash, NULL, NULL,
+                                     &skipped);
+    if ((st != 200 && st != 201) || dst != 200 || skipped != 0) {
+        fprintf(stderr, "[FAIL] E2E trailing slash folder roundtrip failed (st=%d dst=%d)\n", st,
+                dst);
+        rc = 1;
+        goto cleanup;
+    }
+    char verify[16] = {0};
+    fp = fopen(dl2_file, "rb");
+    if (!fp || fread(verify, 1, 4, fp) != 4 || fclose(fp) != 0 || strcmp(verify, "DATA") != 0) {
+        fprintf(stderr, "[FAIL] E2E downloaded content mismatch\n");
+        rc = 1;
+        goto cleanup;
+    }
+    (void)fsp_client_logout(&cli);
+
+cleanup:
+    fsp_client_disconnect(&cli);
+    if (peer_running)
+        pthread_join(peer_th, NULL);
+    if (sv[0] >= 0)
+        close(sv[0]);
+    if (sv[1] >= 0)
+        close(sv[1]);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_running)
+            pthread_join(srv_th, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (saved_cwd[0] != '\0' && chdir(saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
+/* @covers: UC12, FR-4.1, NFR-B2, NFR-G6 */
+static int test_tier3_search_100_long_paths_and_32_char_owner(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char saved_cwd[512] = {0};
+    char tmp_dir[] = "/tmp/fsp_cli_srch100_XXXXXX";
+    fsp_server_t *srv = NULL;
+    pthread_t srv_th;
+    int srv_running = 0;
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    fsp_search_entry_t *results = NULL;
+
+    if (getcwd(saved_cwd, sizeof(saved_cwd)) == NULL || mkdtemp(tmp_dir) == NULL ||
+        chdir(tmp_dir) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0 ||
+        fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
+        fsp_perm_db_init("storage/permissions.json") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tạo user có đúng 32 ký tự (biên tối đa FR-1.1) */
+    const char *owner32 = "owner_with_exactly_32_characters";
+    uint32_t owner_id = 0;
+    char home_path[FSP_PATH_MAX];
+    if (strlen(owner32) != 32u ||
+        fsp_user_register(owner32, "secret123", NULL, &owner_id) != (int)FSP_STATUS_CREATED ||
+        fsp_vfs_prepare_home(owner_id, home_path) != FSP_STATUS_OK) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tạo cây thư mục sâu để mỗi đường dẫn ảo ~490B (< 512B) cho 105 tệp khớp */
+    char vdir[FSP_PATH_MAX];
+    char ddir[1024];
+    snprintf(vdir, sizeof(vdir), "%s", home_path);
+    snprintf(ddir, sizeof(ddir), "storage/server_root%s", home_path);
+    char seg[81];
+    memset(seg, 'd', 80);
+    seg[80] = '\0';
+    for (int depth = 0; depth < 5; ++depth) {
+        size_t vl = strlen(vdir);
+        size_t dl = strlen(ddir);
+        snprintf(vdir + vl, sizeof(vdir) - vl, "/%s", seg);
+        snprintf(ddir + dl, sizeof(ddir) - dl, "/%s", seg);
+        if (mkdir(ddir, 0755) != 0 || fsp_perm_register(vdir, owner_id, FSP_DEFAULT_DIR_PERM,
+                                                        FSP_LEVEL_PRIVATE) != FSP_STATUS_CREATED) {
+            rc = 1;
+            goto cleanup;
+        }
+    }
+
+    /* Tổng độ dài vdir ~ 38 + 5*81 = 443B; thêm tên file 47B -> ~491B mỗi kết quả */
+    for (int i = 0; i < 105; ++i) {
+        char vfile[640], dfile[1280];
+        int vn = snprintf(vfile, sizeof(vfile), "%s/report_long_boundary_name_%03d_match_item.txt",
+                          vdir, i);
+        int dn = snprintf(dfile, sizeof(dfile), "%s/report_long_boundary_name_%03d_match_item.txt",
+                          ddir, i);
+        if (vn < 0 || vn >= FSP_PATH_MAX || dn < 0 || (size_t)dn >= sizeof(dfile)) {
+            rc = 1;
+            goto cleanup;
+        }
+        FILE *fp = fopen(dfile, "wb");
+        if (!fp || fwrite("OK", 1, 2, fp) != 2 || fclose(fp) != 0 ||
+            fsp_perm_register(vfile, owner_id, FSP_DEFAULT_FILE_PERM, FSP_LEVEL_PRIVATE) !=
+                FSP_STATUS_CREATED) {
+            rc = 1;
+            goto cleanup;
+        }
+    }
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    if (fsp_vfs_register_handlers() != 0 || fsp_transfer_register_handlers() != 0 ||
+        fsp_search_register_handlers() != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv = fsp_server_create(0, 8);
+    if (!srv) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_server_set_verbose(srv, 0);
+    if (pthread_create(&srv_th, NULL, run_real_server, srv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv_running = 1;
+
+    if (fsp_client_connect(&cli, "127.0.0.1", fsp_server_port(srv)) != 0 ||
+        fsp_client_login(&cli, owner32, "secret123") != FSP_STATUS_OK) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    results = (fsp_search_entry_t *)calloc(100, sizeof(*results));
+    if (!results) {
+        rc = 1;
+        goto cleanup;
+    }
+    size_t count = 0;
+    int st = fsp_client_search(&cli, "match_item", "txt", results, 100, &count);
+    if (st != FSP_STATUS_OK || count != 100u) {
+        fprintf(stderr, "[FAIL] SEARCH_QUERY 100 near-500B results expected 200/100 (got %d/%zu)\n",
+                st, count);
+        rc = 1;
+        goto cleanup;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (strlen(results[i].path) < 485u || strcmp(results[i].owner, owner32) != 0 ||
+            results[i].size != 2u) {
+            fprintf(stderr, "[FAIL] search entry #%zu corrupted or truncated\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+    }
+
+    /* Tải trực tiếp kết quả đầu tiên với đường dẫn ~490B để xác nhận tính nhất quán */
+    char dl_path[1024];
+    snprintf(dl_path, sizeof(dl_path), "%s/downloaded_long.txt", tmp_dir);
+    if (fsp_client_download_file(&cli, results[0].path, dl_path, NULL, NULL) != FSP_STATUS_OK) {
+        fprintf(stderr, "[FAIL] download near-500B search result failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    (void)fsp_client_logout(&cli);
+
+cleanup:
+    free(results);
+    fsp_client_disconnect(&cli);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_running)
+            pthread_join(srv_th, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (saved_cwd[0] != '\0' && chdir(saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
 
     RUN_TEST(test_tier1_chunk_header_and_tsv_parsers, passed);
+    RUN_TEST(test_tier1_tsv_parser_rejects_oversized_columns, passed);
     RUN_TEST(test_tier2_list_rename_search_wire, passed);
     RUN_TEST(test_tier2_upload_download_multi_chunk_and_probe4, passed);
     RUN_TEST(test_tier2_folder_upload_and_download, passed);
+    RUN_TEST(test_tier2_folder_trailing_slash_wire_and_e2e, passed);
     RUN_TEST(test_tier3_loopback_auth_and_perm_real_server, passed);
     RUN_TEST(test_tier3_perm_share_list_and_probe3, passed);
     RUN_TEST(test_tier3_e2e_folder_transfer_and_search_an_binh_chi, passed);
     RUN_TEST(test_tier3_password_128_with_json_escapes, passed);
+    RUN_TEST(test_tier3_search_100_long_paths_and_32_char_owner, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;

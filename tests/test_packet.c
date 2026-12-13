@@ -316,6 +316,75 @@ static int test_response_helpers(void) {
     return 0;
 }
 
+/* @covers: NFR-A4, NFR-B2, NFR-G1, NFR-G6 */
+static int test_nfr_g6_header_boundary_fuzz(void) {
+    int fds_before = fsp_test_count_open_fds();
+    uint8_t good[128];
+    int n = pack(FSP_MSG_EVENT_REQ, "FUZZ", "{\"k\":\"v\"}", good, sizeof(good));
+    CHECK(n > (int)FSP_HEADER_SIZE, "pack reference frame");
+
+    /* 1. Mọi độ dài header cắt cụt 1..41 byte -> parse trả 0/used=0, recv trả -1 trên EOF */
+    fsp_frame_t f[2];
+    for (size_t cut = 1; cut < FSP_HEADER_SIZE; ++cut) {
+        size_t used = 77;
+        CHECK(fsp_parse_frames(good, cut, f, 2, &used) == 0 && used == 0,
+              "truncated header < 42B waits without UB");
+    }
+    size_t eof_cuts[] = {1u, 2u, 6u, 38u, 41u};
+    for (size_t i = 0; i < sizeof(eof_cuts) / sizeof(eof_cuts[0]); ++i) {
+        int sv[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair eof cut");
+        CHECK(send_exact(sv[0], good, eof_cuts[i]) == 0, "send truncated header");
+        close(sv[0]);
+        fsp_frame_t rf;
+        CHECK(fsp_recv_frame(sv[1], &rf) == -1 && rf.payload == NULL,
+              "EOF mid-header fails closed with NULL payload");
+        close(sv[1]);
+    }
+
+    /* 2. Toàn bộ giá trị type không hợp lệ: 0, 8, 9, 0xFF */
+    uint8_t bad_types[] = {0x00u, 0x08u, 0x09u, 0xFFu};
+    uint8_t bad[128];
+    for (size_t i = 0; i < sizeof(bad_types); ++i) {
+        size_t used = 99;
+        memcpy(bad, good, (size_t)n);
+        bad[1] = bad_types[i];
+        CHECK(fsp_parse_frames(bad, (size_t)n, f, 2, &used) == -1 && used == 0,
+              "invalid msg type rejected");
+    }
+
+    /* 3. Biên payload_len = FSP_BUFFER_SIZE + 1 và 0xFFFFFFFF */
+    uint32_t bad_lens[] = {FSP_BUFFER_SIZE + 1u, 0xFFFFFFFFu};
+    for (size_t i = 0; i < sizeof(bad_lens) / sizeof(bad_lens[0]); ++i) {
+        size_t used = 99;
+        memcpy(bad, good, (size_t)n);
+        uint32_t be = htonl(bad_lens[i]);
+        memcpy(bad + 2, &be, 4);
+        CHECK(fsp_parse_frames(bad, (size_t)n, f, 2, &used) == -1 && used == 0,
+              "oversized payload_len rejected in parse");
+        int sv[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair oversized len");
+        CHECK(send_exact(sv[0], bad, FSP_HEADER_SIZE) == 0, "send oversized header");
+        close(sv[0]);
+        fsp_frame_t rf;
+        CHECK(fsp_recv_frame(sv[1], &rf) == -1 && rf.payload == NULL,
+              "oversized payload_len rejected before malloc on socket");
+        close(sv[1]);
+    }
+
+    /* 4. event[32] không có '\0' ở cả 32 byte */
+    {
+        size_t used = 99;
+        memcpy(bad, good, (size_t)n);
+        memset(bad + 6, 'X', FSP_EVENT_NAME_MAX_LEN);
+        CHECK(fsp_parse_frames(bad, (size_t)n, f, 2, &used) == -1 && used == 0,
+              "non-NUL 32B event rejected");
+    }
+
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     printf("=== PROBE 1: FRAMING 42-BYTE / STICKY PACKETS (C11) ===\n");
@@ -327,6 +396,7 @@ int main(void) {
     RUN_TEST(test_recv_frame_in_three_pieces, passed);
     RUN_TEST(test_recv_rejects_bad_frame_on_socket, passed);
     RUN_TEST(test_response_helpers, passed);
+    RUN_TEST(test_nfr_g6_header_boundary_fuzz, passed);
     printf("ALL PACKET TESTS PASSED (%d/%d)\n", passed, passed);
     return 0;
 }
