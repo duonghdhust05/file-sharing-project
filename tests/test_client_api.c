@@ -24,9 +24,12 @@
 #include "server/fsp_auth_handler.h"
 #include "server/fsp_dispatcher.h"
 #include "server/fsp_perm.h"
+#include "server/fsp_search.h"
 #include "server/fsp_server.h"
 #include "server/fsp_session.h"
+#include "server/fsp_transfer.h"
 #include "server/fsp_user.h"
+#include "server/fsp_vfs.h"
 #include "test_util.h"
 
 static uint64_t be64_read(const uint8_t *p) {
@@ -796,6 +799,321 @@ static int test_tier3_perm_share_list_and_probe3(void) {
     return 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * Layer 3 E2E (M1 + M2 + M3 + M4): SRS §3.4 An-Binh-Chi, 3-level 20-file tree
+ * @covers: UC10, UC11, UC12, UC09, UC13, FR-4.1, FR-4.2, FR-4.3, FR-4.4,
+ *          FR-5.1, FR-5.2, FR-5.3, FR-5.4, FR-6.1, FR-6.2, NFR-A1, NFR-A3,
+ *          NFR-E1, NFR-E2, NFR-G1
+ * ------------------------------------------------------------------------- */
+static void rm_rf_dir(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return;
+    if (!S_ISDIR(st.st_mode)) {
+        unlink(path);
+        return;
+    }
+    DIR *d = opendir(path);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+                continue;
+            char child[1024];
+            snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
+            rm_rf_dir(child);
+        }
+        closedir(d);
+    }
+    rmdir(path);
+}
+
+static int write_file_bytes(const char *path, const char *data, size_t len) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp)
+        return -1;
+    if (len > 0 && fwrite(data, 1, len, fp) != len) {
+        fclose(fp);
+        return -1;
+    }
+    return fclose(fp) == 0 ? 0 : -1;
+}
+
+static int files_equal(const char *path_a, const char *path_b) {
+    FILE *fa = fopen(path_a, "rb");
+    FILE *fb = fopen(path_b, "rb");
+    if (!fa || !fb) {
+        if (fa)
+            fclose(fa);
+        if (fb)
+            fclose(fb);
+        return 0;
+    }
+    uint8_t ba[1024], bb[1024];
+    int eq = 1;
+    for (;;) {
+        size_t na = fread(ba, 1, sizeof(ba), fa);
+        size_t nb = fread(bb, 1, sizeof(bb), fb);
+        if (na != nb || (na > 0 && memcmp(ba, bb, na) != 0)) {
+            eq = 0;
+            break;
+        }
+        if (na == 0)
+            break;
+    }
+    fclose(fa);
+    fclose(fb);
+    return eq;
+}
+
+typedef struct {
+    char tmp_dir[64];
+    char saved_cwd[1024];
+    fsp_server_t *srv;
+    pthread_t srv_th;
+    int srv_running;
+    fsp_client_t cli_an;
+    fsp_client_t cli_binh;
+    fsp_client_t cli_chi;
+} e2e_w1_ctx_t;
+
+static int run_e2e_an_binh_chi_body(e2e_w1_ctx_t *e) {
+    CHECK(mkdir("storage", 0755) == 0 && mkdir(FSP_DEFAULT_SERVER_STORAGE, 0755) == 0,
+          "tao storage/server_root trong sandbox");
+    CHECK(fsp_user_db_init("storage/users.json") == 0, "init users.json");
+    CHECK(fsp_session_init() == 0, "init session");
+    CHECK(fsp_perm_db_init("storage/permissions.json") == 0, "init permissions.json");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    CHECK(fsp_vfs_register_handlers() == 0, "register VFS handlers");
+    CHECK(fsp_transfer_register_handlers() == 0, "register Transfer/Folder handlers");
+    CHECK(fsp_search_register_handlers() == 0, "register Search handler");
+
+    e->srv = fsp_server_create(0, 16);
+    CHECK(e->srv != NULL, "tao server loopback E2E");
+    fsp_server_set_verbose(e->srv, 0);
+    uint16_t port = fsp_server_port(e->srv);
+    CHECK(pthread_create(&e->srv_th, NULL, run_real_server, e->srv) == 0, "start server thread");
+    e->srv_running = 1;
+
+    /* Pre-seed admin (id=1) so an/binh/chi are genuine non-admin users (id >= 2) */
+    uint32_t admin_id = 0;
+    CHECK(fsp_user_register("admin_seed", "pass1234", NULL, &admin_id) == FSP_STATUS_CREATED &&
+              admin_id == FSP_ADMIN_USER_ID,
+          "seed admin id=1");
+
+    CHECK(fsp_client_connect(&e->cli_an, "127.0.0.1", port) == 0, "connect an");
+    CHECK(fsp_client_connect(&e->cli_binh, "127.0.0.1", port) == 0, "connect binh");
+    CHECK(fsp_client_connect(&e->cli_chi, "127.0.0.1", port) == 0, "connect chi");
+
+    CHECK(fsp_client_register(&e->cli_an, "an_user", "pass1234") == FSP_STATUS_CREATED,
+          "reg an_user");
+    CHECK(fsp_client_register(&e->cli_binh, "binh", "pass1234") == FSP_STATUS_CREATED, "reg binh");
+    CHECK(fsp_client_register(&e->cli_chi, "chi", "pass1234") == FSP_STATUS_CREATED, "reg chi");
+
+    CHECK(fsp_client_login(&e->cli_an, "an_user", "pass1234") == FSP_STATUS_OK, "login an_user");
+    CHECK(fsp_client_login(&e->cli_binh, "binh", "pass1234") == FSP_STATUS_OK, "login binh");
+    CHECK(fsp_client_login(&e->cli_chi, "chi", "pass1234") == FSP_STATUS_OK, "login chi");
+
+    /* Build 3-level, 20-file source tree + 1 symlink (must be skipped) + 1 empty folder */
+    char src_root[256], src_l1[280], src_l2[300], src_empty[256], dl_binh[256], dl_chi[256];
+    snprintf(src_root, sizeof(src_root), "%s/src_baocao", e->tmp_dir);
+    snprintf(src_l1, sizeof(src_l1), "%s/level1", src_root);
+    snprintf(src_l2, sizeof(src_l2), "%s/level2", src_l1);
+    snprintf(src_empty, sizeof(src_empty), "%s/src_empty", e->tmp_dir);
+    snprintf(dl_binh, sizeof(dl_binh), "%s/dl_binh", e->tmp_dir);
+    snprintf(dl_chi, sizeof(dl_chi), "%s/dl_chi", e->tmp_dir);
+
+    CHECK(mkdir(src_root, 0755) == 0 && mkdir(src_l1, 0755) == 0 && mkdir(src_l2, 0755) == 0 &&
+              mkdir(src_empty, 0755) == 0,
+          "tao cay 3 cap + thu muc rong");
+
+    const char *rel_files[20] = {"baocao_01.pdf",
+                                 "baocao_02.pdf",
+                                 "baocao_03.pdf",
+                                 "note_01.txt",
+                                 "note_02.txt",
+                                 "note_03.txt",
+                                 "level1/baocao_04.pdf",
+                                 "level1/baocao_05.pdf",
+                                 "level1/baocao_06.pdf",
+                                 "level1/baocao_secret.pdf",
+                                 "level1/note_04.txt",
+                                 "level1/note_05.txt",
+                                 "level1/note_06.txt",
+                                 "level1/level2/baocao_07.pdf",
+                                 "level1/level2/baocao_08.pdf",
+                                 "level1/level2/baocao_09.pdf",
+                                 "level1/level2/note_07.txt",
+                                 "level1/level2/note_08.txt",
+                                 "level1/level2/note_09.txt",
+                                 "level1/level2/empty_note.txt"};
+
+    for (size_t i = 0; i < 20; ++i) {
+        char fp[512], body[128];
+        snprintf(fp, sizeof(fp), "%s/%s", src_root, rel_files[i]);
+        if (i == 19) {
+            CHECK(write_file_bytes(fp, "", 0) == 0, "ghi file 0-byte");
+        } else {
+            int n = snprintf(body, sizeof(body), "FSP-E2E-FILE-%zu-%s-CONTENT\n", i, rel_files[i]);
+            CHECK(n > 0 && write_file_bytes(fp, body, (size_t)n) == 0, "ghi file fixture");
+        }
+    }
+    char sym_path[512];
+    snprintf(sym_path, sizeof(sym_path), "%s/escape_link.pdf", src_root);
+    CHECK(symlink("/etc/passwd", sym_path) == 0, "tao symlink de test bo qua");
+
+    /* UC10: An uploads 3-level 20-file folder */
+    int st = fsp_client_upload_folder(&e->cli_an, src_root, "/home/an_user/BaoCao", NULL, NULL);
+    CHECK(st == FSP_STATUS_CREATED || st == FSP_STATUS_OK, "UC10 upload cay 3 cap 20 file -> 201");
+
+    struct stat st_link;
+    CHECK(lstat("storage/server_root/home/an_user/BaoCao/escape_link.pdf", &st_link) != 0,
+          "symlink khong duoc upload len server");
+    fsp_path_meta_t meta;
+    CHECK(fsp_perm_get_meta("/home/an_user/BaoCao/level1/level2/empty_note.txt", &meta) == 0 &&
+              meta.sharing_level == FSP_LEVEL_PRIVATE && meta.perm_bits == FSP_DEFAULT_FILE_PERM,
+          "file 0-byte trong cay thu muc phai co ban ghi quyen mac dinh PRIVATE 0644");
+
+    /* Edge case: Empty folder upload -> 201, duplicate upload -> 409 */
+    CHECK(fsp_client_upload_folder(&e->cli_an, src_empty, "/home/an_user/EmptyDir", NULL, NULL) ==
+              FSP_STATUS_CREATED,
+          "upload thu muc rong -> 201");
+    CHECK(fsp_client_upload_folder(&e->cli_an, src_empty, "/home/an_user/EmptyDir", NULL, NULL) ==
+              FSP_STATUS_CONFLICT,
+          "upload trung thu muc dich -> 409 Conflict");
+
+    /* UC13: Share /home/an_user/BaoCao recursively to binh, keep 1 inner file as PRIVATE 0666 */
+    CHECK(fsp_client_set_perm(&e->cli_an, "/home/an_user/BaoCao", "0750", "SHARED", true) ==
+              FSP_STATUS_OK,
+          "dat BaoCao SHARED de quy");
+    CHECK(fsp_client_grant_perm(&e->cli_an, "/home/an_user/BaoCao", "binh", FSP_ACCESS_READ,
+                                true) == FSP_STATUS_OK,
+          "cap quyen READ BaoCao cho binh de quy");
+    CHECK(fsp_client_set_perm(&e->cli_an, "/home/an_user/BaoCao/level1/baocao_secret.pdf", "0666",
+                              "PRIVATE", false) == FSP_STATUS_OK,
+          "Probe 3: giu baocao_secret.pdf o PRIVATE voi bit 0666");
+
+    /* UC12: Binh searches "baocao" + ".pdf" -> 9 readable PDFs, owner == "an_user", zero-leak */
+    fsp_search_entry_t s_out[32];
+    size_t s_count = 0;
+    CHECK(fsp_client_search(&e->cli_binh, "baocao", ".pdf", s_out, 32, &s_count) == FSP_STATUS_OK,
+          "UC12 binh SEARCH_QUERY .pdf -> 200");
+    CHECK(s_count == 9, "binh phai thay dung 9 file PDF (bo qua baocao_secret.pdf)");
+    for (size_t i = 0; i < s_count; ++i) {
+        CHECK(strstr(s_out[i].path, "baocao_secret.pdf") == NULL,
+              "Zero-Leak: file PRIVATE 0666 khong duoc lo trong ket qua tim kiem");
+        CHECK(strcmp(s_out[i].owner, "an_user") == 0,
+              "Contract UC12/SRS 6.4: cot owner trong SEARCH_QUERY phai la username 'an_user'");
+    }
+
+    /* Case-insensitive keyword + ext without leading dot ("pdf") */
+    size_t s_count2 = 0;
+    CHECK(fsp_client_search(&e->cli_binh, "BAOCAO", "pdf", s_out, 32, &s_count2) == FSP_STATUS_OK &&
+              s_count2 == 9,
+          "tim kiem khong phan biet hoa thuong & ext='pdf' -> 9 ket qua");
+
+    /* UC12 include UC09: Binh downloads a search result directly */
+    const char *prefix = "/home/an_user/BaoCao/";
+    size_t prefix_len = strlen(prefix);
+    CHECK(strncmp(s_out[0].path, prefix, prefix_len) == 0, "duong dan ket qua nam trong BaoCao");
+    char search_dl[256];
+    snprintf(search_dl, sizeof(search_dl), "%s/from_search.pdf", e->tmp_dir);
+    CHECK(fsp_client_download_file(&e->cli_binh, s_out[0].path, search_dl, NULL, NULL) ==
+              FSP_STATUS_OK,
+          "UC12 include UC09: tai truc tiep file tu duong dan ket qua tim kiem");
+    char orig_search_file[1024];
+    int sn = snprintf(orig_search_file, sizeof(orig_search_file), "%s/%s", src_root,
+                      s_out[0].path + prefix_len);
+    CHECK(sn > 0 && (size_t)sn < sizeof(orig_search_file), "tao duong dan file goc hop le");
+    CHECK(files_equal(orig_search_file, search_dl),
+          "file tai tu ket qua tim kiem khop 100% tung byte voi ban goc");
+
+    /* UC12 Zero-Leak for Chi: search returns 200 with 0 results */
+    size_t chi_count = 99;
+    CHECK(fsp_client_search(&e->cli_chi, "baocao", NULL, s_out, 32, &chi_count) == FSP_STATUS_OK &&
+              chi_count == 0,
+          "SRS 3.4 Zero-Leak: Chi tim 'baocao' phai nhan 0 ket qua");
+
+    /* UC11: Binh downloads /home/an_user/BaoCao -> 200, skipped == 1, 19 files byte-exact */
+    size_t skipped = 99;
+    CHECK(fsp_client_download_folder(&e->cli_binh, "/home/an_user/BaoCao", dl_binh, NULL, NULL,
+                                     &skipped) == FSP_STATUS_OK,
+          "UC11 binh download thu muc /home/an_user/BaoCao -> 200");
+    CHECK(skipped == 1, "UC11 FR-4.3: skipped phai dung bang 1 (baocao_secret.pdf)");
+
+    char secret_dl[512];
+    snprintf(secret_dl, sizeof(secret_dl), "%s/level1/baocao_secret.pdf", dl_binh);
+    CHECK(lstat(secret_dl, &st_link) != 0, "file PRIVATE khong duoc tai ve may binh");
+
+    for (size_t i = 0; i < 20; ++i) {
+        if (strcmp(rel_files[i], "level1/baocao_secret.pdf") == 0)
+            continue;
+        char orig_p[512], dl_p[512];
+        snprintf(orig_p, sizeof(orig_p), "%s/%s", src_root, rel_files[i]);
+        snprintf(dl_p, sizeof(dl_p), "%s/%s", dl_binh, rel_files[i]);
+        CHECK(files_equal(orig_p, dl_p), "tat ca 19 file trong thu muc tai ve khop tung byte");
+    }
+    CHECK_NO_PART_FILES(dl_binh);
+
+    /* UC11 Authorization: Chi download folder -> 403 */
+    CHECK(fsp_client_download_folder(&e->cli_chi, "/home/an_user/BaoCao", dl_chi, NULL, NULL,
+                                     &skipped) == FSP_STATUS_FORBIDDEN,
+          "Chi tai thu muc khong co quyen -> 403");
+
+    /* Probe 2: Logged-out token rejected with 401 on SEARCH_QUERY & FOLDER_DOWNLOAD_REQ */
+    char old_chi_tok[64];
+    snprintf(old_chi_tok, sizeof(old_chi_tok), "%s", e->cli_chi.token);
+    CHECK(fsp_client_logout(&e->cli_chi) == 0, "logout chi");
+    snprintf(e->cli_chi.token, sizeof(e->cli_chi.token), "%s", old_chi_tok);
+    CHECK(fsp_client_search(&e->cli_chi, "baocao", NULL, s_out, 32, &chi_count) ==
+              FSP_STATUS_UNAUTHORIZED,
+          "Probe 2: SEARCH_QUERY voi token da logout -> 401");
+    CHECK(fsp_client_download_folder(&e->cli_chi, "/home/an_user/BaoCao", dl_chi, NULL, NULL,
+                                     &skipped) == FSP_STATUS_UNAUTHORIZED,
+          "Probe 2: FOLDER_DOWNLOAD_REQ voi token da logout -> 401");
+
+    CHECK_NO_PART_FILES("storage/server_root/home/an_user/BaoCao");
+    return 0;
+}
+
+static int test_tier3_e2e_folder_transfer_and_search_an_binh_chi(void) {
+    int fds_before = fsp_test_count_open_fds();
+    e2e_w1_ctx_t e;
+    memset(&e, 0, sizeof(e));
+    fsp_client_init(&e.cli_an);
+    fsp_client_init(&e.cli_binh);
+    fsp_client_init(&e.cli_chi);
+    snprintf(e.tmp_dir, sizeof(e.tmp_dir), "/tmp/fsp_e2e_w1_XXXXXX");
+    CHECK(mkdtemp(e.tmp_dir) != NULL, "tao thu muc sandbox E2E");
+    CHECK(getcwd(e.saved_cwd, sizeof(e.saved_cwd)) != NULL, "luu cwd goc");
+    CHECK(chdir(e.tmp_dir) == 0, "chdir vao sandbox E2E");
+
+    int rc = run_e2e_an_binh_chi_body(&e);
+
+    fsp_client_disconnect(&e.cli_an);
+    fsp_client_disconnect(&e.cli_binh);
+    fsp_client_disconnect(&e.cli_chi);
+    if (e.srv) {
+        fsp_server_request_stop(e.srv);
+        if (e.srv_running)
+            pthread_join(e.srv_th, NULL);
+        fsp_server_destroy(e.srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (e.saved_cwd[0] != '\0' && chdir(e.saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(e.tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -806,6 +1124,7 @@ int main(void) {
     RUN_TEST(test_tier2_folder_upload_and_download, passed);
     RUN_TEST(test_tier3_loopback_auth_and_perm_real_server, passed);
     RUN_TEST(test_tier3_perm_share_list_and_probe3, passed);
+    RUN_TEST(test_tier3_e2e_folder_transfer_and_search_an_binh_chi, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;

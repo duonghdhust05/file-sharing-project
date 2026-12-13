@@ -140,7 +140,7 @@ static int setup(void) {
     return connect_as(&alice, "alice") || connect_as(&bob, "bob");
 }
 
-/* @covers: UC10, FR-4.1, FR-4.2, NFR-5 */
+/* @covers: UC10, FR-4.1, FR-4.2, NFR-E1 */
 static int test_manifest_parser(void) {
     fsp_server_manifest_entry_t entries[8];
     size_t count = 99;
@@ -317,7 +317,7 @@ static int download_file(client_t* c, const char* source, const char* destinatio
     return 0;
 }
 
-/* @covers: UC10, UC11, FR-4.1, FR-4.2, FR-4.4, FR-6.2, NFR-1 */
+/* @covers: UC10, UC11, FR-4.1, FR-4.2, FR-4.4, FR-6.2, NFR-A1 */
 static int test_tree_roundtrip(void) {
     CHECK(mkdir("local", 0700) == 0 && mkdir("local/empty", 0700) == 0 &&
               mkdir("local/level1", 0700) == 0 && mkdir("local/level1/level2", 0700) == 0,
@@ -397,7 +397,7 @@ static int test_tree_roundtrip(void) {
     return 0;
 }
 
-/* @covers: UC10, UC11, FR-4.2, FR-4.3, FR-6.1, NFR-5 */
+/* @covers: UC10, UC11, FR-4.2, FR-4.3, FR-6.1, NFR-E1, NFR-E2 */
 static int test_tokens_errors_and_empty(void) {
     const char* events[] = {FSP_EV_FOLDER_UPLOAD_REQ, FSP_EV_FOLDER_DOWNLOAD_REQ};
     char saved[65];
@@ -454,7 +454,7 @@ static int test_tokens_errors_and_empty(void) {
     return 0;
 }
 
-/* @covers: UC11, FR-4.3, FR-6.1, NFR-5 */
+/* @covers: UC11, FR-4.3, FR-6.1, NFR-E1, NFR-E2 */
 static int test_filtered_manifest(void) {
     CHECK(fsp_perm_set_recursive(alice_id, "/home/alice/tree", 0755, FSP_LEVEL_PUBLIC, true) == 200,
           "make tree readable");
@@ -483,7 +483,7 @@ static int test_filtered_manifest(void) {
     return 0;
 }
 
-/* @covers: UC10, FR-4.2, FR-6.2, NFR-4 */
+/* @covers: UC10, FR-4.2, FR-6.2, NFR-A3, NFR-D1 */
 static int test_phase_one_rollback(void) {
     char body[1024] = "d\tcreated\nd\t";
     size_t prefix = strlen(body);
@@ -506,7 +506,7 @@ static int test_phase_one_rollback(void) {
     return 0;
 }
 
-/* @covers: UC10, FR-4.2, FR-3.3, FR-3.4, NFR-4 */
+/* @covers: UC10, FR-4.2, FR-3.3, FR-3.4, NFR-A2, NFR-A3, NFR-D1 */
 static int test_folder_file_failures(void) {
     CHECK(
         command(&alice, FSP_EV_FOLDER_UPLOAD_REQ, "fault", "f\tgood\t1024\nf\tbroken\t1", NULL, 0,
@@ -544,7 +544,7 @@ static int test_folder_file_failures(void) {
     return 1;
 }
 
-/* @covers: UC11, FR-4.1, NFR-2 */
+/* @covers: UC11, FR-4.1, NFR-B2 */
 static int test_manifest_bounds(void) {
     char tiny[4] = "old";
     size_t count = 99, skipped = 99;
@@ -599,7 +599,7 @@ static void* folder_worker(void* arg) {
     return NULL;
 }
 
-/* @covers: UC10, UC11, FR-4.4, NFR-3 */
+/* @covers: UC10, UC11, FR-4.4, NFR-C1, NFR-C3 */
 static int test_five_clients(void) {
     pthread_t threads[5];
     job_t jobs[5] = {{0}};
@@ -624,7 +624,7 @@ static int test_five_clients(void) {
     return 0;
 }
 
-/* @covers: UC10, FR-4.2, NFR-3 */
+/* @covers: UC10, FR-4.2, NFR-A4 */
 static int test_sticky_and_split_frames(void) {
     char json[256], pwd[128];
     snprintf(json, sizeof(json), "{\"token\":\"%s\",\"path\":\"packed\"}\nd\tchild", alice.token);

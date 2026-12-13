@@ -219,7 +219,7 @@ static int setup(void) {
     return connect_as(&alice, "alice") || connect_as(&bob, "bob") || connect_as(&guest, "guest");
 }
 
-/* @covers: UC12, FR-5.1, FR-5.2, FR-5.3, FR-6.1 */
+/* @covers: UC12, FR-5.1, FR-5.2, FR-5.3, FR-6.1, NFR-E2 */
 static int test_matching_and_permissions(void) {
     fsp_search_result_t results[100];
     size_t count = 99;
@@ -266,7 +266,7 @@ static int test_matching_and_permissions(void) {
     return 0;
 }
 
-/* @covers: UC12, FR-5.1, FR-5.3, NFR-5 */
+/* @covers: UC12, FR-5.1, FR-5.3, NFR-E1, NFR-E2 */
 static int test_bounds_and_failures(void) {
     struct {
         uint64_t before;
@@ -322,15 +322,15 @@ static int check_count(const char* reply, long long expected) {
     return 0;
 }
 
-/* @covers: UC12, UC09, FR-5.3, FR-5.4, NFR-1 */
+/* @covers: UC12, UC09, FR-5.3, FR-5.4, NFR-A1, NFR-E2 */
 static int test_network_and_download(void) {
     char reply[4096];
     CHECK(
         query(&bob, "report", ".PDF", 200, reply, sizeof(reply)) == 0 && check_count(reply, 1) == 0,
         "real search response");
     char expected[1024];
-    snprintf(expected, sizeof(expected), "%s\t%zu\t%u\n", public_path, strlen(public_bytes),
-             alice_id);
+    snprintf(expected, sizeof(expected), "%s\t%zu\t%s\n", public_path, strlen(public_bytes),
+             "alice");
     CHECK(strstr(reply, expected) && !strstr(reply, "\n/home/alice/private/Report.PDF\t") &&
               !strstr(reply, "Link_Report") && !strstr(reply, "Outside") && !strstr(reply, ".part"),
           "exact path/size/owner, no private or unsafe result");
@@ -367,7 +367,7 @@ static int test_network_and_download(void) {
     return 0;
 }
 
-/* @covers: UC12, FR-5.1, FR-6.1 */
+/* @covers: UC12, FR-5.1, FR-6.1, NFR-E2, NFR-E4 */
 static int test_tokens_and_bad_requests(void) {
     char saved[65], reply[4096];
     snprintf(saved, sizeof(saved), "%s", alice.token);
@@ -419,7 +419,7 @@ static int test_tokens_and_bad_requests(void) {
     return 0;
 }
 
-/* @covers: UC12, FR-5.1, NFR-3 */
+/* @covers: UC12, FR-5.1, NFR-A4 */
 static int test_sticky_and_split(void) {
     char one[256], two[256], reply[4096];
     snprintf(one, sizeof(one), "{\"token\":\"%s\",\"keyword\":\"Report\",\"ext\":\"pdf\"}",
@@ -475,7 +475,7 @@ static void* search_worker(void* arg) {
     return NULL;
 }
 
-/* @covers: UC12, FR-5.3, NFR-3 */
+/* @covers: UC12, FR-5.3, NFR-C1, NFR-C3 */
 static int test_five_clients(void) {
     job_t jobs[5] = {{0}};
     pthread_t threads[5];
@@ -500,7 +500,7 @@ static int test_five_clients(void) {
     return 0;
 }
 
-/* @covers: UC12, FR-5.3, FR-5.4, NFR-2 */
+/* @covers: UC12, FR-5.3, FR-5.4, NFR-B2, NFR-B3 */
 static int test_result_cap(void) {
     CHECK(create_entry("/home/alice/many", true, alice_id, 0755, FSP_LEVEL_PRIVATE, "") == 0,
           "large result fixture");

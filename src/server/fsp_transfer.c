@@ -572,7 +572,8 @@ static fsp_status_t join_path(const char* root, const char* relative, char out[F
 }
 
 fsp_status_t manifest_apply(uint32_t user_id, const char* cwd, const char* destination,
-                            const fsp_server_manifest_entry_t* entries, size_t count, size_t* out_dirs) {
+                            const fsp_server_manifest_entry_t* entries, size_t count,
+                            size_t* out_dirs) {
     if (out_dirs)
         *out_dirs = 0;
     if (!out_dirs)
@@ -839,6 +840,8 @@ static int folder_upload(client_ctx_t* ctx, const fsp_frame_t* req) {
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
     fsp_jf_int(&jf, "dirs", (long long)directories);
+    if (jf.overflow)
+        return error_reply(ctx, req, 500, "Folder upload response envelope overflow", false);
     return fsp_send_response(ctx->fd, req->event, status, fields, NULL);
 }
 
@@ -864,7 +867,10 @@ static int folder_download(client_ctx_t* ctx, const fsp_frame_t* req) {
         fsp_jf_init(&jf, fields, sizeof(fields));
         fsp_jf_int(&jf, "count", (long long)count);
         fsp_jf_int(&jf, "skipped", (long long)skipped);
-        rc = fsp_send_response(ctx->fd, req->event, status, fields, lines);
+        if (jf.overflow)
+            rc = error_reply(ctx, req, 500, "Folder download response envelope overflow", false);
+        else
+            rc = fsp_send_response(ctx->fd, req->event, status, fields, lines);
     } else {
         rc = error_reply(ctx, req, status, "Cannot build readable folder manifest", false);
     }

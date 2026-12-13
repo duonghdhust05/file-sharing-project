@@ -36,7 +36,8 @@ fsp_status_t manifest_parse(const char* text, fsp_server_manifest_entry_t* entri
  * Bulk folder transfer is two-phase; per-file CRC/cleanup use the file handlers.
  */
 fsp_status_t manifest_apply(uint32_t user_id, const char* cwd, const char* destination,
-                            const fsp_server_manifest_entry_t* entries, size_t count, size_t* out_dirs);
+                            const fsp_server_manifest_entry_t* entries, size_t count,
+                            size_t* out_dirs);
 fsp_status_t manifest_build(uint32_t user_id, const char* cwd, const char* source, char* lines,
                             size_t capacity, size_t* out_count, size_t* out_skipped);
 

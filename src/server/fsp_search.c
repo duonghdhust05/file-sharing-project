@@ -187,6 +187,16 @@ fsp_status_t search_by_name(uint32_t user_id, const char* keyword, const char* e
     return status;
 }
 
+static void resolve_owner_name(uint32_t owner_id, char out[64]) {
+    fsp_user_t owner_rec;
+    if (fsp_user_find_by_id(owner_id, &owner_rec) == 0 && safe_text(owner_rec.username) &&
+        owner_rec.username[0] != '\0') {
+        snprintf(out, 64, "%s", owner_rec.username);
+    } else {
+        snprintf(out, 64, "%u", owner_id);
+    }
+}
+
 static int handle_search(client_ctx_t* ctx, const fsp_frame_t* req) {
     const char* json = (const char*)req->payload;
     if (!json || !req->payload_len)
@@ -211,7 +221,7 @@ static int handle_search(client_ctx_t* ctx, const fsp_frame_t* req) {
         return fsp_send_error(ctx->fd, req->event, 400,
                               "Expected keyword and optional extension strings");
     fsp_search_result_t* results = calloc(FSP_SEARCH_MAX_RESULTS, sizeof(*results));
-    size_t capacity = FSP_SEARCH_MAX_RESULTS * (FSP_PATH_MAX + 64u) + 1;
+    size_t capacity = FSP_SEARCH_MAX_RESULTS * (FSP_PATH_MAX + 96u) + 1;
     char* lines = calloc(capacity, 1);
     int rc;
     if (!results || !lines) {
@@ -228,8 +238,10 @@ static int handle_search(client_ctx_t* ctx, const fsp_frame_t* req) {
     }
     size_t used = 0;
     for (size_t i = 0; i < count; ++i) {
-        int n = snprintf(lines + used, capacity - used, "%s\t%llu\t%u\n", results[i].path,
-                         (unsigned long long)results[i].size, results[i].owner_id);
+        char owner_name[64];
+        resolve_owner_name(results[i].owner_id, owner_name);
+        int n = snprintf(lines + used, capacity - used, "%s\t%llu\t%s\n", results[i].path,
+                         (unsigned long long)results[i].size, owner_name);
         if (n < 0 || (size_t)n >= capacity - used) {
             rc = fsp_send_error(ctx->fd, req->event, 413, "Search response exceeds the size limit");
             goto cleanup;
@@ -240,6 +252,10 @@ static int handle_search(client_ctx_t* ctx, const fsp_frame_t* req) {
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
     fsp_jf_int(&jf, "count", (long long)count);
+    if (jf.overflow) {
+        rc = fsp_send_error(ctx->fd, req->event, 500, "Search response envelope overflow");
+        goto cleanup;
+    }
     rc = fsp_send_response(ctx->fd, req->event, 200, fields, lines);
 cleanup:
     free(lines);
