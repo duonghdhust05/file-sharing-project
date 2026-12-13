@@ -61,6 +61,25 @@ static int h_chunk(client_ctx_t *ctx, const fsp_frame_t *req) {
     return fsp_send_response(ctx->fd, req->event, FSP_STATUS_OK, fields, NULL);
 }
 
+/* FLOOD: liên tục gửi frame 64 KB về phía client chậm đọc để kiểm thử SO_SNDTIMEO */
+static int h_flood(client_ctx_t *ctx, const fsp_frame_t *req) {
+    (void)req;
+    uint8_t *block = (uint8_t *)malloc(FSP_DEFAULT_CHUNK_SIZE);
+    if (!block)
+        return -1;
+    memset(block, 'F', FSP_DEFAULT_CHUNK_SIZE);
+    int rc = 0;
+    for (int i = 0; i < 512; ++i) {
+        if (fsp_send_frame(ctx->fd, FSP_MSG_EVENT_RESP, "FLOOD", block, FSP_DEFAULT_CHUNK_SIZE) !=
+            0) {
+            rc = -1;
+            break;
+        }
+    }
+    free(block);
+    return rc;
+}
+
 static void on_disconnect(client_ctx_t *ctx) {
     (void)ctx;
     atomic_fetch_add(&g_cleanups, 1);
@@ -82,7 +101,8 @@ static void *run_server(void *arg) {
 static int start_server(running_server_t *rs, int with_chunk_handler) {
     dispatcher_reset();
     if (dispatcher_register("ECHO", h_echo) != 0 || dispatcher_register("WHOAMI", h_whoami) != 0 ||
-        dispatcher_register("BYE", h_bye) != 0 || dispatcher_register_cleanup(on_disconnect) != 0)
+        dispatcher_register("BYE", h_bye) != 0 || dispatcher_register("FLOOD", h_flood) != 0 ||
+        dispatcher_register_cleanup(on_disconnect) != 0)
         return -1;
     if (with_chunk_handler && dispatcher_register_chunk(h_chunk) != 0)
         return -1;
@@ -447,6 +467,130 @@ static int test_idle_recv_timeout(void) {
     return 0;
 }
 
+static int wait_until_active(fsp_server_t *server, int expected, int timeout_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += 5) {
+        if (fsp_server_active_clients(server) == expected)
+            return 1;
+        sleep_ms(5);
+    }
+    return fsp_server_active_clients(server) == expected;
+}
+
+/* @covers: NFR-C1, NFR-C2d, NFR-D1 */
+static int test_max_clients_cap(void) {
+    int fds_before = fsp_test_count_open_fds();
+    running_server_t rs;
+    CHECK(start_server(&rs, 0) == 0, "start server for max_clients test");
+    fsp_server_set_max_clients(rs.server, 3);
+
+    int fds[3] = {-1, -1, -1};
+    int extra = -1, repl = -1;
+    int rc = 0;
+
+    for (int i = 0; i < 3; ++i) {
+        fds[i] = connect_to(&rs);
+        if (fds[i] < 0 || echo_roundtrip(fds[i], "slot") != 0) {
+            fprintf(stderr, "[FAIL] initial client %d connect/echo\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+    }
+    if (fsp_server_active_clients(rs.server) != 3) {
+        fprintf(stderr, "[FAIL] active clients expected 3\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Kết nối thứ 4 vượt ngưỡng -> server đóng ngay fail-closed, không tăng active/accepted */
+    extra = connect_to(&rs);
+    if (extra < 0 || !peer_closed(extra, 1500)) {
+        fprintf(stderr, "[FAIL] 4th client exceeding max_clients=3 must be closed immediately\n");
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_close(extra);
+    extra = -1;
+
+    if (fsp_server_active_clients(rs.server) != 3 || fsp_server_total_accepted(rs.server) != 3u) {
+        fprintf(stderr, "[FAIL] active/accepted must stay capped at 3\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (echo_roundtrip(fds[0], "existing client healthy") != 0) {
+        fprintf(stderr, "[FAIL] existing client must remain unaffected\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Đóng 1 client -> nhả slot -> kết nối mới được phục vụ bình thường */
+    fsp_close(fds[2]);
+    fds[2] = -1;
+    if (!wait_until_active(rs.server, 2, 1500)) {
+        fprintf(stderr, "[FAIL] active clients dropped to 2 after disconnect\n");
+        rc = 1;
+        goto cleanup;
+    }
+    repl = connect_to(&rs);
+    if (repl < 0 || echo_roundtrip(repl, "slot reclaimed") != 0) {
+        fprintf(stderr, "[FAIL] replacement client accepted once slot freed\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    for (int i = 0; i < 3; ++i)
+        fsp_close(fds[i]);
+    fsp_close(extra);
+    fsp_close(repl);
+    stop_server(&rs);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
+/* @covers: UC03, NFR-D3b, NFR-D1 */
+static int test_send_timeout_closes_slow_reader(void) {
+    int fds_before = fsp_test_count_open_fds();
+    running_server_t rs;
+    CHECK(start_server(&rs, 0) == 0, "start server for send timeout test");
+    fsp_server_set_recv_timeout_ms(rs.server, 5000);
+    fsp_server_set_send_timeout_ms(rs.server, 150);
+
+    int fd = connect_to(&rs);
+    int rc = 0;
+    if (fd < 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    int small_rcv = 4096;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
+
+    /* Gửi yêu cầu FLOOD rồi KHÔNG đọc -> bộ đệm TCP đầy -> server phải ngắt theo SO_SNDTIMEO */
+    if (fsp_send_frame(fd, FSP_MSG_EVENT_REQ, "FLOOD", "{}", 2) != 0) {
+        fprintf(stderr, "[FAIL] send FLOOD request\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (!wait_until_cleanups(1, 2000)) {
+        fprintf(stderr, "[FAIL] slow reader was not closed by SO_SNDTIMEO within 2s\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (!wait_until_active(rs.server, 0, 1000)) {
+        fprintf(stderr, "[FAIL] active client thread did not exit after SO_SNDTIMEO\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    /* Đóng fd client trước stop_server để không treo nếu RED chưa đặt SO_SNDTIMEO */
+    fsp_close(fd);
+    stop_server(&rs);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -460,6 +604,8 @@ int main(void) {
     RUN_TEST(test_handler_can_close_and_type_routing, passed);
     RUN_TEST(test_shutdown_with_idle_clients, passed);
     RUN_TEST(test_idle_recv_timeout, passed);
+    RUN_TEST(test_max_clients_cap, passed);
+    RUN_TEST(test_send_timeout_closes_slow_reader, passed);
     printf("ALL NETWORK CORE TESTS PASSED (%d/%d)\n", passed, passed);
     dispatcher_reset();
     return 0;

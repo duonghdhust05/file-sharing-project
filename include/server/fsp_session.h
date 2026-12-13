@@ -53,6 +53,18 @@ int fsp_session_destroy(const char *token);
 /** Cập nhật thư mục làm việc hiện tại (cwd) của phiên */
 int fsp_session_set_cwd(const char *token, const char *cwd);
 
+/**
+ * Đặt thời hạn TTL phiên theo ms (<= 0 để về mặc định FSP_SESSION_TIMEOUT_S * 1000).
+ * Chủ yếu phục vụ kiểm thử tất định không phải ngủ 30 phút.
+ */
+void fsp_session_set_timeout_ms(int64_t timeout_ms);
+
+/** Quét và thu hồi chủ động toàn bộ phiên đã hết hạn TTL; trả về số phiên đã dọn. */
+size_t fsp_session_reap_expired(void);
+
+/** Trả về số phiên hiện đang giữ trong bảng RAM (phục vụ giám sát & kiểm thử). */
+size_t fsp_session_active_count(void);
+
 #ifdef __cplusplus
 }
 #endif

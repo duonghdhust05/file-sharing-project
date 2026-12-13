@@ -5,6 +5,7 @@
 
 #define FSP_SERVER_PORT 8088u
 #define FSP_BACKLOG 64
+#define FSP_MAX_CLIENTS 64
 
 /* Giới hạn payload của 1 frame. Lớn hơn -> đóng kết nối (SDD §3.1).
  * 1 frame FILE_CHUNK đầy = 88 + 65536 byte vẫn nằm trong giới hạn. */

@@ -369,15 +369,30 @@ int fsp_client_ping(fsp_client_t *cli) {
  * 2. Xác thực & Phiên (AUTH)
  * ============================================================================ */
 
+static int build_auth_payload(fsp_client_t *cli, const char *username, const char *password,
+                              char *payload, size_t payload_size) {
+    char u_esc[392], p_esc[776];
+    if (fsp_json_escape(username, u_esc, sizeof(u_esc)) >= sizeof(u_esc) ||
+        fsp_json_escape(password, p_esc, sizeof(p_esc)) >= sizeof(p_esc)) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Username or password too long");
+        return -1;
+    }
+    int n =
+        snprintf(payload, payload_size, "{\"username\":\"%s\",\"password\":\"%s\"}", u_esc, p_esc);
+    if (n < 0 || (size_t)n >= payload_size) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Auth payload too large");
+        return -1;
+    }
+    return 0;
+}
+
 int fsp_client_login(fsp_client_t *cli, const char *username, const char *password) {
     if (!cli || !cli->is_connected || !username || !password)
         return -1;
 
-    char payload[256];
-    char u_esc[64], p_esc[64];
-    fsp_json_escape(username, u_esc, sizeof(u_esc));
-    fsp_json_escape(password, p_esc, sizeof(p_esc));
-    snprintf(payload, sizeof(payload), "{\"username\":\"%s\",\"password\":\"%s\"}", u_esc, p_esc);
+    char payload[1280];
+    if (build_auth_payload(cli, username, password, payload, sizeof(payload)) != 0)
+        return -1;
 
     fsp_frame_t resp;
     if (send_and_recv(cli, FSP_EV_AUTH_LOGIN, payload, &resp) != 0)
@@ -406,11 +421,9 @@ int fsp_client_register(fsp_client_t *cli, const char *username, const char *pas
     if (!cli || !cli->is_connected || !username || !password)
         return -1;
 
-    char payload[256];
-    char u_esc[64], p_esc[64];
-    fsp_json_escape(username, u_esc, sizeof(u_esc));
-    fsp_json_escape(password, p_esc, sizeof(p_esc));
-    snprintf(payload, sizeof(payload), "{\"username\":\"%s\",\"password\":\"%s\"}", u_esc, p_esc);
+    char payload[1280];
+    if (build_auth_payload(cli, username, password, payload, sizeof(payload)) != 0)
+        return -1;
 
     fsp_frame_t resp;
     if (send_and_recv(cli, FSP_EV_AUTH_REGISTER, payload, &resp) != 0)

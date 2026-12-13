@@ -22,7 +22,7 @@ extern "C" {
 
 #define GUI_HOST_MAX 256
 #define GUI_USER_MAX 64
-#define GUI_PASS_MAX 128
+#define GUI_PASS_MAX 129
 #define GUI_MSG_MAX 256
 
 typedef enum { GUI_AUTH_NONE = 0, GUI_AUTH_LOGIN = 1, GUI_AUTH_REGISTER = 2 } gui_auth_action_t;

@@ -19,7 +19,7 @@ static int handle_auth_register(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Payload JSON khong hop le");
     }
 
-    char username[64] = {0}, password[128] = {0}, full_name[128] = {0};
+    char username[64] = {0}, password[129] = {0}, full_name[128] = {0};
     if (fsp_json_get_str((const char *)req->payload, "username", username, sizeof(username)) != 0 ||
         fsp_json_get_str((const char *)req->payload, "password", password, sizeof(password)) != 0) {
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_BAD_REQUEST,
@@ -39,13 +39,19 @@ static int handle_auth_register(client_ctx_t *ctx, const fsp_frame_t *req) {
     /* Tạo thư mục home cá nhân mặc định /home/<username> */
     char home_path[FSP_PATH_MAX];
     rc = fsp_vfs_prepare_home(user_id, home_path);
-    if (rc != FSP_STATUS_OK)
+    if (rc != FSP_STATUS_OK) {
+        (void)fsp_user_remove(user_id);
         return fsp_send_error(ctx->fd, req->event, rc, "Khong the tao thu muc home");
+    }
 
     char fields[128];
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
     fsp_jf_int(&jf, "user_id", user_id);
+    if (jf.overflow) {
+        return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Loi dong goi JSON phan hoi");
+    }
 
     return fsp_send_response(ctx->fd, req->event, (int)FSP_STATUS_CREATED, fields, NULL);
 }
@@ -56,7 +62,7 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Payload JSON khong hop le");
     }
 
-    char username[64] = {0}, password[128] = {0};
+    char username[64] = {0}, password[129] = {0};
     if (fsp_json_get_str((const char *)req->payload, "username", username, sizeof(username)) != 0 ||
         fsp_json_get_str((const char *)req->payload, "password", password, sizeof(password)) != 0) {
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_BAD_REQUEST,
@@ -92,6 +98,17 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
         return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
                               "Khong the dat thu muc hien tai");
     }
+    char fields[FSP_PATH_MAX * 6 + 128];
+    fsp_json_fields_t jf;
+    fsp_jf_init(&jf, fields, sizeof(fields));
+    fsp_jf_str(&jf, "token", token);
+    fsp_jf_str(&jf, "home", home_path);
+    if (jf.overflow) {
+        fsp_session_destroy(token);
+        return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
+                              "Loi dong goi JSON phan hoi");
+    }
+
     if (fsp_transfer_abort(ctx) != 0) {
         fsp_session_destroy(token);
         return fsp_send_error(ctx->fd, req->event, FSP_STATUS_INTERNAL_SERVER_ERROR,
@@ -102,12 +119,6 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
     snprintf(ctx->cwd, sizeof(ctx->cwd), "%s", home_path);
     snprintf(ctx->token, sizeof(ctx->token), "%s", token);
     ctx->user_id = user.id;
-
-    char fields[FSP_PATH_MAX * 6 + 128];
-    fsp_json_fields_t jf;
-    fsp_jf_init(&jf, fields, sizeof(fields));
-    fsp_jf_str(&jf, "token", token);
-    fsp_jf_str(&jf, "home", home_path);
 
     return fsp_send_response(ctx->fd, req->event, (int)FSP_STATUS_OK, fields, NULL);
 }
@@ -335,9 +346,11 @@ static int handle_perm_set(client_ctx_t *ctx, const fsp_frame_t *req) {
 
     int rc = fsp_perm_set_recursive(sess.user_id, path, bits, level, recursive);
     if (rc != (int)FSP_STATUS_OK) {
-        const char *msg = (rc == (int)FSP_STATUS_FORBIDDEN)
-                              ? "Tu choi truy cap (Khong co quyen SHARE)"
-                              : "Khong tim thay duong dan";
+        const char *msg = "Loi luu thong tin phan quyen";
+        if (rc == (int)FSP_STATUS_FORBIDDEN)
+            msg = "Tu choi truy cap (Khong co quyen SHARE)";
+        else if (rc == (int)FSP_STATUS_NOT_FOUND)
+            msg = "Khong tim thay duong dan";
         return fsp_send_error(ctx->fd, req->event, rc, msg);
     }
 
