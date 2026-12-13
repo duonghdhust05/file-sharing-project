@@ -484,6 +484,17 @@ static int test_i18n_dictionary_and_login_english(void) {
                                 "Tai khoan bi tam khoa do dang nhap sai qua 5 lan", err,
                                 sizeof(err), FSP_LANG_EN);
     CHECK(strstr(err, "locked") != NULL, "EN lockout error message");
+
+    /* Verify FSP_ERR_CTX_TRANSFER and timeout error localization (EN & VI) */
+    fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_TRANSFER, FSP_STATUS_CONFLICT, NULL, err,
+                          sizeof(err));
+    CHECK(strstr(err, "409") != NULL && strstr(err, "tồn tại") != NULL, "VI transfer 409 message");
+    fsp_i18n_format_error(FSP_LANG_EN, FSP_ERR_CTX_TRANSFER, FSP_STATUS_PAYLOAD_TOO_LARGE, NULL,
+                          err, sizeof(err));
+    CHECK(strstr(err, "413") != NULL && strstr(err, "manifest") != NULL, "EN transfer 413 message");
+    fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_GENERAL, -1, "socket timed out", err,
+                          sizeof(err));
+    CHECK(strstr(err, "Hết thời gian chờ") != NULL, "VI timeout message");
     return 0;
 }
 
