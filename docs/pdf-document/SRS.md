@@ -1,13 +1,13 @@
 # BẢN ĐẶC TẢ YÊU CẦU PHẦN MỀM (SRS)
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Phiên bản:** 3.1 (Baseline chính thức — Đồng bộ 13 Use Case v1.0, FR-1..FR-7 và 27 NFR chính thức)
+* **Phiên bản:** 3.2 (Baseline chính thức — Đồng bộ 13 Use Case v1.0, FR-1..FR-7 và 28 NFR chính thức)
 * **Công nghệ:** C11, POSIX TCP Socket (`<sys/socket.h>`), `pthread`, GTK 3, CMake
 * **Môi trường chạy:** Server trên Linux/WSL2; Client GUI trên Linux/WSL2 có GTK 3 (+ CLI test client)
-* **Tài liệu đi kèm:** [LEARNING-ROADMAP.md](../archive/LEARNING-ROADMAP.md) · [SDD.md](SDD.md) (v2.1) · [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [uc-details/](../uc-details/README.md)
+* **Tài liệu đi kèm:** [LEARNING-ROADMAP.md](../archive/LEARNING-ROADMAP.md) · [SDD.md](SDD.md) (v2.1) · [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [uc-details/](../uc-details/README.md)
 
 > **Quy ước mức ưu tiên (MoSCoW):**
-> **MUST** = bắt buộc để đạt yêu cầu đề bài · **SHOULD** = nên có (đã chốt 7 NFR bổ trợ) · **COULD** = làm thêm khi dư thời gian · **WON'T** = không làm trong đồ án này.
+> **MUST** = bắt buộc để đạt yêu cầu đề bài · **SHOULD** = nên có (đã chốt 8 NFR bổ trợ) · **COULD** = làm thêm khi dư thời gian · **WON'T** = không làm trong đồ án này.
 
 ---
 
@@ -280,9 +280,9 @@ sequenceDiagram
 
 ---
 
-## 5. YÊU CẦU PHI CHỨC NĂNG CHÍNH THỨC (27 NFR — 20 MUST + 7 SHOULD)
+## 5. YÊU CẦU PHI CHỨC NĂNG CHÍNH THỨC (28 NFR — 20 MUST + 8 SHOULD)
 
-Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân bổ theo từng UC xem tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)):
+Dự án chốt bộ **28 NFR chính thức** (chi tiết phân tích & phân bổ theo từng UC xem tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)):
 
 ### 5.1 Bộ 20 Yêu cầu Lõi Bắt buộc (`MUST`)
 
@@ -309,7 +309,7 @@ Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân b�
 | `NFR-G3` | Mã nguồn | Tầng mạng 100% chỉ dùng POSIX `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<pthread.h>` | Kiểm tra `CMakeLists.txt` & `#include` | `UC01`–`UC13` |
 | `NFR-H1` | Môi trường | Build và chạy kiểm thử tái lập 1 lệnh qua CMake ≥ 3.16 trên Linux / WSL2 | `cmake -B build -S . && cmake --build build && ctest` | `UC01`–`UC13` |
 
-### 5.2 Bộ 7 Yêu cầu Bổ trợ Chính thức (`SHOULD`)
+### 5.2 Bộ 8 Yêu cầu Bổ trợ Chính thức (`SHOULD`)
 
 | Mã NFR | Nhóm | Yêu cầu chi tiết | Cách kiểm chứng | UC liên quan |
 |:---|:---|:---|:---|:---|
@@ -317,6 +317,7 @@ Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân b�
 | `NFR-B3` | Hiệu năng | Lệnh điều khiển & `SEARCH_QUERY` (≤ 100 kết quả) phản hồi ≤ 1 giây trên LAN (kho test < 1.000 file) | Đo thời gian qua CLI / log | `UC04`–`UC07`, `UC12`, `UC13` |
 | `NFR-C3` | Đồng thời | Các test đa luồng chạy sạch dưới ThreadSanitizer (`-fsanitize=thread`) *(M1 đã pass)* | Build TSan chạy `ctest` ra 0 data race | `UC01`, `UC02`, `UC08`, `UC09`, `UC13` |
 | `NFR-D3` | Tin cậy | Hỗ trợ `PING`/`PONG` & `SO_RCVTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`) thu hồi kết nối treo | Mở kết nối `nc` im lặng > 30s → tự đóng | `UC03`, `UC08`, `UC09` |
+| `NFR-D4` | Tin cậy | **Client Resilience & Active-Standby Failover (Mode 2):** Heartbeat `PING`/`PONG` (`10s`), auto-reconnect backoff mũ có chặn trên (`0.5s→4s`, tối đa 4 vòng), xoay vòng endpoint dự phòng (`--backup`, tối đa 4), tự Re-Auth + phục hồi `cwd` (`secure_zero()` khi thoát/`401`, không retry lệnh ghi/truyền file và dừng ngay khi `401`); đạt **`RTO ≤ 5s`** (LAN/loopback) & **`RPO = 0`** (dữ liệu đã commit). *(Xem [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md))* | `fsp_test_client_net` fault-injection loopback (heartbeat, primary restart, standby failover, guard `401` & upload fail-closed) | `UC02`–`UC09`, `UC12`, `UC13` |
 | `NFR-E4` | Bảo mật | Khóa 5 phút sau 5 lần sai mật khẩu, token TTL 30 phút, chặn `\u0000` JSON *(M1 & M2 đã có)* | `test_auth_permissions`, `test_json` | `UC01`, `UC02`, `UC12` |
 | `NFR-F4` | Giao diện | Thanh tiến trình `%` cập nhật theo chunk 64 KB & vùng nhật ký lệnh kiểu FileZilla | Quan sát hàng đợi & vùng nhật ký GTK | `UC04`–`UC13` |
 | `NFR-H2` | Môi trường | Kèm `fsp_client_cli` chạy độc lập X11 phục vụ test E2E và demo dự phòng terminal | Chạy kịch bản test bằng CLI client | `UC01`–`UC13` |
@@ -326,7 +327,8 @@ Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân b�
 ### 5.3 Giới hạn đã biết & Các mục Chủ động Loại bỏ (Anti-Illusion Scope Boundary)
 * **Không mã hóa đường truyền** (không TLS/AES): mật khẩu và dữ liệu đi dạng rõ trên LAN; hướng mở rộng là bọc TLS.
 * **Không hỗ trợ truyền tiếp (resume)** khi mất kết nối — truyền lại từ đầu.
-* **Không nhận chỉ tiêu "ảo" ngoài thực tế đồ án** (`NFR-A6`, `B4`, `C4`, `D4`, `E5`, `F5`, `G4`, `H3` trong [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)): không ép `RAM ≤ 50 MB` cả tiến trình GTK, không ép `≥ 50` kết nối/`epoll`, không ép file demo `≥ 2 GB`, không chạy ASan lên `libgtk3`, không hỗ trợ WinSock/Web/Mobile.
+* **Không cam kết SLA uptime 99.9%/năm & không hỗ trợ Active-Active Multi-Master Replication:** `NFR-D4` chỉ áp dụng mô hình **Active-Standby** dùng chung kho lưu trữ bền vững (`RTO ≤ 5s`, `RPO = 0` cho thao tác đã commit).
+* **Không nhận chỉ tiêu "ảo" ngoài thực tế đồ án** (`NFR-A6`, `B4`, `C4`, `E5`, `F5`, `G4`, `H3` trong [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)): không ép `RAM ≤ 50 MB` cả tiến trình GTK, không ép `≥ 50` kết nối/`epoll`, không ép file demo `≥ 2 GB`, không chạy ASan lên `libgtk3`, không hỗ trợ WinSock/Web/Mobile.
 
 ---
 
@@ -495,3 +497,4 @@ storage/permissions.json    ← JSON-lines: path, owner_id, group_id, perm_bits,
 |:---:|:---|:---|
 | `3.0` | Thu gọn phạm vi 2 tuần (500 MB, ≥ 5 client, 1 thread/client, bỏ regex, bảng quyền 0–7, 3 tác nhân). | Khả thi và đo kiểm chứng được 100% khi bảo vệ đồ án. |
 | `3.1` | Chốt bộ **13 Use Case chính thức (v1.0)** tại `docs/uc-details/` + [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md); thay thế NFR-1..8 bằng **27 NFR chính thức** (20 Core MUST + 7 Stretch SHOULD) tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md); loại bỏ 8 NFR ảo tưởng. | Đồng bộ trực tiếp SRS ↔ 13 UC ↔ 27 NFR ↔ SDD để đội ngũ thi công không lệch mục tiêu. |
+| `3.2` | Chính thức hóa **`NFR-D4`** lên mức **SHOULD** (**28 NFR** = 20 MUST + 8 SHOULD) theo [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md): Client Keepalive (`PING`/`PONG` 10s), Bounded Auto-Reconnect (Chế độ 2 Re-Auth + CWD Restore + `secure_zero`), Active-Standby Failover (`--backup`, `RTO ≤ 5s`, `RPO = 0`); giữ rõ loại bỏ SLA 99.9%/năm & Active-Active. | Khắc phục lỗi cắt phiên nhàn rỗi 30s ở `client_net` và nâng độ chịu lỗi thực tế trên C11/POSIX không đổi `FSPProtocol.h`. |

@@ -1151,6 +1151,41 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         return;
     }
 
+    if (ev->ev_type == CLIENT_EV_CONN_STATE) {
+        char log_line[GUI_PATH_MAX + 320];
+        gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
+        append_log(app, log_line);
+
+        char status_msg[GUI_HOST_MAX + 256];
+        gui_main_outcome_t outcome = gui_main_handle_event_lang(&app->main_state, ev, status_msg,
+                                                                sizeof(status_msg), app->lang);
+        if (outcome == GUI_MAIN_EV_RECONNECTING) {
+            if (app->lbl_conn_info && status_msg[0] != '\0') {
+                gtk_label_set_text(GTK_LABEL(app->lbl_conn_info), status_msg);
+            }
+        } else if (outcome == GUI_MAIN_EV_RECONNECTED) {
+            if (ev->endpoint_host[0] != '\0') {
+                size_t hlen = strnlen(ev->endpoint_host, sizeof(app->connected_host) - 1u);
+                memcpy(app->connected_host, ev->endpoint_host, hlen);
+                app->connected_host[hlen] = '\0';
+            }
+            if (ev->endpoint_port != 0)
+                app->connected_port = ev->endpoint_port;
+            if (app->entry_remote_path) {
+                gtk_entry_set_text(GTK_ENTRY(app->entry_remote_path), app->main_state.remote_cwd);
+            }
+            update_header_label(app);
+            sync_buttons_sensitivity(app);
+            if (!app->main_state.nav_busy) {
+                request_remote_list(app, app->main_state.remote_cwd);
+            }
+        } else if (outcome == GUI_MAIN_EV_CONN_LOST) {
+            sync_buttons_sensitivity(app);
+            handle_session_expired(app, status_msg);
+        }
+        return;
+    }
+
     if (ev->ev_type != CLIENT_EV_RESULT)
         return;
 
@@ -1318,6 +1353,9 @@ int main(int argc, char **argv) {
     memset(&app, 0, sizeof(app));
     app.lang = FSP_LANG_EN;
 
+    client_net_endpoint_t backup_eps[FSP_MAX_ENDPOINTS];
+    size_t backup_count = 0;
+
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
             fsp_lang_t parsed = FSP_LANG_EN;
@@ -1333,6 +1371,16 @@ int main(int argc, char **argv) {
             } else {
                 fprintf(stderr, "Unknown --lang value '%s', defaulting to 'en'.\n", argv[i] + 7);
             }
+        } else if ((strcmp(argv[i], "--backup") == 0 && i + 1 < argc) ||
+                   strncmp(argv[i], "--backup=", 9) == 0) {
+            const char *spec = (argv[i][8] == '=') ? (argv[i] + 9) : argv[++i];
+            client_net_endpoint_t ep;
+            if (backup_count + 1u < FSP_MAX_ENDPOINTS &&
+                client_net_parse_endpoint(spec, &ep) == 0) {
+                backup_eps[backup_count++] = ep;
+            } else {
+                fprintf(stderr, fsp_i18n_tr(app.lang, FSP_MSG_CLI_BAD_BACKUP_FMT), spec);
+            }
         }
     }
 
@@ -1340,6 +1388,9 @@ int main(int argc, char **argv) {
     if (!app.net) {
         fprintf(stderr, "Failed to start FSP client network thread.\n");
         return 1;
+    }
+    if (backup_count > 0u) {
+        (void)client_net_set_endpoints(app.net, backup_eps, backup_count);
     }
 
     gui_login_create(&app);

@@ -458,6 +458,112 @@ static int test_i18n_english_errors_log_and_queue(void) {
     return 0;
 }
 
+/* @covers: UC02, UC03, NFR-D4, NFR-F1, NFR-F2, NFR-F4 */
+static int test_nfr_d4_conn_state_events_and_i18n(void) {
+    /* Kiem tra toan ven tu dien EN/VI cho moi khoa i18n */
+    for (size_t i = 0; i < fsp_i18n_count(); ++i) {
+        const char *en = fsp_i18n_tr(FSP_LANG_EN, (fsp_msg_id_t)i);
+        const char *vi = fsp_i18n_tr(FSP_LANG_VI, (fsp_msg_id_t)i);
+        CHECK(en != NULL && en[0] != '\0', "moi khoa i18n EN phai co gia tri");
+        CHECK(vi != NULL && vi[0] != '\0', "moi khoa i18n VI phai co gia tri");
+    }
+
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+    CHECK(gui_main_begin_nav(&st, CMD_LIST, 55), "lock nav_busy");
+    CHECK(gui_main_begin_op(&st, 66), "lock op_busy");
+
+    client_net_event_t ev;
+    char msg[256];
+    char log_line[512];
+
+    /* 1. CLIENT_CONN_RECONNECTING khong duoc mo khoa nav_busy/op_busy */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_RECONNECTING;
+    ev.retry_attempt = 2u;
+    ev.retry_max = 4u;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_RECONNECTING,
+          "RECONNECTING outcome");
+    CHECK(st.nav_busy && st.op_busy, "RECONNECTING khong pha vo nav_busy/op_busy");
+    CHECK(strstr(msg, "2/4") != NULL && strstr(msg, "127.0.0.1:8089") != NULL &&
+              strstr(msg, "Reconnecting") != NULL,
+          "EN reconnecting banner");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_RECONNECTING,
+          "VI RECONNECTING outcome");
+    CHECK(strstr(msg, "2/4") != NULL && strstr(msg, "127.0.0.1:8089") != NULL &&
+              strstr(msg, "kết nối lại") != NULL,
+          "VI reconnecting banner");
+
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "RECONNECT") != NULL && strstr(log_line, "127.0.0.1:8089") != NULL,
+          "RECONNECTING log line");
+
+    /* 2. CLIENT_CONN_RECONNECTED cap nhat remote_cwd & format log EN/VI */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_RECONNECTED;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/docs");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_RECONNECTED,
+          "RECONNECTED outcome");
+    CHECK(strcmp(st.remote_cwd, "/home/an/docs") == 0, "RECONNECTED cap nhat remote_cwd");
+    CHECK(st.nav_busy && st.op_busy, "RECONNECTED khong mo khoa nham busy");
+
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "127.0.0.1:8089") != NULL && strstr(log_line, "/home/an/docs") != NULL,
+          "EN RECONNECTED log line");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_VI);
+    CHECK(strstr(log_line, "127.0.0.1:8089") != NULL && strstr(log_line, "/home/an/docs") != NULL &&
+              strstr(log_line, "kết nối lại") != NULL,
+          "VI RECONNECTED log line");
+
+    /* 3. CLIENT_CONN_AUTH_FAILED giai phong busy va bao loi 401 ro nghia */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_AUTH_FAILED;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "AUTH_FAILED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(!st.nav_busy && !st.op_busy, "AUTH_FAILED giai phong busy");
+    CHECK(strstr(msg, "401") != NULL, "EN AUTH_FAILED co ma 401");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "VI AUTH_FAILED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(strstr(msg, "401") != NULL && strstr(msg, "Xác thực") != NULL, "VI AUTH_FAILED sach VI");
+
+    /* 4. CLIENT_CONN_DISCONNECTED giai phong busy va bao mat ket noi */
+    CHECK(gui_main_begin_nav(&st, CMD_CD, 77), "re-lock nav_busy");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_DISCONNECTED;
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "DISCONNECTED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(!st.nav_busy && !st.op_busy, "DISCONNECTED giai phong busy");
+    CHECK(strstr(msg, "Connection lost") != NULL, "EN DISCONNECTED message");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "VI DISCONNECTED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(strstr(msg, "Mất kết nối") != NULL, "VI DISCONNECTED message");
+
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -470,6 +576,7 @@ int main(void) {
     RUN_TEST(test_perm_dialog_bit_mapping_and_level, passed);
     RUN_TEST(test_search_input_normalization, passed);
     RUN_TEST(test_i18n_english_errors_log_and_queue, passed);
+    RUN_TEST(test_nfr_d4_conn_state_events_and_i18n, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

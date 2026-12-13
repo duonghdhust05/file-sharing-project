@@ -1,17 +1,17 @@
 # BỘ KHUNG & CHECKLIST YÊU CẦU PHI CHỨC NĂNG (NFR FRAMEWORK & CHECKLIST)
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-> **Trạng thái:** `v1.0 Chính thức (Baseline) — Đã chốt 20 Core (MUST) + 7 Bổ trợ (SHOULD) = 27 NFR`  
-> **Cập nhật theo:** [SRS.md](../pdf-document/SRS.md) v3.1 · [SDD.md](../pdf-document/SDD.md) v2.1 · [UC-CHECKLIST.md](UC-CHECKLIST.md) · [uc-details/](README.md)  
-> **Bối cảnh thực tế:** C11 + POSIX Raw TCP Socket + `pthread` + GTK 3 trên Linux/WSL2. M1 & M2 đã hoàn thiện lõi C11; M3 & M4 triển khai bám sát bộ 27 NFR này.
+> **Trạng thái:** `v1.1 Chính thức (Baseline) — Đã chốt 20 Core (MUST) + 8 Bổ trợ (SHOULD) = 28 NFR`  
+> **Cập nhật theo:** [SRS.md](../pdf-document/SRS.md) v3.2 · [SDD.md](../pdf-document/SDD.md) v2.1 · [UC-CHECKLIST.md](UC-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [uc-details/](README.md)  
+> **Bối cảnh thực tế:** C11 + POSIX Raw TCP Socket + `pthread` + GTK 3 trên Linux/WSL2. M1–M4 triển khai & kiểm chứng bám sát bộ 28 NFR này.
 
 ---
 
 ## QUY ƯỚC PHÂN LOẠI ĐÃ CHỐT
 
 * `[x]` 🟢 **TIER 1 — Bộ Lõi Bắt Buộc (20 mục — `MUST`):** Đã chốt bắt buộc để đạt yêu cầu đồ án, đo kiểm chứng được trực tiếp qua demo & CTest.
-* `[x]` 🟡 **TIER 2 — Bộ Bổ Trợ Hợp Lý (7 mục — `SHOULD`):** Đã chốt đưa vào phạm vi chính thức (đa phần M1/M2 đã có sẵn nền tảng hoặc tốn ít công bổ sung).
-* `[ ]` 🔴 **TIER 3 — Loại Bỏ / Anti-Illusion (8 mục — `OUT-OF-SCOPE`):** Chủ động loại khỏi đồ án để tránh phình phạm vi và tránh đặt mục tiêu ảo.
+* `[x]` 🟡 **TIER 2 — Bộ Bổ Trợ Hợp Lý (8 mục — `SHOULD`):** Đã chốt đưa vào phạm vi chính thức (bao gồm `NFR-D4` theo ADR-0001).
+* `[ ]` 🔴 **TIER 3 — Loại Bỏ / Anti-Illusion (7 mục — `OUT-OF-SCOPE`):** Chủ động loại khỏi đồ án để tránh phình phạm vi và tránh đặt mục tiêu ảo (gồm cả SLA 99.9%/năm & Active-Active Multi-Master ngoài `NFR-D4`).
 
 ---
 
@@ -57,7 +57,7 @@
 | [x] | **NFR-D1** | 🟢 MUST | **Cô lập lỗi theo từng client (Fail-Closed):** 1 client ngắt đột ngột hoặc gửi gói rác không làm sập server; cleanup hook hủy phiên và xóa `.part` trong < 1s. | Tắt ngang 1 client đang upload dở trong khi các client khác vẫn chạy. | `UC03`, `UC08`, `UC09`, `UC10`, `UC11` |
 | [x] | **NFR-D2** | 🟢 MUST | **Chống chết tiến trình & tái sử dụng cổng nhanh:** Bỏ qua `SIGPIPE` (`SIG_IGN`) và bật `SO_REUSEADDR`. | Khởi động lại server ngay trên cổng `8088` không dính `Address already in use`. | `UC01`–`UC03`, `UC08`, `UC09` |
 | [x] | **NFR-D3** | 🟡 SHOULD | **Thu hồi kết nối treo (Timeout & Heartbeat):** Hỗ trợ `PING`/`PONG` và đặt `SO_RCVTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`) để giải phóng kết nối chết/im lặng. | Kết nối socket im lặng quá 30s → server đóng kết nối và thu hồi session (M1.5). | `UC03`, `UC08`, `UC09` |
-| [ ] | **NFR-D4** | 🔴 LOẠI | *(Loại bỏ)* Auto-reconnect, Multi-server failover, Uptime 99.9%. | Ngoài phạm vi đồ án mạng LAN 1 server. | — |
+| [x] | **NFR-D4** | 🟡 SHOULD | **Client Resilience & Active-Standby Failover (Mode 2):** Heartbeat `PING`/`PONG` (`10s`), auto-reconnect backoff mũ có chặn trên + jitter (`0.5s→4s`, tối đa 4 vòng), xoay vòng endpoint dự phòng (`--backup`, tối đa 4), tự Re-Auth + phục hồi `cwd` (`secure_zero()` khi thoát/`401`/cạn retry, cấm retry lệnh ghi/truyền file và dừng ngay khi `401`); đạt **`RTO ≤ 5s`** & **`RPO = 0`** (dữ liệu đã commit). *(Giữ ngoài phạm vi: SLA 99.9%/năm & Active-Active — [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md))* | Fault-injection loopback thật trong `fsp_test_client_net` & `fsp_test_gui_main` (Release + ASan+UBSan + TSan). | `UC02`–`UC09`, `UC12`, `UC13` |
 
 ---
 
@@ -106,23 +106,23 @@
 
 ---
 
-## MA TRẬN PHÂN BỔ 27 NFR CHÍNH THỨC VÀO 13 USE CASE
+## MA TRẬN PHÂN BỔ 28 NFR CHÍNH THỨC VÀO 13 USE CASE
 
 | Mã UC | Core NFR áp dụng trực tiếp (🟢 MUST) | Stretch NFR áp dụng (🟡 SHOULD) | Trọng tâm kiểm chứng NFR tại UC |
 |:-:|:---|:---|:---|
 | **UC01** | `A4, C2, D2, E3, F2, F3, G1–G3, H1` | `A5, C3, E4, H2` | Salt 16B + SHA-256, khóa mutex chống đăng ký trùng, ghi atomic `users.json` + `permissions.json` |
-| **UC02** | `A4, C1, C2, D2, E2, E3, F2, F3, G1–G3, H1` | `C3, E4, H2` | Constant-time hash, cấp token 64 hex, lockout 5 lần sai + TTL 30p, đồng thời ≥ 5 client |
-| **UC03** | `A4, C2, D1, D2, E2, G1–G3, H1` | `D3, H2` | Hủy token tức thì khi logout hoặc đứt TCP (`cleanup hook`), `SO_RCVTIMEO = 30s` |
-| **UC04** | `A4, B2, C2, E1, E2, F1, F2, G1–G3, H1` | `B3, F4, H2` | `realpath()` sandbox, `can_access(READ)`, ẩn `.part`, phản hồi ≤ 1s |
-| **UC05** | `A4, C2, E1, E2, F1, F2, G1–G3, H1` | `B3, F4, H2` | Chặn `cd ../../..` thoát `/`, giữ `cwd` khi `403`/`404` |
-| **UC06** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, F4, H2` | `realpath()` thư mục cha, `can_access(WRITE)`, ghi atomic `permissions.json` |
-| **UC07** | `A4, C2, E1, E2, F1, F2, G1–G3, H1` | `A5, B3, F4, H2` | Chỉ xóa thư mục rỗng, đồng bộ đổi tên cây con trong `permissions.json` dưới mutex |
-| **UC08** | `A1–A4, B1, B2, C1, C2, D1, D2, E1, E2, F1, F2, G1–G3, H1` | `A5, C3, D3, F4, H2` | Khớp 500 MB, CRC32 chunk 64 KB, `.part` + xóa khi lỗi/đứt mạng, RAM O(1), UI không treo |
-| **UC09** | `A1–A4, B1, B2, C1, C2, D1, D2, E1, E2, F1, F2, G1–G3, H1` | `C3, D3, F4, H2` | Khớp 500 MB, RAM O(1), Local pane vẫn cuộn/bấm mượt, `READ` trên chính file |
+| **UC02** | `A4, C1, C2, D2, E2, E3, F2, F3, G1–G3, H1` | `C3, D4, E4, H2` | Constant-time hash, cấp token 64 hex, lockout 5 lần sai + TTL 30p, đồng thời ≥ 5 client, Mode 2 Re-Auth dừng ngay khi `401` |
+| **UC03** | `A4, C2, D1, D2, E2, G1–G3, H1` | `D3, D4, H2` | Hủy token tức thì khi logout hoặc đứt TCP (`cleanup hook`), `SO_RCVTIMEO = 30s`, `secure_zero()` khi thoát/đăng xuất |
+| **UC04** | `A4, B2, C2, E1, E2, F1, F2, G1–G3, H1` | `B3, D4, F4, H2` | `realpath()` sandbox, `can_access(READ)`, ẩn `.part`, phản hồi ≤ 1s, tự failover read-only `DIR_LIST` |
+| **UC05** | `A4, C2, E1, E2, F1, F2, G1–G3, H1` | `B3, D4, F4, H2` | Chặn `cd ../../..` thoát `/`, giữ `cwd` khi `403`/`404`, khôi phục `saved_cwd` (fallback `home`) sau reconnect |
+| **UC06** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, D4, F4, H2` | `realpath()` thư mục cha, `can_access(WRITE)`, ghi atomic `permissions.json`, không retry mù khi đứt TCP |
+| **UC07** | `A4, C2, E1, E2, F1, F2, G1–G3, H1` | `A5, B3, D4, F4, H2` | Chỉ xóa thư mục rỗng, đồng bộ đổi tên cây con trong `permissions.json` dưới mutex, fail-closed khi đứt TCP |
+| **UC08** | `A1–A4, B1, B2, C1, C2, D1, D2, E1, E2, F1, F2, G1–G3, H1` | `A5, C3, D3, D4, F4, H2` | Khớp 500 MB, CRC32 chunk 64 KB, `.part` + xóa khi lỗi/đứt mạng, RAM O(1), UI không treo, `RPO = 0` & không tự upload lại mù |
+| **UC09** | `A1–A4, B1, B2, C1, C2, D1, D2, E1, E2, F1, F2, G1–G3, H1` | `C3, D3, D4, F4, H2` | Khớp 500 MB, RAM O(1), Local pane vẫn cuộn/bấm mượt, `READ` trên chính file, failover Standby đọc nguyên dữ liệu đã commit |
 | **UC10** | `A1–A4, B1, B2, C1, C2, D1, E1, E2, F1, F2, G1–G3, H1` | `A5, F4, H2` | Manifest 2 pha, bỏ symlink, chặn `..` trong `rel_path`, đủ perm cho mọi mục con |
 | **UC11** | `A1–A4, B1, B2, C1, C2, D1, E1, E2, F1, F2, G1–G3, H1` | `F4, H2` | Lọc từng mục con theo `can_access(READ)`, Zero-Leak file `PRIVATE`, báo `skipped` |
-| **UC12** | `A4, B2, C2, E1, E2, F1, F2, F3, G1–G3, H1` *(+ kế thừa UC09)* | `B3, E4, F4, H2` | Zero-Leak tìm kiếm, giới hạn 100 kết quả, phản hồi ≤ 1s LAN, chạy nền không treo UI |
-| **UC13** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, C3, F4, H2` | Đủ 8 bước `0–7`, `PRIVATE`+`0666` vẫn `403`, đệ quy an toàn, lưu bền vững `.tmp` |
+| **UC12** | `A4, B2, C2, E1, E2, F1, F2, F3, G1–G3, H1` *(+ kế thừa UC09)* | `B3, D4, E4, F4, H2` | Zero-Leak tìm kiếm, giới hạn 100 kết quả, phản hồi ≤ 1s LAN, chạy nền không treo UI, read-only retry sau reconnect |
+| **UC13** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, C3, D4, F4, H2` | Đủ 8 bước `0–7`, `PRIVATE`+`0666` vẫn `403`, đệ quy an toàn, lưu bền vững `.tmp` (`RPO = 0` sau failover) |
 
 ---
 
