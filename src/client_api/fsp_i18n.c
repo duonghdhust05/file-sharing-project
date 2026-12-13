@@ -204,9 +204,10 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
 
     [FSP_MSG_BTN_OK] = {"OK", "Đồng ý"},
 
-    [FSP_MSG_CLI_USAGE_FMT] =
-        {"Usage: %s [host [port]] [--host <host>] [--port <port>] [--lang en|vi]\n",
-         "Sử dụng: %s [host [port]] [--host <host>] [--port <port>] [--lang en|vi]\n"},
+    [FSP_MSG_CLI_USAGE_FMT] = {"Usage: %s [host [port]] [--host <host>] [--port <port>] [--backup "
+                               "<host:port>] [--lang en|vi]\n",
+                               "Sử dụng: %s [host [port]] [--host <host>] [--port <port>] "
+                               "[--backup <host:port>] [--lang en|vi]\n"},
     [FSP_MSG_CLI_BAD_PORT] = {"[Error] Invalid port number\n", "[Lỗi] Cổng không hợp lệ\n"},
     [FSP_MSG_CLI_BAD_ARG_FMT] = {"[Error] Invalid argument: %s\n",
                                  "[Lỗi] Tham số không hợp lệ: %s\n"},
@@ -302,6 +303,22 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
                                     "Đã thu hồi chia sẻ %s của %s\n"},
     [FSP_MSG_CLI_LANG_SET_FMT] = {"CLI language set to: %s\n", "Đã đổi ngôn ngữ CLI sang: %s\n"},
     [FSP_MSG_CLI_LANG_CUR_FMT] = {"Current CLI language: %s\n", "Ngôn ngữ CLI hiện tại: %s\n"},
+    [FSP_MSG_CLI_BAD_BACKUP_FMT] =
+        {"[Error] Invalid --backup endpoint '%s' (expected host:port)\n",
+         "[Lỗi] Địa chỉ --backup không hợp lệ '%s' (đúng dạng host:port)\n"},
+
+    [FSP_MSG_CONN_RECONNECTING_HEADER_FMT] = {"Reconnecting (%u/%u) to %s:%u...",
+                                              "Đang kết nối lại (%u/%u) tới %s:%u..."},
+    [FSP_MSG_CONN_RECONNECTING_LOG_FMT] = {"> RECONNECT (%u/%u) %s:%u ...",
+                                           "> RECONNECT (%u/%u) %s:%u ..."},
+    [FSP_MSG_CONN_RECONNECTED_LOG_FMT] = {"> RECONNECTED to %s:%u (CWD: %s)",
+                                          "> Đã kết nối lại tới %s:%u (Thư mục: %s)"},
+    [FSP_MSG_CONN_DISCONNECTED_ERR] =
+        {"Connection lost and automatic reconnect failed. Please sign in again.",
+         "Mất kết nối và tự động kết nối lại thất bại. Vui lòng đăng nhập lại."},
+    [FSP_MSG_CONN_AUTH_FAILED_ERR] =
+        {"Automatic re-authentication failed (401). Please sign in again.",
+         "Xác thực lại tự động thất bại (401). Vui lòng đăng nhập lại."},
 };
 
 static bool contains_ci(const char *hay, const char *needle) {

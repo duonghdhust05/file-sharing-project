@@ -61,7 +61,7 @@ target_include_directories(fsp_cli_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inclu
 target_link_libraries(fsp_cli_core PUBLIC fsp_client_api)
 
 add_executable(fsp_client_cli src/client_cli/cli_main.c)
-target_link_libraries(fsp_client_cli PRIVATE fsp_cli_core)
+target_link_libraries(fsp_client_cli PRIVATE fsp_cli_core fsp_client_net)
 
 # Client Multi-threaded Network Layer (M4.2 - NFR-F1): pthread + callback seam cho GTK g_idle_add
 add_library(fsp_client_net STATIC

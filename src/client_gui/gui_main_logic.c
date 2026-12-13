@@ -68,7 +68,58 @@ gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client
                                               char *out_err, size_t out_err_size, fsp_lang_t lang) {
     if (out_err && out_err_size > 0)
         out_err[0] = '\0';
-    if (!st || !ev || ev->ev_type != CLIENT_EV_RESULT)
+    if (!st || !ev)
+        return GUI_MAIN_EV_NONE;
+
+    if (ev->ev_type == CLIENT_EV_CONN_STATE) {
+        switch (ev->conn_state) {
+            case CLIENT_CONN_RECONNECTING:
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size,
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTING_HEADER_FMT),
+                             ev->retry_attempt, ev->retry_max,
+                             ev->endpoint_host[0] ? ev->endpoint_host : "?",
+                             (unsigned)ev->endpoint_port);
+                }
+                return GUI_MAIN_EV_RECONNECTING;
+
+            case CLIENT_CONN_RECONNECTED:
+                if (ev->path[0] != '\0') {
+                    snprintf(st->remote_cwd, sizeof(st->remote_cwd), "%s", ev->path);
+                }
+                return GUI_MAIN_EV_RECONNECTED;
+
+            case CLIENT_CONN_AUTH_FAILED:
+                st->nav_busy = false;
+                st->op_busy = false;
+                st->list_req_id = 0;
+                st->cd_req_id = 0;
+                st->op_req_id = 0;
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size, "%s",
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_AUTH_FAILED_ERR));
+                }
+                return GUI_MAIN_EV_CONN_LOST;
+
+            case CLIENT_CONN_DISCONNECTED:
+                st->nav_busy = false;
+                st->op_busy = false;
+                st->list_req_id = 0;
+                st->cd_req_id = 0;
+                st->op_req_id = 0;
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size, "%s",
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_DISCONNECTED_ERR));
+                }
+                return GUI_MAIN_EV_CONN_LOST;
+
+            case CLIENT_CONN_NONE:
+            default:
+                return GUI_MAIN_EV_NONE;
+        }
+    }
+
+    if (ev->ev_type != CLIENT_EV_RESULT)
         return GUI_MAIN_EV_NONE;
 
     bool matched_list = (st->list_req_id != 0 && ev->req_id == st->list_req_id);
@@ -363,6 +414,32 @@ void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t ou
     if (!ev) {
         out[0] = '\0';
         return;
+    }
+
+    if (ev->ev_type == CLIENT_EV_CONN_STATE) {
+        const char *host = ev->endpoint_host[0] ? ev->endpoint_host : "?";
+        switch (ev->conn_state) {
+            case CLIENT_CONN_RECONNECTING:
+                snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTING_LOG_FMT),
+                         ev->retry_attempt, ev->retry_max, host, (unsigned)ev->endpoint_port);
+                return;
+            case CLIENT_CONN_RECONNECTED:
+                snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTED_LOG_FMT), host,
+                         (unsigned)ev->endpoint_port, ev->path[0] ? ev->path : "/");
+                return;
+            case CLIENT_CONN_AUTH_FAILED:
+                snprintf(out, out_size, "> RECONNECT ... %s",
+                         fsp_i18n_tr(lang, FSP_MSG_CONN_AUTH_FAILED_ERR));
+                return;
+            case CLIENT_CONN_DISCONNECTED:
+                snprintf(out, out_size, "> RECONNECT ... %s",
+                         fsp_i18n_tr(lang, FSP_MSG_CONN_DISCONNECTED_ERR));
+                return;
+            case CLIENT_CONN_NONE:
+            default:
+                out[0] = '\0';
+                return;
+        }
     }
 
     const char *label = cmd_label(ev->cmd_type);

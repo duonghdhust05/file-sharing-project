@@ -70,7 +70,10 @@ typedef enum {
     GUI_MAIN_EV_REMOTE_CD_OK,
     GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
     GUI_MAIN_EV_OP_OK_REFRESH_LOCAL,
-    GUI_MAIN_EV_ERROR
+    GUI_MAIN_EV_ERROR,
+    GUI_MAIN_EV_RECONNECTING,
+    GUI_MAIN_EV_RECONNECTED,
+    GUI_MAIN_EV_CONN_LOST
 } gui_main_outcome_t;
 
 /** Khởi tạo trạng thái màn hình chính (không bận, local_cwd & remote_cwd hợp lệ). */
