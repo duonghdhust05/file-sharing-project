@@ -14,6 +14,7 @@
 #include "server/fsp_auth_handler.h"
 #include "server/fsp_dispatcher.h"
 #include "server/fsp_perm.h"
+#include "server/fsp_search.h"
 #include "server/fsp_server.h"
 #include "server/fsp_session.h"
 #include "server/fsp_transfer.h"
@@ -62,7 +63,9 @@ static int register_handlers(void) {
     fsp_auth_register_handlers();
     if (fsp_vfs_register_handlers() != 0)
         return -1;
-    return fsp_transfer_register_handlers();
+    if (fsp_transfer_register_handlers() != 0)
+        return -1;
+    return fsp_search_register_handlers();
 }
 
 int main(int argc, char **argv) {
@@ -82,7 +85,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 
     if (register_handlers() != 0) {
-        fprintf(stderr, "Cannot initialize server modules or register VFS handlers\n");
+        fprintf(stderr, "Cannot initialize server modules or register handlers\n");
         fsp_session_destroy_all();
         fsp_user_db_destroy();
         fsp_perm_db_destroy();
