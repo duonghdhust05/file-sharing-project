@@ -498,7 +498,8 @@ static int test_cli_language_switching(void) {
     CHECK(fsp_cli_exec_line(NULL, "help", out, err) == FSP_CLI_OK, "help in VI");
     char buf[2048];
     read_stream(out, buf, sizeof(buf));
-    CHECK(strstr(buf, "Danh sach lenh") != NULL, "VI help printed");
+    CHECK(strstr(buf, "Danh sách lệnh") != NULL && strstr(buf, "đích danh") != NULL,
+          "VI help printed with proper Vietnamese spelling");
 
     CHECK(fsp_cli_exec_line(NULL, "lang jp", out, err) == FSP_CLI_ERR, "invalid lang fails");
 

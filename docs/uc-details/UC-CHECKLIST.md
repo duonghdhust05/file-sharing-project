@@ -5,7 +5,7 @@
 * **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-12-14` (đối chiếu thực tế nhánh `develop` @ `fbe3ceb`: đã hoàn tất M1–M2–M3.1–M3.3–M4 gồm `UC01`–`UC09` & `UC13` đủ `share_list`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` và tự tạo `./storage` khi `fsp_server` khởi chạy từ thư mục trống; **15/15 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`. Ghi chú: nhánh remote `origin/feat/m3-filesystem-transfer` @ `3d77bc5` đã có 2 commit `UC10`–`UC12` chờ tích hợp/kiểm chứng ở Wave 1)
+* **Ngày rà soát hiện trạng repo:** `2026-12-14` (nhánh `integrate/wave1-m3-folder-search` — hoàn tất **Wave 1**: đủ **13/13 UC** `UC01`–`UC13` gồm M1–M2–M3.1–M3.5–M4, đồng bộ cột `owner` dạng `username` cho `SEARCH_QUERY`, kiểm chứng E2E An–Bình–Chi 3 cấp 20 file và **17/17 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -25,16 +25,15 @@
 | **UC07** | [Xóa (`rm`) / Đổi tên (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`FS_DELETE`/`FS_RENAME` kèm rollback nguyên tử)* |
 | **UC08** | [Upload một file](UC08-upload-file.md) | R3 | MUST | M3 + M1 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(64 KB, `.part` + `linkat`, Probe 4, 500 MB O(1) RAM)* |
 | **UC09** | [Download một file](UC09-download-file.md) | R3 | MUST | M3 + M1 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(64 KB + CRC32, kiểm tra `READ`/phiên từng chunk)* |
-| **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.4** *(đã có Manifest Client API/CLI/`client_net` & GTK M4.5)* |
-| **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.4** *(đã có Manifest Client API/CLI/`client_net` & GTK M4.5)* |
-| **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [ ] | [x] | [x] | [~] | **Chờ Server M3.5** *(đã có API `search`, CLI `find`, `client_net` & GTK M4.6)* |
+| **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(Manifest 2 pha + rollback, bỏ symlink, test 3 cấp 20 file + 0-byte + `409`)* |
+| **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(Manifest lọc `READ`, báo `skipped`, Zero-Leak file `PRIVATE` `0666`)* |
+| **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`fsp_search.c`, lọc `READ` Zero-Leak, `<= 100`, TSV `username`, include `UC09`)* |
 | **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c`)* |
 
-### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`develop` @ `fbe3ceb`)
-1. **Wave 1 — M3.4 & M3.5 (`UC10`–`UC12`):** Chưa merge vào `develop`. Trên `origin/feat/m3-filesystem-transfer` (`3d77bc5`) đã có sẵn 2 commit (`7805380` folder transfer và `3d77bc5` `fsp_search.c` kèm 2 file test) cần review, tích hợp vào `develop` và chạy full `tdd-refactor` + `preflight-audit` + E2E.
-2. **Wave 2 — Tier 2 C11 Hardening (chi tiết 11 mục trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Phát hiện các điểm cần gia cố trên `develop`: `fsp_auth_handler.c` (`password[128]` cắt cụt mật khẩu 128 ký tự theo `FR-1.1`, thiếu rollback khi `prepare_home` lỗi, chưa check `jf.overflow`), `fsp_perm.c` (`strtok()` không thread-safe, `strcat()`, cắt cụt `p_esc[512]`/`acl_str[256]`, thiếu `fsync`/`ferror`), `fsp_user.c` & `fsp_session.c` (`*_destroy` lock, `g_failures` eviction, constant-time token, `CLOCK_MONOTONIC`, reap session hết hạn), và `fsp_server.c` (`SO_SNDTIMEO`, giới hạn `FSP_MAX_CLIENTS`).
+### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`Wave 1` hoàn tất — chuyển sang `Wave 2`)
+1. **Wave 2 — Tier 2 C11 Hardening (chi tiết 11 mục trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Các điểm cần gia cố trên mã lõi M1/M2: `fsp_auth_handler.c` (`password[128]` cắt cụt mật khẩu 128 ký tự theo `FR-1.1`, thiếu rollback khi `prepare_home` lỗi, chưa check `jf.overflow`), `fsp_perm.c` (`strtok()` không thread-safe, `strcat()`, cắt cụt `p_esc[512]`/`acl_str[256]`, thiếu `fsync`/`ferror`), `fsp_user.c` & `fsp_session.c` (`*_destroy` lock, `g_failures` eviction, constant-time token, `CLOCK_MONOTONIC`, reap session hết hạn), và `fsp_server.c` (`SO_SNDTIMEO`, giới hạn `FSP_MAX_CLIENTS`).
 
-> **Các điểm đã được xử lý trên `develop` (`fbe3ceb`):** hoàn thành tích hợp M3.1–M3.3 (`UC01`–`UC09`), `UC13` `share_list` TSV/JSON qua `fsp_auth_handler.c` / `fsp_client_api.c` / CLI `share`/`unshare` / GTK `gui_dialogs.c`, bổ sung `M1.5` `SO_RCVTIMEO = 30s` (`fsp_server.c`), tự tạo `./storage` & `./storage/server_root` khi `fsp_server` khởi chạy (`server_main.c`), và đồng bộ `@covers` + `CHECK_NO_FD_LEAK` + `CHECK_NO_PART_FILES`.
+> **Các điểm đã hoàn tất trên Wave 1:** tích hợp M3.4–M3.5 (`UC10`–`UC12`), đổi `fsp_server_manifest_entry_t` tránh xung đột với `fsp_client_api.h`, đồng bộ `SEARCH_QUERY` trả `username` (khớp `SRS §6.4` & `DIR_LIST`), kiểm tra `jf.overflow` fail-closed trong `fsp_search.c`/`fsp_transfer.c`, kiểm chứng E2E An–Bình–Chi 3 cấp 20 file (`tests/test_client_api.c`), và đạt **17/17 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`.
 
 ---
 
@@ -101,17 +100,17 @@
 - **UC10 — Upload cả thư mục (`FOLDER_UPLOAD_REQ` — MUST)**
   - [x] Đặc tả chuẩn tại [UC10-upload-thu-muc.md](UC10-upload-thu-muc.md)
   - [x] Client API `fsp_client_upload_folder` (dựng manifest `opendir`/`readdir`, bỏ symlink) + CLI (`putdir`) + `client_net` (`CMD_UPLOAD_DIR`)
-  - [ ] Server `FOLDER_UPLOAD_REQ`: tạo trước cây thư mục + truyền từng file theo UC08 + tạo bản ghi quyền cho **mọi** file/thư mục con
-  - [ ] Test thư mục 3 cấp, 20 file (SRS §9)
+  - [x] Server `FOLDER_UPLOAD_REQ`: tạo trước cây thư mục + rollback pha 1 + truyền từng file theo UC08 + tạo bản ghi quyền cho **mọi** file/thư mục con (`src/server/fsp_transfer.c`)
+  - [x] Test thư mục 3 cấp, 20 file (SRS §9 — `tests/test_folder_transfer.c` & E2E `tests/test_client_api.c`)
 - **UC11 — Download cả thư mục (`FOLDER_DOWNLOAD_REQ` — MUST)**
   - [x] Đặc tả chuẩn tại [UC11-download-thu-muc.md](UC11-download-thu-muc.md)
-  - [ ] Server dựng manifest lọc theo quyền `READ`, trả kèm danh sách mục bị bỏ qua (`skipped`, `FR-4.3`)
+  - [x] Server dựng manifest lọc theo quyền `READ`, trả kèm số mục bị bỏ qua (`skipped`, `FR-4.3` — `src/server/fsp_transfer.c`)
   - [x] Client API `fsp_client_download_folder` (tạo trước cây thư mục + tải từng file + đếm `skipped`) + CLI (`getdir`) + `client_net` (`CMD_DOWNLOAD_DIR`)
 
 ### Nhóm R5 — Tìm kiếm (`UC12`)
 - **UC12 — Tìm kiếm file theo tên + tải từ kết quả (`SEARCH_QUERY`, include `UC09` — MUST)**
   - [x] Đặc tả chuẩn tại [UC12-tim-kiem-file.md](UC12-tim-kiem-file.md)
-  - [ ] Server `fsp_search.c`: tìm chuỗi con không phân biệt hoa thường, lọc đuôi (`SHOULD`), lọc 100% qua `fsp_can_access(..., READ)`, giới hạn ≤ 100 kết quả
+  - [x] Server `fsp_search.c`: tìm chuỗi con không phân biệt hoa thường, lọc đuôi (`SHOULD`), lọc 100% qua `fsp_can_access(..., READ)`, trả `username`, giới hạn ≤ 100 kết quả (`tests/test_search.c` & E2E `tests/test_client_api.c`)
   - [x] Client API `fsp_client_search` + CLI (`find`) + `client_net` (`CMD_SEARCH`)
   - [x] Hộp thoại Tìm kiếm GTK có nút Download (`gui_dialogs.c` — M4.6, `FR-7.5`)
 
@@ -127,4 +126,4 @@
 ### Nhóm Nền tảng & Tích hợp cuối (`R7` + NFR)
 - [x] **M1 Core:** Socket `send_exact`/`recv_exact`, Frame 42B + CRC32, Dispatcher, Server `1 thread/client`, `PING`/`PONG` (`tests/test_packet.c`, `tests/test_network_core.c`)
 - [x] **M1.5:** Đã đặt socket timeout `SO_RCVTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`, kèm `fsp_server_set_recv_timeout_ms()` và test `test_idle_recv_timeout` trong `tests/test_network_core.c` — `NFR-D3`)
-- [ ] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi chạy trọn vẹn trên GTK 3 & file 500 MB dưới ASan/UBSan *(chờ hoàn tất M3.4–M3.5; đã xong Probe 6 ≥ 5 client đồng thời tại `tests/test_concurrency.c` — M4.7, và 15/15 CTest PASS Release/ASan+UBSan/TSan)*
+- [x] **E2E Demo SRS §3.4 & §9:** Kịch bản An — Bình — Chi (3 cấp 20 file, chia sẻ đệ quy, tìm kiếm + tải, Zero-Leak `PRIVATE` `0666`, `skipped`) & file 500 MB đã vượt qua tự động trên **17/17 CTest** (`Release`, `Debug ASan+UBSan`, `TSan`, biên dịch sạch `fsp_client_gui` GTK 3) — sẵn sàng chạy demo tương tác trên GTK 3.
