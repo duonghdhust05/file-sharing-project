@@ -3,7 +3,7 @@
 
 > **Mục đích:** Tài liệu này quy định cách làm việc, nguyên tắc viết mã, chuẩn kiểm thử và ranh giới an toàn cho mọi AI Coding Agent (Cursor, Claude, Copilot, Gemini, ChatGPT...) và 4 thành viên trong dự án.
 > **Nguyên tắc tối cao:** Developer là người quyết định (Lead / Gatekeeper). Agent là cộng sự thi công có kiểm soát: không tự ý vượt phạm vi, không sinh code rác, không tạo test đối phó.
-> **Nguồn sự thật duy nhất về yêu cầu:** [docs/pdf-document/SRS.md](docs/pdf-document/SRS.md) v3.1. Nếu tài liệu khác mâu thuẫn với SRS, **SRS thắng**.
+> **Nguồn sự thật duy nhất về yêu cầu:** [docs/pdf-document/SRS.md](docs/pdf-document/SRS.md) v3.2. Nếu tài liệu khác mâu thuẫn với SRS, **SRS thắng**.
 
 ---
 
@@ -88,8 +88,9 @@ Kiểm thử end-to-end bắt buộc trước demo: bảng truy vết SRS §9.
 ## 5. LỆNH THƯỜNG DÙNG
 
 ```bash
-# 1. Format code:
+# 1. Format code & kiểm tra Living Docs Governance:
 find include src tests -type f \( -name "*.h" -o -name "*.c" \) -exec clang-format -i {} +
+python3 scripts/check_docs_governance.py
 
 # 2. Build & chạy test:
 cmake -B build -S .

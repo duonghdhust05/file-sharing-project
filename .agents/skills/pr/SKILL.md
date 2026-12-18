@@ -57,6 +57,7 @@ PR body template (if no repo template overrides it):
 ## Verification
 - [ ] `tdd-refactor` pass & Refactor Report completed (if code changes apply)
 - [ ] `clang-format --dry-run --Werror` (v18.1.3)
+- [ ] `python3 scripts/check_docs_governance.py` (Living Docs Governance & `@covers` sync)
 - [ ] `ctest` Release build
 - [ ] `ctest` Debug (`-fsanitize=address,undefined`)
 - [ ] `ctest` TSan (`-fsanitize=thread`)

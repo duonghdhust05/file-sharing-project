@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Tìm kiếm .Search) & M2 — Phân quyền .Permission)`  
 > **Yêu cầu gốc:** `R5 .File Search)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC12 §3.3, FR-5.1–5.5, FR-6.1, FR-7.5), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC12 §3.3, FR-5.1–5.5, FR-6.1, FR-7.5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 

@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M2 — Quản lý người dùng, Phiên & Phân quyền .Auth & Permissions)`  
 > **Yêu cầu gốc:** `R1 .User Management)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC03, FR-1.5, NFR-4), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC03, FR-1.5, NFR-4), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -22,7 +22,7 @@
 - Bảo đảm khi client ngắt kết nối đột ngột, server cũng tự động hủy phiên và dọn tài nguyên .fail-closed).
 
 ##### 1.2. Tính năng Cốt lõi
-- Hủy `token` khỏi bảng phiên khi nhận `AUTH_LOGOUT`.
+- Hủy `token` khỏi bảng phiên khi nhận `AUTH_LOGOUT` (yêu cầu `"token"` tường minh khớp `ctx->token` của chính socket, từ chối đánh tráo hoặc thiếu token bằng `401` — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)).
 - Tự động hủy `token` và đóng kết nối khi `recv.)`/`send.)` trả về `<= 0` .ngắt kết nối TCP).
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền

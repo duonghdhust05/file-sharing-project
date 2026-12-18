@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Truyền dữ liệu .Transfer) & M1 — Socket/Frame`  
 > **Yêu cầu gốc:** `R3 .File Upload/Download)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .FR-3.1–3.3, FR-3.6, FR-6.1, FR-7.3, FR-7.4, NFR-1–3, NFR-6), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-3.1–3.3, FR-3.6, FR-6.1, FR-7.3, FR-7.4, NFR-1–3, NFR-6), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 

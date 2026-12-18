@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu .VFS & Transfer)`  
 > **Yêu cầu gốc:** `R2 .File Management Commands — similar to FTP DELE/RMD, RNFR+RNTO)` · **Ưu tiên:** `SHOULD`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .FR-2.5, FR-2.6, FR-6.1, NFR-5), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-2.5, FR-2.6, FR-6.1, NFR-5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 

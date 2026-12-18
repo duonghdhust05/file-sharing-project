@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M2 — Quản lý người dùng, Phiên & Phân quyền .Auth & Permissions)`  
 > **Yêu cầu gốc:** `R1 .User Management: Account registration and login)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC02 §3.3, FR-1.4, FR-1.6, FR-1.7, FR-7.1), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC02 §3.3, FR-1.4, FR-1.6, FR-1.7, FR-7.1), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -23,7 +23,7 @@
 
 ##### 1.2. Tính năng Cốt lõi
 - So khớp mật khẩu bằng cách băm `SHA-256.salt + password)` với giá trị lưu trong `storage/users.json`.
-- Cấp phát `session token` và lưu vào bảng phiên .bảo vệ bằng `pthread_mutex_t`).
+- Cấp phát `session token` và lưu vào bảng phiên .bảo vệ bằng `pthread_mutex_t`), giới hạn PA1 tối đa `FSP_MAX_SESSIONS_PER_USER = 8` phiên đồng thời/user (vượt trần trả `409 Conflict`, cùng socket đăng nhập lại chính user được tự thay slot — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)).
 - Đặt thư mục hiện tại của phiên = `/home/<username>`.
 - *.COULD)* Tự động hết hạn token sau 30 phút không hoạt động .FR-1.6) và khóa tạm tài khoản sau 5 lần sai mật khẩu liên tiếp .FR-1.7).
 

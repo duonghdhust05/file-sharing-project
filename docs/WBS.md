@@ -2,7 +2,7 @@
 ## PHÂN CHIA CÔNG VIỆC CHO NHÓM 4 THÀNH VIÊN ĐỘC LẬP (GROUP 7)
 
 * **Dự án:** Client-Server Online File Sharing Application (Topic 6)
-* **Phiên bản:** 2.1 (Đồng bộ với [SRS.md](pdf-document/SRS.md) v3.1, [SDD.md](pdf-document/SDD.md) v2.1, [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md), [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) và 13 UC v1.0 tại [uc-details/](uc-details/README.md))
+* **Phiên bản:** 2.2 (Đồng bộ với [SRS.md](pdf-document/SRS.md) v3.2, [SDD.md](pdf-document/SDD.md) v2.1, [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md), [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) — 28 NFR, [ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md), [ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md) và 13 UC tại [uc-details/](uc-details/README.md))
 * **Ngôn ngữ thống nhất:** **C (Chuẩn C11)** — POSIX Raw TCP Sockets (`<sys/socket.h>`), `pthread`, GTK 3
 * **Nguyên tắc làm việc:** Module hóa cao độ (High Cohesion, Loose Coupling) — Làm việc song song dựa trên hợp đồng giao thức (`FSPProtocol.h`) và lộ trình 2 tuần tại [LEARNING-ROADMAP.md](archive/LEARNING-ROADMAP.md).
 
@@ -20,7 +20,7 @@
    * Mỗi thành viên phát triển trên nhánh riêng (`feat/m1-network-engine`, `feat/m2-auth-permissions`, `feat/m3-filesystem-transfer`, `feat/m4-gui-client`).
    * Với module nghiệp vụ/mạng (M1–M3, tích hợp `fsp_client_api`, `client_net`, Sans-IO `gui_*_logic`), áp dụng chu trình **Contract-First Vertical-Slice TDD**: chốt Contract/Invariants (`plan-drift`) → RED theo từng slice nhỏ kèm AI bổ sung edge case → Minimum GREEN tối giản (`adversarial-tdd`) → **Purposeful REFACTOR** theo Bộ khung tiêu chuẩn cố định A–F (`tdd-refactor`) trên nền [c11_test_template.c](TDD/templates/c11_test_template.c) & [test_util.h](../tests/test_util.h).
    * Mỗi hàm `test_*()` gắn comment `/* @covers: UCxx, FR-x.y, NFR-xx */` và kiểm tra `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES`.
-   * Chỉ tạo PR vào nhánh `develop` sau khi chạy sạch `clang-format` (v18.1.3) và toàn bộ test CTest qua được cả `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
+   * Chỉ tạo PR vào nhánh `develop` sau khi chạy sạch `clang-format` (v18.1.3), `python3 scripts/check_docs_governance.py` và toàn bộ test CTest qua được cả `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
 
 ---
 
@@ -145,7 +145,7 @@
 | :--- | :---: | :--- |
 | **Mốc 1: Thông luồng Mạng & CLI** | Cuối Ngày 5 | Server chạy `1 thread/client`. Dùng CLI client đăng ký, đăng nhập và gọi thành công `ls`, `cd`, `mkdir`, `pwd` qua kết nối TCP thật. |
 | **Mốc 2: Tính năng Hoàn chỉnh trên GUI** | Cuối Ngày 10 | Toàn bộ 7 yêu cầu cốt lõi (`UC01`–`UC13`) hoạt động thông suốt qua giao diện GTK 2 ngăn. |
-| **Mốc 3: Tổng duyệt Demo & Báo cáo** | Cuối Ngày 14 | Đạt 100% các mục trên [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) và 27 mục trên [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md); chạy sạch `ASan+UBSan` (`NFR-G1`) & `TSan` (`NFR-C3`), hoàn thành demo An — Bình — Chi (SRS §3.4). |
+| **Mốc 3: Tổng duyệt Demo & Báo cáo** | Cuối Ngày 14 | Đạt 100% các mục trên [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) và 28 mục trên [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md); chạy sạch `check_docs_governance.py`, `ASan+UBSan` (`NFR-G1`) & `TSan` (`NFR-C3`), hoàn thành demo An — Bình — Chi (SRS §3.4). |
 
 ---
 
@@ -163,6 +163,49 @@ Nếu tiến độ gặp khó khăn, nhóm tuân thủ nghiêm ngặt thứ tự
 Áp dụng quy trình **Contract-First Vertical-Slice TDD** (`plan-drift` → `adversarial-tdd` → `tdd-refactor` → `preflight-audit`) và bộ tiêu chuẩn cố định **A–F** tại [fsp-standards-framework.md](../.agents/skills/tdd-refactor/references/fsp-standards-framework.md):
 
 - [x] **Wave 1 — Hoàn tất 100% Tier 1 MUST (`UC10`–`UC12`):** Tích hợp & rà soát `origin/feat/m3-filesystem-transfer` (`7805380`, `3d77bc5`), đổi `fsp_server_manifest_entry_t`, đồng bộ `SEARCH_QUERY` trả `username`, kiểm chứng E2E An–Bình–Chi 3 cấp 20 file, hoàn tất `tdd-refactor` + `preflight-audit` (**17/17 CTest PASS** `Release`/`ASan+UBSan`/`TSan` + `clang-format` 18.1.3).
-- [ ] **Wave 2 — Tier 2 C11 Hardening (`tdd-refactor` Repo Audit M1 → M2 → M3 → M4):** Hoàn tất 9 mục hardening mã nguồn trong [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) (`NFR-A5b/c/d`, `NFR-C2b/c/d`, `NFR-D3b`, `NFR-E3b`, `NFR-E4b`), xuất Báo cáo Refactor cho từng module và giữ 100% `ctest` xanh trên `Release`/`ASan+UBSan`/`TSan`.
-- [ ] **Wave 3 — Tier 2 Verification (Stress & Boundary/Fuzz):** Đưa toàn bộ mục *Đề xuất test bổ sung* từ Wave 1–2 vào vòng RED mới (`NFR-G5`, `NFR-G6`: stress đa luồng `≥ 5` client tranh chấp & bộ ca biên/dị dạng cố định trong CTest).
-- [ ] **Wave 4 *(Tùy chọn — Tier 3)*:** Chỉ kích hoạt sau khi xong Wave 1–3 và có ADR + xác nhận cập nhật SRS (SQLite/Hash Index, Full Multi-Role RBAC + Audit Log, TLS 1.3, ThreadPool/`epoll`).
+- [x] **Wave 2 — Tier 2 C11 Hardening (`tdd-refactor` Repo Audit M1 → M2 → M3 → M4):** Đã hoàn tất 9/9 mục hardening mã nguồn trong [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) (`NFR-A5b/c/d`, `NFR-C2b/c/d`, `NFR-D3b`, `NFR-E3b`, `NFR-E4b`), sạch 100% trên `Release`/`ASan+UBSan`/`TSan`.
+- [x] **Wave 3 — Tier 2 Verification, Resilience (`ADR-0001`) & Multi-User Hardening (`ADR-0002`):** Đã hoàn tất `NFR-G5`, `NFR-G6`, `NFR-D4` ([ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md): heartbeat `10s`, auto-reconnect Mode 2, `--backup` failover), và 4 lát cắt Multi-User/Split-Brain ([ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md): PA1 8 phiên/user `409`, `ctx->token` binding, username không phân biệt hoa/thường, `fsp_vfs_normalize_virtual()`, `fsp_perm_update()` nguyên tử + chặn leo thang `SHARE` + ACL `413`, khóa `storage/.fsp_server.lock`), cùng cổng tự động `scripts/check_docs_governance.py`.
+- [ ] **Wave 4 *(Tùy chọn — Tier 3)*:** Chỉ kích hoạt sau khi xong Đợt 1–2 chốt tài liệu (§6) và có ADR + xác nhận cập nhật SRS (SQLite/Hash Index, Full Multi-Role RBAC + Audit Log, TLS 1.3, ThreadPool/`epoll`).
+
+---
+
+## 6. KẾ HOẠCH ĐIỀU PHỐI 2 ĐỢT: ĐỒNG BỘ TÀI LIỆU & PHẢN BIỆN CHÉO (CHỐT DỰ ÁN)
+
+> **Mục tiêu:** Chấm dứt tình trạng chỉ phát hiện lỗ hổng khi chạy demo trực tiếp bằng cách: (1) đồng bộ toàn bộ `docs/pdf-document/` và `docs/uc-details/` theo đúng hiện trạng `src/` mới nhất trên `develop`, sau đó (2) tổ chức **phản biện chéo (Red-Team)** giữa 4 thành viên theo **7 Trục Đối Kháng** để làm dày `Pre/Main/Post/Alternative/Exception/Concurrency Flows` và xử lý triệt để các lỗ hổng phát hiện trước khi chốt hồ sơ bảo vệ.
+> **Quy chuẩn trình bày & mẫu bảng phản biện UC:** xem [docs/uc-details/README.md](uc-details/README.md).
+
+### 6.1. Đợt 1 — Đồng bộ Tài liệu theo Hiện trạng `src/` (`As-Built Truth Sync`)
+
+* **Nguyên tắc chia file không xung đột:** 13 file `UC01`–`UC13` tách độc lập theo thành viên; với `SDD.md` và `SRS.md`, M1–M3 cập nhật phần/chương của mình (nhánh `docs/wave1-m<1..4>-sync`) và M4 hợp nhất cuối đợt.
+
+| Thành viên | Nhánh làm việc | Tài liệu phụ trách Đợt 1 | Trọng tâm đồng bộ với `src/` trên `develop` | Trạng thái |
+| :--- | :--- | :--- | :--- | :---: |
+| **M1 — Trần Sỹ Nguyên** (`20235985`) | `docs/wave1-m1-sync` | • `SDD.md` §1, §2 (HLD), §3 (FSP Wire), §4 (M1)<br>• [UC08](uc-details/UC08-upload-file.md), [UC09](uc-details/UC09-download-file.md)<br>• [docs/TDD/README.md](TDD/README.md), [docs/archive/CICD.md](archive/CICD.md) | `SO_RCVTIMEO` + `SO_SNDTIMEO` (30s), `FSP_MAX_CLIENTS = 64`, khóa `storage/.fsp_server.lock` (`fcntl F_SETLK`), graceful shutdown; đồng bộ `.part` + `linkat` + re-check `READ`/phiên từng chunk + số đo 500 MB O(1) RSS trong `UC08`–`UC09`; cập nhật `check_docs_governance.py` trong `CICD.md` và `SRS v3.3` trong `TDD/README.md`; sửa lỗi gõ `.`→`(`. | [ ] |
+| **M2 — Bùi Đức Hiếu** (`20235931`) | `docs/wave1-m2-sync` | • `SDD.md` §5 (M2)<br>• [UC01](uc-details/UC01-dang-ky-tai-khoan.md), [UC02](uc-details/UC02-dang-nhap.md), [UC03](uc-details/UC03-dang-xuat.md), [UC13](uc-details/UC13-phan-quyen-chia-se.md)<br>• Phần `FR-1`, `FR-6` của `SRS.md` | Wave 2 + [ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md): mật khẩu 6–128B, username không phân biệt hoa/thường (`409`), rollback khi `prepare_home` lỗi, `CLOCK_MONOTONIC` + xả `g_failures`, PA1 `FSP_MAX_SESSIONS_PER_USER = 8` (`409` + self-slot replace), `ctx->token` binding, `fsp_perm_update()` nguyên tử + `fsync` + `fsp_vfs_normalize_virtual()` + recursive `SHARE` guard + ACL `413`; sửa lỗi gõ `.`→`(`. | [ ] |
+| **M3 — Vũ Nhật Minh Dương** (`20235925`) | `docs/wave1-m3-sync` | • `SDD.md` §6 (M3)<br>• [UC04](uc-details/UC04-liet-ke-thu-muc.md), [UC05](uc-details/UC05-doi-thu-muc-hien-tai.md), [UC06](uc-details/UC06-tao-thu-muc.md), [UC07](uc-details/UC07-xoa-doi-ten.md), [UC10](uc-details/UC10-upload-thu-muc.md), [UC11](uc-details/UC11-download-thu-muc.md), [UC12](uc-details/UC12-tim-kiem-file.md)<br>• Phần `FR-2..FR-5` của `SRS.md` | Thứ tự khóa `fsp_vfs_lock → g_perm_lock → g_user_lock`, `fsp_vfs_normalize_virtual()`, `O_NOFOLLOW` + `*at()`, rollback Disk ↔ Metadata (`FS_DELETE`/`FS_RENAME`/`FOLDER_UPLOAD`), chặn `rm`/`mv` đụng upload đang chạy (`409` busy), `DIR_LIST`/`SEARCH_QUERY` trả `username` Zero-Leak, `skipped` trong `UC11`; sửa lỗi gõ `.`→`(` và khớp 100% wire JSON/TSV. | [ ] |
+| **M4 — Hà Đức Dương** (`20235923` — *Docs Lead*) | `docs/wave1-m4-sync` | • `SDD.md` §7 (M4), §8 (Test), §9 (đóng Vấn đề mở)<br>• Hợp nhất [SRS.md](pdf-document/SRS.md) (`v3.3`), [SDD.md](pdf-document/SDD.md) (`v2.2`), [docs/README.md](README.md), [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md), [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md), [CHECKPOINT-DEMO-GUIDE.md](CHECKPOINT-DEMO-GUIDE.md) | `fsp_client_api` (fail-closed octal mode), `fsp_i18n` (EN mặc định / VI tùy chọn), `client_net` Mode 2 ([ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md)), Sans-IO `gui_*_logic`, sửa lỗi `gui_dialogs.c`; **đóng toàn bộ `SDD §9` (Vấn đề mở)** theo quyết định thực tế; kiểm duyệt merge & chạy `check_docs_governance.py`. | [ ] |
+
+* **Cổng chốt Đợt 1 (`GATE 1`):** 4/4 nhánh merge sạch vào `develop`; 13/13 file `UC01`–`UC13` hết lỗi syntax `.`→`(` và khớp `src/`; `SRS.md` đạt `v3.3`, `SDD.md` đạt `v2.2` (đã đóng §9); `python3 scripts/check_docs_governance.py` báo **PASSED (0 lỗi)**.
+
+---
+
+### 6.2. Đợt 2 — Phản biện Chéo (`Red-Team`) & Làm dày Kịch bản Khó
+
+* **Nguyên tắc bắt buộc:** *Người viết code module không tự phản biện chính mình.* Mỗi thành viên dùng **7 Trục Đối Kháng** ([uc-details/README.md](uc-details/README.md)) để tấn công bộ UC được phân công, đối chiếu trực tiếp với `src/` và `tests/`:
+
+| Người phản biện (Red-Teamer) | Bộ UC phản biện | Trọng tâm tấn công & kiểm chứng | Trạng thái |
+| :--- | :--- | :--- | :---: |
+| **M1 — Trần Sỹ Nguyên** | **`UC10`, `UC11`** *(của M3)* + góc nhìn lỗi mạng/framing trên `UC08`–`UC09` | Cắt TCP giữa chunk, gói dính/tách từng byte, lật 1 bit CRC32 ở chunk đầu/giữa/cuối, slow-reader đụng `SO_SNDTIMEO`, upload đè `409`, manifest vượt `128 KB`, file `0 byte` & `500 MB`. | [ ] |
+| **M2 — Bùi Đức Hiếu** | **`UC04`, `UC05`, `UC06`, `UC07`, `UC12`** *(của M3)* | Đổi quyền giữa lúc người khác đang `ls`/`find`/`cd`, `PRIVATE + 0666` Zero-Leak, `rm`/`mv` thư mục chứa file của user khác, rò rỉ thông tin tồn tại giữa `403` và `404`, path ảo lách quyền. | [ ] |
+| **M3 — Vũ Nhật Minh Dương** | **`UC01`, `UC02`, `UC03`, `UC13`** *(của M2)* + phản biện chéo tài liệu **`UC08`, `UC09`** *(M1 đồng bộ Đợt 1)* | Race đăng ký trùng tên / hoa-thường, brute-force lockout + đăng nhập 2–9 tab cùng user, đánh tráo token giữa socket, `PERM_SET` đệ quy trên `/` hoặc thư mục có file user khác, lỗi ghi `.tmp`/rollback, `.part` & `linkat` khi đụng `rm`/`mv`, xóa thư mục khi tab khác đang `cd` bên trong. | [ ] |
+| **M4 — Hà Đức Dương** | **Toàn bộ E2E GUI / CLI / Failover trên `UC01`–`UC13`** | Bấm đúp nút gửi, nhập khoảng trắng/UTF-8/mode sai, mở 2–9 cửa sổ GUI cùng 1 tài khoản, tắt nóng Primary khi đang mở dialog Quyền / Tìm kiếm / Upload dở, bật nhầm 2 server (split-brain), đổi EN↔VI giữa phiên. | [ ] |
+
+* **Quy tắc Phân loại Triage (bắt buộc cho mọi phát hiện ở Đợt 2 — chống Scope Creep):**
+  1. **`[A — FIX NGAY]`:** Lỗ hổng bảo mật, hỏng dữ liệu, crash/UB, deadlock/data-race hoặc vi phạm MUST/SHOULD đã chốt → xử lý theo chu trình `plan-drift` → `adversarial-tdd` (`RED` → `Min GREEN`) → `tdd-refactor` → `preflight-audit`, rồi cập nhật vào `UCxx`.
+  2. **`[B — ĐÃ CHẶN, BỔ SUNG DOC/TEST]`:** Mã nguồn đã chặn đúng nhưng tài liệu UC chưa ghi hoặc thiếu test hồi quy → bổ sung luồng `AF`/`EF` vào `UCxx` và thêm test gắn `@covers` trong `tests/`.
+  3. **`[C — KNOWN LIMITATION / OUT-OF-SCOPE]`:** Vượt phạm vi đồ án (TLS, Resume, Active-Active, kế thừa quyền cha...) → ghi minh bạch tại `SRS §5.3` hoặc `ADR` để chủ động trả lời khi bảo vệ, **không tự ý code mở rộng**.
+
+* **Cổng chốt Đợt 2 (`GATE 2 — CHỐT DỰ ÁN`):**
+  - [ ] 13/13 file `UC01`–`UC13` nâng lên **v2.0** (đủ 7 Trục Đối Kháng + bảng Triage & chữ ký Red-Teamer).
+  - [ ] 100% mục nhãn `[A]` đã sửa xong và có test hồi quy `@covers`.
+  - [ ] Toàn bộ CI Gate xanh 100%: `clang-format 18.1.3 --dry-run --Werror`, `python3 scripts/check_docs_governance.py`, `ctest` trên `Release` (+ GTK 3), `Debug ASan+UBSan`, `TSan` và `FSP_M3_Transfer_Large` (500 MB).

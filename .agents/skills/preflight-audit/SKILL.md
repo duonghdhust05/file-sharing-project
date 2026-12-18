@@ -33,6 +33,9 @@ cmake -B build-tsan -S . -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -g -O1"
 cmake --build build-tsan --parallel
 ctest --test-dir build-tsan --output-on-failure
+
+# 5. Living Docs Governance (canonical roles, links, @covers traceability, NFR-G3)
+python3 scripts/check_docs_governance.py
 ```
 
 *(If running on Windows without WSL available in the current shell, note clearly which checks could not be executed locally and must be verified on Linux/WSL or CI.)*
@@ -49,10 +52,11 @@ Cross-check `git diff --stat` and `git diff HEAD` against `tdd-refactor/referenc
    - **Fail-Closed I/O & Atomicity:** Does `send_exact()`/`recv_exact()` error (`<= 0` excluding `EINTR`) close the socket, release session/resources, and `unlink()` any `.part` file? Do `users.json`/`permissions.json` write via `.tmp` + `rename()`?
    - **Sandbox, Lock Order & Authz:** Are all client paths normalized + verified with `realpath()` + `O_NOFOLLOW` under `./storage/server_root`? Is lock order `fsp_vfs_lock -> g_perm_lock -> g_user_lock` preserved with zero lock held across socket I/O? Are `401`/`403` enforced with zero bypasses?
 4. **Test Quality & Immutability (F1–F5):** Confirm zero fake tests (`assert(1)`, always-true stubs), `@covers` tags present, `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES` used, and no locked RED assertions weakened.
+5. **Living Docs Governance (`.agents/skills/living-docs-governance/SKILL.md`):** Confirm `scripts/check_docs_governance.py` passes (no duplicate canonical docs, no dead links, all checked `[x]` items backed by `@covers`), verify behavior/limit changes in `include/` or `src/` are synced to canonical docs (`UC-CHECKLIST.md`, `NFR-CHECKLIST.md`, `UCxx`, or `docs/adrs/`), and reject unmeasured claims.
 
 ## 3. Handoff Summary
 
 Present concisely:
-- **Checks Table:** `clang-format`, `Release`, `ASan+UBSan`, `TSan` (PASS / FAIL / NOT RUN + test counts).
-- **Diff Summary:** `git diff --stat` and any deviations from Micro-Plan.
+- **Checks Table:** `clang-format`, `Living Docs Governance`, `Release`, `ASan+UBSan`, `TSan` (PASS / FAIL / NOT RUN + test counts).
+- **Diff Summary:** `git diff --stat`, doc sync status (`SYNCED` or remaining drift items), and any deviations from Micro-Plan.
 - **Blocking Findings:** Any CRITICAL/HIGH issue found (must fix before PR/merge).

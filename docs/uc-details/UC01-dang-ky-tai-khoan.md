@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M2 — Quản lý người dùng, Phiên & Phân quyền .Auth & Permissions)`  
 > **Yêu cầu gốc:** `R1 .User Management: Account registration and login)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC01, FR-1.1–FR-1.3, FR-6.2, FR-7.1), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC01, FR-1.1–FR-1.3, FR-6.2, FR-7.1), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -23,7 +23,7 @@
 
 ##### 1.2. Tính năng Cốt lõi
 - Kiểm tra hợp lệ `username` .3–32 ký tự `[A-Za-z0-9_]`) và `password` .6–128 ký tự).
-- Chống trùng `username` với mã lỗi `409 Conflict` .`FSP_STATUS_CONFLICT`).
+- Chống trùng `username` (so khớp không phân biệt chữ hoa/thường để chống va chạm `/home/<username>` trên NTFS/WSL2 — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)) với mã lỗi `409 Conflict` .`FSP_STATUS_CONFLICT`).
 - Tài khoản đăng ký **đầu tiên** trên server tự động mang mã user = `1` .vai trò Quản trị viên / `Admin`).
 - Tự động tạo thư mục `/home/<username>` và bản ghi quyền mặc định .`owner` = user mới, `perm = 0755`, `level = PRIVATE`) trong `storage/permissions.json`.
 

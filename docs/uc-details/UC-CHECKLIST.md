@@ -1,11 +1,12 @@
 # CHECKLIST USE CASE CHÍNH THỨC & RÀ SOÁT TIẾN ĐỘ DỰ ÁN
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.1
-* **Checklist NFR chính thức (27 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
+* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.2
+* **Checklist NFR chính thức (28 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
+* **Quyết định kiến trúc (ADR):** [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
 * **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-12-14` (nhánh `integrate/wave1-m3-folder-search` — hoàn tất **Wave 1**: đủ **13/13 UC** `UC01`–`UC13` gồm M1–M2–M3.1–M3.5–M4, đồng bộ cột `owner` dạng `username` cho `SEARCH_QUERY`, kiểm chứng E2E An–Bình–Chi 3 cấp 20 file và **17/17 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`)
+* **Ngày rà soát hiện trạng repo:** `2026-12-18` (nhánh `develop` — hoàn tất **13/13 UC** `UC01`–`UC13`, **28/28 NFR** gồm **11 mục Wave 2 C11 Hardening**, **ADR-0001 (`NFR-D4` Resilience & Failover)** và **ADR-0002 (Multi-User Hardening & Split-Brain Lock)**; kiểm chứng **16/16 CTest** nhanh + `FSP_M3_Transfer_Large` 500 MB qua `clang-format` 18.1.3, `Release` + GTK 3, `Debug ASan+UBSan`, `TSan` và `scripts/check_docs_governance.py`)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -30,10 +31,11 @@
 | **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`fsp_search.c`, lọc `READ` Zero-Leak, `<= 100`, TSV `username`, include `UC09`)* |
 | **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c`)* |
 
-### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`Wave 1` hoàn tất — chuyển sang `Wave 2`)
-1. **Wave 2 — Tier 2 C11 Hardening (chi tiết 11 mục trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Các điểm cần gia cố trên mã lõi M1/M2: `fsp_auth_handler.c` (`password[128]` cắt cụt mật khẩu 128 ký tự theo `FR-1.1`, thiếu rollback khi `prepare_home` lỗi, chưa check `jf.overflow`), `fsp_perm.c` (`strtok()` không thread-safe, `strcat()`, cắt cụt `p_esc[512]`/`acl_str[256]`, thiếu `fsync`/`ferror`), `fsp_user.c` & `fsp_session.c` (`*_destroy` lock, `g_failures` eviction, constant-time token, `CLOCK_MONOTONIC`, reap session hết hạn), và `fsp_server.c` (`SO_SNDTIMEO`, giới hạn `FSP_MAX_CLIENTS`).
+### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`Wave 1 + Wave 2 + ADR-0001 + ADR-0002` đã hoàn tất)
+1. **Wave 2 — Tier 2 C11 Hardening (11/11 mục `[x]` trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Đã hoàn tất đầy đủ `NFR-A5b..d`, `NFR-C2b..d`, `NFR-D3b`, `NFR-E3b`, `NFR-E4b`, `NFR-G5`, `NFR-G6`.
+2. **ADR-0001 (`NFR-D4`) & ADR-0002 (Multi-User Hardening & Split-Brain Guard):** Đã bổ sung trần phiên đồng thời PA1 (`FSP_MAX_SESSIONS_PER_USER = 8`, `409 Conflict` + i18n EN/VI), siết `ctx->token` binding trên `AUTH_LOGOUT`/`PERM_GET`/`PERM_SET`, chống trùng username khác hoa/thường trên NTFS/WSL2, chuẩn hóa đường dẫn ảo `fsp_vfs_normalize_virtual()`, cập nhật phân quyền nguyên tử `fsp_perm_update()` + chặn leo thang `SHARE` đệ quy + ACL full `413`, fail-closed mode octal client API, sửa lỗi buffer trùng trong `gui_dialog_perm_open()`, và khóa POSIX `fcntl(F_SETLK)` trên `storage/.fsp_server.lock`.
 
-> **Các điểm đã hoàn tất trên Wave 1:** tích hợp M3.4–M3.5 (`UC10`–`UC12`), đổi `fsp_server_manifest_entry_t` tránh xung đột với `fsp_client_api.h`, đồng bộ `SEARCH_QUERY` trả `username` (khớp `SRS §6.4` & `DIR_LIST`), kiểm tra `jf.overflow` fail-closed trong `fsp_search.c`/`fsp_transfer.c`, kiểm chứng E2E An–Bình–Chi 3 cấp 20 file (`tests/test_client_api.c`), và đạt **17/17 CTest PASS** qua `clang-format` 18.1.3, `Release`, `Debug ASan+UBSan` và `TSan`.
+> **Cổng kiểm chứng tự động:** `clang-format 18.1.3 --dry-run --Werror`, `python3 scripts/check_docs_governance.py`, `Release` (+ GTK 3), `Debug ASan+UBSan` và `TSan` (`setarch x86_64 -R`).
 
 ---
 
@@ -42,7 +44,7 @@
 ### Nhóm R1 — Quản lý người dùng (`UC01`–`UC03`)
 - **UC01 — Đăng ký tài khoản (`AUTH_REGISTER` — MUST)**
   - [x] Đặc tả chuẩn tại [UC01-dang-ky-tai-khoan.md](UC01-dang-ky-tai-khoan.md)
-  - [x] `fsp_user_register`: validate `username` `[A-Za-z0-9_]{3,32}`, `password` 6–128 ký tự, salt 16 byte + SHA-256, user đầu tiên `id = 1` (Admin), trùng tên trả `409`
+  - [x] `fsp_user_register`: validate `username` `[A-Za-z0-9_]{3,32}`, `password` 6–128 ký tự, salt 16 byte + SHA-256, user đầu tiên `id = 1` (Admin), trùng tên không phân biệt hoa/thường trả `409` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
   - [x] `handle_auth_register`: đăng ký bản ghi quyền `/home/<username>` (`0755`, `PRIVATE`)
   - [x] Tạo thư mục vật lý `./storage/server_root/home/<username>` khi đăng ký (`FR-1.2`, `fsp_vfs_prepare_home`)
   - [x] Client API `fsp_client_register` (`tests/test_client_api.c`)
@@ -50,13 +52,13 @@
 - **UC02 — Đăng nhập (`AUTH_LOGIN` — MUST)**
   - [x] Đặc tả chuẩn tại [UC02-dang-nhap.md](UC02-dang-nhap.md)
   - [x] `fsp_user_verify_login` (constant-time compare, khóa tạm 5 phút sau 5 lần sai — `NFR-E4`)
-  - [x] `fsp_session_create` (token ngẫu nhiên, mutex, timeout 30 phút — `NFR-E4`)
+  - [x] `fsp_session_create` (token ngẫu nhiên, mutex, timeout 30 phút — `NFR-E4`, trần PA1 `FSP_MAX_SESSIONS_PER_USER = 8` trả `409 Conflict` + self-slot replace — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
   - [x] `handle_auth_login` trả `200 OK` + `token` + `"home"` (sai trả `401`)
   - [x] Client API `fsp_client_login` & Test Probe 2 (`tests/test_auth_permissions.c`, `test_client_api.c`)
   - [x] CLI (`login`) & GTK UI màn hình Đăng nhập (`gui_login.c` — M4.3, `tests/test_gui_login.c`)
 - **UC03 — Đăng xuất (`AUTH_LOGOUT` — MUST)**
   - [x] Đặc tả chuẩn tại [UC03-dang-xuat.md](UC03-dang-xuat.md)
-  - [x] `fsp_session_destroy` & `handle_auth_logout`
+  - [x] `fsp_session_destroy` & `handle_auth_logout` (ràng buộc chặt `ctx->token`, chặn cross-socket logout `401` — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
   - [x] Cleanup hook khi ngắt kết nối TCP đột ngột (`vfs_disconnect` hủy token + `on_disconnect` xóa `.part`, `FR-1.5`, `tests/test_vfs_commands.c`)
   - [x] Client API `fsp_client_logout` & Test Probe 2 dùng lại token sau logout → `401`
   - [x] CLI (`logout`) & nút `[Đăng xuất]` trên GTK GUI (`gui_main.c` — M4.3)
@@ -117,9 +119,9 @@
 ### Nhóm R6 — Phân quyền & Chia sẻ (`UC13`)
 - **UC13 — Xem / đặt quyền và mức chia sẻ (`PERM_GET`, `PERM_SET` — MUST)**
   - [x] Đặc tả chuẩn tại [UC13-phan-quyen-chia-se.md](UC13-phan-quyen-chia-se.md)
-  - [x] `fsp_perm.c`: thuật toán `can_access` bước 0–7, 9-bit `r/w/s`, `PRIVATE`/`SHARED`/`PUBLIC`, `grant`/`revoke`, `recursive`, lưu JSON-lines
+  - [x] `fsp_perm.c`: thuật toán `can_access` bước 0–7, 9-bit `r/w/s`, `PRIVATE`/`SHARED`/`PUBLIC`, `fsp_perm_update()` nguyên tử (1 khóa + 1 lần ghi đĩa + rollback), đệ quy kiểm tra `SHARE` từng nút con + hỗ trợ `"/"`, trần 32 ACL trả `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
   - [x] Test Probe 3 phủ bước 0–7 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
-  - [x] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: đã thống nhất `"perm_bits"`, `"owner"`, `share_list` TSV (`username\tmask`), `grant_user`+`grant_mask` / `revoke_user` (`404` khi user không tồn tại, `recursive=true` qua `fsp_client_grant_perm()`/`fsp_client_revoke_perm()`; test loopback `tests/test_client_api.c`, `test_client_net.c`)
+  - [x] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: ràng buộc `ctx->token`, chuẩn hóa path ảo `fsp_vfs_normalize_virtual()`, thống nhất `"perm_bits"`, `"owner"`, `share_list` TSV (`username\tmask`), `grant_user`+`grant_mask` / `revoke_user` (`404` khi user không tồn tại, `413` khi đầy 32 ACL, `recursive=true` qua `fsp_client_grant_perm()`/`fsp_client_revoke_perm()`; test loopback `tests/test_client_api.c`, `test_client_net.c`)
   - [x] CLI (`chmod`, `share`, `unshare`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`, `CMD_PERM_GRANT`, `CMD_PERM_REVOKE`)
   - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, danh sách chia sẻ `Thêm`/`Xóa` theo `username`, đệ quy)
 

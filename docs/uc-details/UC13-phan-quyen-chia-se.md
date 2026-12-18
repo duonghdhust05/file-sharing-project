@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M2 — Quản lý người dùng, Phiên & Phân quyền .Auth & Permissions)`  
 > **Yêu cầu gốc:** `R6 .Permission Management — similar to Linux)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC13 §3.3, FR-6.1–6.7, FR-7.6), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC13 §3.3, FR-6.1–6.7, FR-7.6), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -22,8 +22,8 @@
 
 ##### 1.2. Tính năng Cốt lõi
 - `PERM_GET`: Đọc chủ sở hữu, nhóm, 9 bit quyền .`r=4, w=2, s=1`), mức chia sẻ và `share_list` .hiển thị theo `username`).
-- `PERM_SET`: Cập nhật `perm`, `level`, thêm/xóa `username` trong `share_list` .yêu cầu vượt qua `can_access...., SHARE)`).
-- Hỗ trợ tùy chọn **đệ quy .`recursive`)** trên thư mục để áp dụng quyền/chia sẻ cho toàn bộ nội dung bên trong trong 1 thao tác .FR-6.4).
+- `PERM_SET`: Cập nhật `perm`, `level`, thêm/xóa `username` trong `share_list` nguyên tử qua `fsp_perm_update()` (1 khóa `g_perm_lock` + 1 lần ghi đĩa + rollback, chuẩn hóa đường dẫn ảo `fsp_vfs_normalize_virtual()`, ràng buộc `ctx->token`, trần 32 mục ACL trả `413 Payload Too Large` — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)).
+- Hỗ trợ tùy chọn **đệ quy .`recursive`)** trên thư mục để áp dụng quyền/chia sẻ cho các mục con mà actor thực sự có quyền `SHARE` (kể cả gốc `"/"`, chặn leo thang quyền sang tệp của user khác — FR-6.4).
 - Lưu bền vững vào `storage/permissions.json` .FR-6.5).
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
