@@ -1,7 +1,7 @@
 # CHECKLIST USE CASE CHÍNH THỨC & RÀ SOÁT TIẾN ĐỘ DỰ ÁN
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.2
+* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.3
 * **Checklist NFR chính thức (28 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Quyết định kiến trúc (ADR):** [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)
 * **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
