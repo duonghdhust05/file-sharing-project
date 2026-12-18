@@ -25,6 +25,12 @@
 fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, char* out_vpath,
                          size_t vpath_size, char* out_realpath, size_t realpath_size);
 
+/* Pure virtual-path normalization against cwd without touching disk.
+ * Resolves relative paths, strips trailing slashes, collapses '.' and '//'.
+ * Rejects empty/control/overflow with 400 and '..' escaping '/' with 403. */
+fsp_status_t fsp_vfs_normalize_virtual(const char* cwd, const char* input,
+                                       char out_vpath[FSP_PATH_MAX]);
+
 /* Register DIR_PWD/CHANGE/LIST/MKDIR and FS_DELETE/RENAME before accepting clients.
  * Returns 0 on success, -1 on registration failure (do not start the server).
  * Requests require an explicit valid token. Symlinks are not followed by these

@@ -751,6 +751,20 @@ static int test_tier3_perm_share_list_and_probe3(void) {
     CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "0750", "SHARED", true) ==
               FSP_STATUS_OK,
           "set BaoCao SHARED recursive");
+
+    /* Slice 3: mode octal sai phai fail-closed (-1), khong am tham doi thanh 0644 */
+    CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "999", "SHARED", false) == -1,
+          "invalid octal mode 999 rejected fail-closed");
+    CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "abc", "SHARED", false) == -1,
+          "non-octal mode abc rejected fail-closed");
+    CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "01000", "SHARED", false) == -1,
+          "out-of-range mode 01000 rejected fail-closed");
+    CHECK(fsp_client_set_perm(&cli_an, "/home/an_user/BaoCao", "+0644", "SHARED", false) == -1,
+          "signed mode +0644 rejected fail-closed");
+    memset(&info, 0, sizeof(info));
+    CHECK(fsp_client_get_perm(&cli_an, "/home/an_user/BaoCao", &info) == FSP_STATUS_OK &&
+              info.perm_bits == 0750u,
+          "invalid client mode calls did not alter server perm_bits 0750");
     CHECK(fsp_client_grant_perm(&cli_an, "/home/an_user/BaoCao", "binh", FSP_ACCESS_READ, true) ==
               FSP_STATUS_OK,
           "grant binh READ recursive -> 200");

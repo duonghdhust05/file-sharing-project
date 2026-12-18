@@ -36,7 +36,8 @@
 
 static int g_checks = 0;
 
-/* 1. Kiểm thử SHA-256 theo NIST Test Vectors */
+/* 1. Kiểm thử SHA-256 theo NIST Test Vectors
+ * @covers: UC01, UC02, FR-1.1, NFR-E3 */
 static int test_sha256(void) {
     char hex[65];
 
@@ -62,7 +63,8 @@ static int test_sha256(void) {
     return 0;
 }
 
-/* 2. Kiểm thử Quản lý Tài khoản (UserManager) */
+/* 2. Kiểm thử Quản lý Tài khoản (UserManager)
+ * @covers: UC01, UC02, FR-1.1, NFR-E3, NFR-E4 */
 static int test_users(void) {
     char db_file[] = "/tmp/fsp_test_users_XXXXXX";
     int fd = mkstemp(db_file);
@@ -1026,6 +1028,565 @@ cleanup:
     return rc;
 }
 
+static int s1_exchange_json(int fd, const char *event, const char *payload, long long *out_status,
+                            char *out_token, size_t out_token_sz) {
+    if (fsp_send_frame(fd, FSP_MSG_EVENT_REQ, event, payload, (uint32_t)strlen(payload)) != 0)
+        return -1;
+    fsp_frame_t resp;
+    if (fsp_recv_frame(fd, &resp) != 0)
+        return -1;
+    int rc = -1;
+    if (resp.payload && fsp_json_get_int((const char *)resp.payload, "status", out_status) == 0) {
+        rc = 0;
+        if (out_token && out_token_sz > 0) {
+            out_token[0] = '\0';
+            (void)fsp_json_get_str((const char *)resp.payload, "token", out_token, out_token_sz);
+        }
+    }
+    fsp_frame_free(&resp);
+    return rc;
+}
+
+/* 13. Kiểm thử PA1 giới hạn phiên đồng thời/user & siết ràng buộc ctx->token (Probe 2, Slice 1)
+ * @covers: UC02, UC03, UC13, FR-1.4, FR-1.5, NFR-C2, NFR-E2 */
+static int test_session_cap_pa1_and_ctx_token_binding(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char orig_cwd[PATH_MAX] = {0};
+    char tmp_dir[] = "/tmp/fsp_pa1_bind_XXXXXX";
+    int changed_dir = 0;
+    fsp_server_t *srv = NULL;
+    pthread_t srv_tid;
+    int srv_started = 0;
+    int cfd1 = -1, cfd2 = -1, cfd3 = -1;
+
+    /* Phần A: Unit test trần phiên PA1 & đếm theo user + thu hồi TTL */
+    FAIL_IF(fsp_session_init() != 0, "init session table for PA1");
+    fsp_session_set_max_per_user(2u);
+
+    char u_tok1[65] = {0}, u_tok2[65] = {0}, u_tok3[65] = {0}, b_tok[65] = {0};
+    FAIL_IF(fsp_session_create(10u, "an", u_tok1, sizeof(u_tok1)) != 0, "PA1 slot 1/2");
+    FAIL_IF(fsp_session_create(10u, "an", u_tok2, sizeof(u_tok2)) != 0, "PA1 slot 2/2");
+    FAIL_IF(fsp_session_active_count_for_user(10u) != 2u, "PA1 active count == 2");
+    FAIL_IF(fsp_session_create(10u, "an", u_tok3, sizeof(u_tok3)) != FSP_SESSION_ERR_LIMIT,
+            "PA1 3rd session for same user must return FSP_SESSION_ERR_LIMIT");
+    FAIL_IF(fsp_session_create(20u, "binh", b_tok, sizeof(b_tok)) != 0,
+            "PA1 cap is per-user; other user still gets slot");
+    FAIL_IF(fsp_session_active_count_for_user(20u) != 1u, "PA1 user 20 count == 1");
+
+    FAIL_IF(fsp_session_destroy(u_tok1) != 0, "destroy 1st slot");
+    FAIL_IF(fsp_session_active_count_for_user(10u) != 1u, "PA1 count drops to 1 after destroy");
+    FAIL_IF(fsp_session_create(10u, "an", u_tok3, sizeof(u_tok3)) != 0,
+            "freed slot allows new session");
+
+    /* Hết hạn TTL phải tự động giải phóng slot trước khi kiểm tra trần */
+    fsp_session_set_timeout_ms(80);
+    s2_sleep_ms(120);
+    FAIL_IF(fsp_session_create(10u, "an", u_tok1, sizeof(u_tok1)) != 0,
+            "expired sessions reaped before enforcing PA1 cap");
+    FAIL_IF(fsp_session_active_count_for_user(10u) != 1u, "active count == 1 after expiry reap");
+    fsp_session_set_timeout_ms(0);
+
+    /* Khôi phục mặc định (0 -> FSP_MAX_SESSIONS_PER_USER = 8) */
+    FAIL_IF(fsp_session_init() != 0, "reinit session for default cap");
+    fsp_session_set_max_per_user(0u);
+    for (size_t i = 0; i < FSP_MAX_SESSIONS_PER_USER; ++i) {
+        char dt[65] = {0};
+        FAIL_IF(fsp_session_create(30u, "def_u", dt, sizeof(dt)) != 0,
+                "default cap allows FSP_MAX_SESSIONS_PER_USER sessions");
+    }
+    FAIL_IF(fsp_session_create(30u, "def_u", u_tok3, sizeof(u_tok3)) != FSP_SESSION_ERR_LIMIT,
+            "default cap blocks (FSP_MAX_SESSIONS_PER_USER + 1)th session");
+
+    /* Phần B: Kiểm thử loopback PA1 (409 + self-replace) & Probe 2 ctx->token binding */
+    FAIL_IF(getcwd(orig_cwd, sizeof(orig_cwd)) == NULL, "save orig cwd");
+    FAIL_IF(mkdtemp(tmp_dir) == NULL || chdir(tmp_dir) != 0, "chdir isolated PA1 dir");
+    changed_dir = 1;
+
+    FAIL_IF(mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0,
+            "create isolated server_root");
+    FAIL_IF(fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
+                fsp_perm_db_init("storage/permissions.json") != 0,
+            "init isolated server DBs");
+    fsp_session_set_max_per_user(2u);
+
+    uint32_t an_id = 0, binh_id = 0;
+    FAIL_IF(fsp_user_register("an_user", "pass1234", "An", &an_id) != (int)FSP_STATUS_CREATED,
+            "register an_user");
+    FAIL_IF(fsp_user_register("binh", "pass1234", "Binh", &binh_id) != (int)FSP_STATUS_CREATED,
+            "register binh");
+    char home_buf[FSP_PATH_MAX];
+    FAIL_IF(fsp_vfs_prepare_home(an_id, home_buf) != FSP_STATUS_OK, "prepare an_user home");
+    FAIL_IF(fsp_vfs_prepare_home(binh_id, home_buf) != FSP_STATUS_OK, "prepare binh home");
+    FAIL_IF(fsp_perm_register("/home/an_user/doc.txt", an_id, 0640, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register perm metadata for /home/an_user/doc.txt");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    srv = fsp_server_create(0, 8);
+    FAIL_IF(srv == NULL, "create loopback server");
+    fsp_server_set_verbose(srv, 0);
+    FAIL_IF(pthread_create(&srv_tid, NULL, s1_run_server, srv) != 0, "start server");
+    srv_started = 1;
+
+    uint16_t port = fsp_server_port(srv);
+    cfd1 = fsp_connect("127.0.0.1", port);
+    cfd2 = fsp_connect("127.0.0.1", port);
+    cfd3 = fsp_connect("127.0.0.1", port);
+    FAIL_IF(cfd1 < 0 || cfd2 < 0 || cfd3 < 0, "connect 3 clients");
+
+    long long st = 0;
+    char tok1[65] = {0}, tok1_new[65] = {0}, tok2[65] = {0}, tok_binh[65] = {0};
+    const char *login_an = "{\"username\":\"an_user\",\"password\":\"pass1234\"}";
+    const char *login_binh = "{\"username\":\"binh\",\"password\":\"pass1234\"}";
+
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_AUTH_LOGIN, login_an, &st, tok1, sizeof(tok1)) != 0 ||
+                st != (long long)FSP_STATUS_OK || tok1[0] == '\0',
+            "cfd1 login an_user -> 200");
+    FAIL_IF(s1_exchange_json(cfd2, FSP_EV_AUTH_LOGIN, login_an, &st, tok2, sizeof(tok2)) != 0 ||
+                st != (long long)FSP_STATUS_OK || tok2[0] == '\0',
+            "cfd2 login an_user -> 200");
+    FAIL_IF(s1_exchange_json(cfd3, FSP_EV_AUTH_LOGIN, login_an, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_CONFLICT,
+            "cfd3 login an_user beyond cap=2 -> 409 Conflict");
+    FAIL_IF(fsp_session_active_count_for_user(an_id) != 2u,
+            "an_user still holds exactly 2 sessions");
+
+    /* Cùng socket đăng nhập lại chính tài khoản an_user khi đang chạm trần -> thay slot cũ -> 200
+     */
+    FAIL_IF(
+        s1_exchange_json(cfd1, FSP_EV_AUTH_LOGIN, login_an, &st, tok1_new, sizeof(tok1_new)) != 0 ||
+            st != (long long)FSP_STATUS_OK || tok1_new[0] == '\0',
+        "cfd1 same-user re-login at cap succeeds by replacing own slot");
+    FAIL_IF(fsp_session_validate(tok1, NULL) == 0, "replaced old tok1 invalidated");
+    FAIL_IF(fsp_session_validate(tok1_new, NULL) != 0 || fsp_session_validate(tok2, NULL) != 0,
+            "tok1_new and tok2 remain valid");
+    FAIL_IF(fsp_session_active_count_for_user(an_id) != 2u,
+            "an_user still has 2 sessions after replace");
+
+    /* cfd3 đăng nhập binh thành công; thử đổi sang an_user khi an_user chạm trần -> 409 và giữ
+     * tok_binh */
+    FAIL_IF(s1_exchange_json(cfd3, FSP_EV_AUTH_LOGIN, login_binh, &st, tok_binh,
+                             sizeof(tok_binh)) != 0 ||
+                st != (long long)FSP_STATUS_OK || tok_binh[0] == '\0',
+            "cfd3 login binh -> 200");
+    FAIL_IF(s1_exchange_json(cfd3, FSP_EV_AUTH_LOGIN, login_an, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_CONFLICT,
+            "cfd3 switching to capped user an_user -> 409");
+    FAIL_IF(fsp_session_validate(tok_binh, NULL) != 0,
+            "failed 409 switch must NOT destroy cfd3's existing binh session");
+
+    /* Probe 2 & ctx->token binding trên PERM_GET, PERM_SET, AUTH_LOGOUT */
+    char req[512];
+
+    /* 1. Thiếu token trên socket đã login -> 401 (không fallback ctx->token) */
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, "{\"path\":\"/home/an_user/doc.txt\"}", &st,
+                             NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "PERM_GET without token must return 401 even on authenticated socket");
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_SET,
+                             "{\"path\":\"/home/an_user/doc.txt\",\"level\":\"PUBLIC\"}", &st, NULL,
+                             0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "PERM_SET without token must return 401 even on authenticated socket");
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_AUTH_LOGOUT, "{}", &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "AUTH_LOGOUT without token must return 401");
+    FAIL_IF(fsp_session_validate(tok1_new, NULL) != 0,
+            "rejected tokenless logout must keep tok1_new alive");
+
+    /* 2. Đánh tráo token của socket khác (kể cả cùng user tok2 hoặc khác user tok_binh) -> 401 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/home/an_user/doc.txt\"}", tok2);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "PERM_GET with sibling socket tok2 rejected 401");
+    snprintf(req, sizeof(req),
+             "{\"token\":\"%s\",\"path\":\"/home/an_user/doc.txt\",\"level\":\"PUBLIC\"}", tok2);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_SET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "PERM_SET with sibling socket tok2 rejected 401");
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/home/an_user/doc.txt\"}", tok_binh);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "PERM_GET with another user's tok_binh rejected 401");
+
+    /* 3. Cross-socket AUTH_LOGOUT dùng tok2 trên cfd1 -> 401, không hủy tok1_new hay tok2 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\"}", tok2);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_AUTH_LOGOUT, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_UNAUTHORIZED,
+            "AUTH_LOGOUT with another socket's token rejected 401");
+    FAIL_IF(fsp_session_validate(tok1_new, NULL) != 0 || fsp_session_validate(tok2, NULL) != 0,
+            "cross-socket logout attempt leaves both sessions intact");
+
+    /* 4. JSON dị dạng hoặc chứa '\n' trên PERM_GET -> 400 */
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, "{malformed", &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_BAD_REQUEST,
+            "PERM_GET malformed JSON -> 400");
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/home/an_user/doc.txt\"}\nextra",
+             tok1_new);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_BAD_REQUEST,
+            "PERM_GET payload with newline -> 400");
+
+    /* 5. Đúng token của chính socket -> 200 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/home/an_user/doc.txt\"}", tok1_new);
+    FAIL_IF(s1_exchange_json(cfd1, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "PERM_GET with own bound tok1_new -> 200");
+
+    /* 6. cfd2 logout bằng tok2 -> 200, mở slot cho cfd3 đăng nhập an_user -> 200 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\"}", tok2);
+    FAIL_IF(s1_exchange_json(cfd2, FSP_EV_AUTH_LOGOUT, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "cfd2 logout own tok2 -> 200");
+    FAIL_IF(fsp_session_validate(tok2, NULL) == 0, "logged out tok2 destroyed");
+    FAIL_IF(fsp_session_validate(tok1_new, NULL) != 0, "tok1_new unaffected by cfd2 logout");
+
+    char tok3_an[65] = {0};
+    FAIL_IF(
+        s1_exchange_json(cfd3, FSP_EV_AUTH_LOGIN, login_an, &st, tok3_an, sizeof(tok3_an)) != 0 ||
+            st != (long long)FSP_STATUS_OK || tok3_an[0] == '\0',
+        "cfd3 login an_user succeeds once cfd2 freed a slot");
+    FAIL_IF(fsp_session_validate(tok_binh, NULL) == 0,
+            "cfd3 previous binh session cleaned up on successful switch");
+
+cleanup:
+    fsp_session_set_max_per_user(0u);
+    fsp_session_set_timeout_ms(0);
+    if (cfd1 >= 0)
+        fsp_close(cfd1);
+    if (cfd2 >= 0)
+        fsp_close(cfd2);
+    if (cfd3 >= 0)
+        fsp_close(cfd3);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_started)
+            pthread_join(srv_tid, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_session_destroy_all();
+    fsp_perm_db_destroy();
+    fsp_user_db_destroy();
+    if (changed_dir) {
+        rmdir("storage/server_root/home/an_user");
+        rmdir("storage/server_root/home/binh");
+        rmdir("storage/server_root/home");
+        rmdir("storage/server_root");
+        unlink("storage/users.json");
+        unlink("storage/permissions.json");
+        rmdir("storage");
+        if (chdir(orig_cwd) != 0)
+            rc = 1;
+        rmdir(tmp_dir);
+    }
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
+/* 14. Kiểm thử chống trùng tên không phân biệt hoa/thường & chuẩn hóa path ảo PERM_* (Slice 2)
+ * @covers: UC01, UC13, FR-1.1, FR-6.3, NFR-E1, NFR-E2 */
+static int test_case_insensitive_username_and_perm_virtual_paths(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char orig_cwd[PATH_MAX] = {0};
+    char tmp_dir[] = "/tmp/fsp_s2_vpath_XXXXXX";
+    int changed_dir = 0;
+    fsp_server_t *srv = NULL;
+    pthread_t srv_tid;
+    int srv_started = 0;
+    int cfd = -1;
+
+    FAIL_IF(getcwd(orig_cwd, sizeof(orig_cwd)) == NULL, "save orig cwd");
+    FAIL_IF(mkdtemp(tmp_dir) == NULL || chdir(tmp_dir) != 0, "chdir isolated s2 vpath dir");
+    changed_dir = 1;
+
+    FAIL_IF(mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0,
+            "create isolated server_root");
+    FAIL_IF(fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
+                fsp_perm_db_init("storage/permissions.json") != 0,
+            "init isolated server DBs");
+
+    /* Phần A: Chống va chạm username khác chữ hoa/thường trên hệ tệp NTFS/WSL2 */
+    uint32_t alice_id = 0, dup_id = 0;
+    FAIL_IF(fsp_user_register("Alice", "pass1234", "Alice", &alice_id) != (int)FSP_STATUS_CREATED,
+            "register Alice -> 201");
+    FAIL_IF(fsp_user_register("alice", "pass5678", NULL, &dup_id) != (int)FSP_STATUS_CONFLICT,
+            "register lowercase alice must fail 409 Conflict");
+    FAIL_IF(fsp_user_register("ALICE", "pass5678", NULL, &dup_id) != (int)FSP_STATUS_CONFLICT,
+            "register uppercase ALICE must fail 409 Conflict");
+    FAIL_IF(fsp_user_register("AlIcE", "pass5678", NULL, &dup_id) != (int)FSP_STATUS_CONFLICT,
+            "register mixed-case AlIcE must fail 409 Conflict");
+    FAIL_IF(fsp_user_verify_login("Alice", "pass1234", NULL) != (int)FSP_STATUS_OK,
+            "exact case Alice logs in 200");
+    FAIL_IF(fsp_user_verify_login("alice", "pass1234", NULL) != (int)FSP_STATUS_UNAUTHORIZED,
+            "wrong case alice rejected 401");
+
+    char home_buf[FSP_PATH_MAX];
+    FAIL_IF(fsp_vfs_prepare_home(alice_id, home_buf) != FSP_STATUS_OK, "prepare Alice home");
+    FAIL_IF(fsp_perm_register("/home/Alice/doc.txt", alice_id, 0640, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/Alice/doc.txt");
+    FAIL_IF(fsp_perm_register("/home/Alice/BaoCao", alice_id, 0750, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/Alice/BaoCao");
+    FAIL_IF(fsp_perm_register("/home/Alice/BaoCao/notes.txt", alice_id, 0640, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/Alice/BaoCao/notes.txt");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    srv = fsp_server_create(0, 8);
+    FAIL_IF(srv == NULL, "create loopback server");
+    fsp_server_set_verbose(srv, 0);
+    FAIL_IF(pthread_create(&srv_tid, NULL, s1_run_server, srv) != 0, "start server");
+    srv_started = 1;
+
+    cfd = fsp_connect("127.0.0.1", fsp_server_port(srv));
+    FAIL_IF(cfd < 0, "connect client");
+
+    long long st = 0;
+    char tok[65] = {0};
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_AUTH_LOGIN,
+                             "{\"username\":\"Alice\",\"password\":\"pass1234\"}", &st, tok,
+                             sizeof(tok)) != 0 ||
+                st != (long long)FSP_STATUS_OK || tok[0] == '\0',
+            "Alice login -> 200");
+
+    /* Phần B: Chuẩn hóa đường dẫn ảo & chặn traversal trên PERM_GET / PERM_SET */
+    char req[768];
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"doc.txt\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "PERM_GET relative path doc.txt resolves against cwd /home/Alice -> 200");
+
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"./BaoCao//notes.txt\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "PERM_GET dot & double-slash relative path -> 200");
+
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/home/Alice/BaoCao/\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "PERM_GET trailing slash normalized -> 200");
+
+    snprintf(req, sizeof(req),
+             "{\"token\":\"%s\",\"path\":\"./doc.txt\",\"level\":\"SHARED\",\"perm\":\"0644\"}",
+             tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_SET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_OK,
+            "PERM_SET relative path ./doc.txt -> 200");
+    fsp_path_meta_t meta;
+    FAIL_IF(fsp_perm_get_meta("/home/Alice/doc.txt", &meta) != 0 ||
+                meta.sharing_level != FSP_LEVEL_SHARED || meta.perm_bits != 0644,
+            "PERM_SET relative path updated canonical /home/Alice/doc.txt metadata");
+
+    /* Đường dẫn rỗng -> 400 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_BAD_REQUEST,
+            "PERM_GET empty path -> 400");
+
+    /* Path traversal thoát khỏi '/' ảo -> 403 */
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"../../../../etc/passwd\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_FORBIDDEN,
+            "PERM_GET traversal ../../../../etc/passwd -> 403");
+
+    snprintf(req, sizeof(req),
+             "{\"token\":\"%s\",\"path\":\"../../../etc/shadow\",\"level\":\"PUBLIC\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_SET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_FORBIDDEN,
+            "PERM_SET traversal ../../../etc/shadow -> 403");
+
+    snprintf(req, sizeof(req), "{\"token\":\"%s\",\"path\":\"/..\"}", tok);
+    FAIL_IF(s1_exchange_json(cfd, FSP_EV_PERM_GET, req, &st, NULL, 0) != 0 ||
+                st != (long long)FSP_STATUS_FORBIDDEN,
+            "PERM_GET /.. -> 403");
+
+cleanup:
+    if (cfd >= 0)
+        fsp_close(cfd);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_started)
+            pthread_join(srv_tid, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_session_destroy_all();
+    fsp_perm_db_destroy();
+    fsp_user_db_destroy();
+    if (changed_dir) {
+        rmdir("storage/server_root/home/Alice");
+        rmdir("storage/server_root/home");
+        rmdir("storage/server_root");
+        unlink("storage/users.json");
+        unlink("storage/permissions.json");
+        rmdir("storage");
+        if (chdir(orig_cwd) != 0)
+            rc = 1;
+        rmdir(tmp_dir);
+    }
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
+/* 15. Kiểm thử cập nhật phân quyền nguyên tử, chặn leo thang recursive SHARE & trần ACL 413
+ * @covers: UC13, FR-6.3, FR-6.4, FR-6.5, NFR-A5, NFR-C2, NFR-E2 */
+static int test_perm_atomic_update_recursive_share_guard_and_acl_limit(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char tmp_dir[] = "/tmp/fsp_s3_perm_XXXXXX";
+    char user_db[1024] = {0}, perm_db[1024] = {0}, perm_tmp[1040] = {0};
+
+    FAIL_IF(mkdtemp(tmp_dir) == NULL, "mkdtemp s3 dir");
+    snprintf(user_db, sizeof(user_db), "%s/users.json", tmp_dir);
+    snprintf(perm_db, sizeof(perm_db), "%s/permissions.json", tmp_dir);
+    snprintf(perm_tmp, sizeof(perm_tmp), "%s.tmp", perm_db);
+
+    FAIL_IF(fsp_user_db_init(user_db) != 0, "init user db");
+    FAIL_IF(fsp_perm_db_init(perm_db) != 0, "init perm db");
+
+    uint32_t admin_id = 0, an_id = 0, binh_id = 0, chi_id = 0;
+    FAIL_IF(fsp_user_register("admin_s3", "pass1234", NULL, &admin_id) != (int)FSP_STATUS_CREATED ||
+                admin_id != FSP_ADMIN_USER_ID,
+            "register admin id=1");
+    FAIL_IF(fsp_user_register("an_s3", "pass1234", NULL, &an_id) != (int)FSP_STATUS_CREATED,
+            "register an_s3");
+    FAIL_IF(fsp_user_register("binh_s3", "pass1234", NULL, &binh_id) != (int)FSP_STATUS_CREATED,
+            "register binh_s3");
+    FAIL_IF(fsp_user_register("chi_s3", "pass1234", NULL, &chi_id) != (int)FSP_STATUS_CREATED,
+            "register chi_s3");
+
+    FAIL_IF(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+            "register root /");
+    FAIL_IF(fsp_perm_register("/home/an_s3/dir", an_id, 0750, FSP_LEVEL_SHARED) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/an_s3/dir");
+    FAIL_IF(fsp_perm_register("/home/an_s3/dir/own.txt", an_id, 0640, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/an_s3/dir/own.txt");
+    FAIL_IF(fsp_perm_register("/home/an_s3/dir/binh_priv.txt", binh_id, 0600, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "register /home/an_s3/dir/binh_priv.txt");
+
+    /* 3A. fsp_perm_update nguyên tử: grant chỉ sửa ACL, giữ nguyên perm_bits & level */
+    fsp_perm_update_req_t grant_req;
+    memset(&grant_req, 0, sizeof(grant_req));
+    grant_req.has_grant = true;
+    grant_req.grant_user_id = binh_id;
+    grant_req.grant_mask = FSP_ACCESS_READ;
+    grant_req.recursive = true;
+    FAIL_IF(fsp_perm_update(an_id, "/home/an_s3/dir", &grant_req) != (int)FSP_STATUS_OK,
+            "atomic grant recursive -> 200");
+
+    fsp_path_meta_t m_dir, m_own, m_binh;
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir", &m_dir) != 0 ||
+                m_dir.sharing_level != FSP_LEVEL_SHARED || m_dir.perm_bits != 0750 ||
+                m_dir.acl_count != 1 || m_dir.acl[0].user_id != binh_id,
+            "dir kept 0750/SHARED and gained binh ACL");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/own.txt", &m_own) != 0 ||
+                m_own.sharing_level != FSP_LEVEL_PRIVATE || m_own.perm_bits != 0640 ||
+                m_own.acl_count != 1 || m_own.acl[0].user_id != binh_id,
+            "own.txt kept 0640/PRIVATE and inherited binh ACL");
+    FAIL_IF(
+        fsp_perm_get_meta("/home/an_s3/dir/binh_priv.txt", &m_binh) != 0 || m_binh.acl_count != 0,
+        "binh_priv.txt untouched by an_s3 recursive grant");
+
+    /* 3A-rollback: cản trở permissions.json.tmp -> grant + level rollback toàn bộ */
+    FAIL_IF(mkdir(perm_tmp, 0755) != 0, "obstruct perm .tmp");
+    fsp_perm_update_req_t fail_req;
+    memset(&fail_req, 0, sizeof(fail_req));
+    fail_req.set_level = true;
+    fail_req.level = FSP_LEVEL_PUBLIC;
+    fail_req.has_grant = true;
+    fail_req.grant_user_id = chi_id;
+    fail_req.grant_mask = FSP_ACCESS_READ;
+    fail_req.recursive = true;
+    FAIL_IF(fsp_perm_update(an_id, "/home/an_s3/dir", &fail_req) !=
+                (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
+            "atomic update fails 500 when .tmp blocked");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir", &m_dir) != 0 ||
+                m_dir.sharing_level != FSP_LEVEL_SHARED || m_dir.acl_count != 1,
+            "rollback restored dir level and ACL");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/own.txt", &m_own) != 0 ||
+                m_own.sharing_level != FSP_LEVEL_PRIVATE || m_own.acl_count != 1,
+            "rollback restored own.txt level and ACL");
+    FAIL_IF(rmdir(perm_tmp) != 0, "remove perm .tmp blocker");
+
+    /* 3B. Chặn leo thang quyền khi đệ quy SHARE (Case #20) + sửa prefix gốc "/" */
+    FAIL_IF(fsp_perm_set_recursive(an_id, "/home/an_s3/dir", 0755, FSP_LEVEL_PUBLIC, true) !=
+                (int)FSP_STATUS_OK,
+            "an_s3 recursive PUBLIC on own dir -> 200");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/own.txt", &m_own) != 0 ||
+                m_own.sharing_level != FSP_LEVEL_PUBLIC,
+            "an_s3 own.txt became PUBLIC");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/binh_priv.txt", &m_binh) != 0 ||
+                m_binh.sharing_level != FSP_LEVEL_PRIVATE || m_binh.perm_bits != 0600,
+            "binh_priv.txt MUST remain PRIVATE 0600 when an_s3 recurses");
+    FAIL_IF(fsp_can_access(an_id, "/home/an_s3/dir/binh_priv.txt", FSP_ACCESS_READ),
+            "an_s3 cannot escalate read access to binh_priv.txt via recursive chmod");
+
+    /* Admin đệ quy trên "/" phải khớp mọi con (không tạo tiền tố lỗi "//") */
+    FAIL_IF(
+        fsp_perm_set_recursive(admin_id, "/", 0755, FSP_LEVEL_PUBLIC, true) != (int)FSP_STATUS_OK,
+        "admin recursive on '/' -> 200");
+    FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/binh_priv.txt", &m_binh) != 0 ||
+                m_binh.sharing_level != FSP_LEVEL_PUBLIC,
+            "admin recursive on '/' updates descendants properly");
+
+    /* 3C. Trần 32 mục ACL -> mục thứ 33 phải trả 413 Payload Too Large */
+    FAIL_IF(fsp_perm_register("/home/an_s3/acl_full.txt", an_id, 0640, FSP_LEVEL_SHARED) !=
+                (int)FSP_STATUS_CREATED,
+            "register acl_full.txt");
+    uint32_t acl_uids[FSP_MAX_ACL_ENTRIES + 1];
+    for (size_t i = 0; i < FSP_MAX_ACL_ENTRIES + 1; ++i) {
+        char uname[32];
+        snprintf(uname, sizeof(uname), "acl33_u%02zu", i);
+        FAIL_IF(fsp_user_register(uname, "pass1234", NULL, &acl_uids[i]) != (int)FSP_STATUS_CREATED,
+                "register 33 ACL test users");
+    }
+    for (size_t i = 0; i < FSP_MAX_ACL_ENTRIES; ++i) {
+        FAIL_IF(fsp_perm_grant(an_id, "/home/an_s3/acl_full.txt", acl_uids[i], FSP_ACCESS_READ) !=
+                    (int)FSP_STATUS_OK,
+                "fill 32 ACL entries");
+    }
+    /* Cập nhật user đã có trong 32 mục vẫn thành công 200 */
+    FAIL_IF(fsp_perm_grant(an_id, "/home/an_s3/acl_full.txt", acl_uids[0],
+                           FSP_ACCESS_READ | FSP_ACCESS_WRITE) != (int)FSP_STATUS_OK,
+            "updating existing entry at 32/32 succeeds 200");
+    /* Mục thứ 33 -> 413 Payload Too Large */
+    FAIL_IF(fsp_perm_grant(an_id, "/home/an_s3/acl_full.txt", acl_uids[FSP_MAX_ACL_ENTRIES],
+                           FSP_ACCESS_READ) != (int)FSP_STATUS_PAYLOAD_TOO_LARGE,
+            "33rd ACL entry via fsp_perm_grant returns 413");
+    fsp_perm_update_req_t full_req;
+    memset(&full_req, 0, sizeof(full_req));
+    full_req.has_grant = true;
+    full_req.grant_user_id = acl_uids[FSP_MAX_ACL_ENTRIES];
+    full_req.grant_mask = FSP_ACCESS_READ;
+    FAIL_IF(fsp_perm_update(an_id, "/home/an_s3/acl_full.txt", &full_req) !=
+                (int)FSP_STATUS_PAYLOAD_TOO_LARGE,
+            "33rd ACL entry via fsp_perm_update returns 413");
+
+cleanup:
+    rmdir(perm_tmp);
+    fsp_perm_db_destroy();
+    fsp_user_db_destroy();
+    if (perm_db[0])
+        unlink(perm_db);
+    if (user_db[0])
+        unlink(user_db);
+    rmdir(tmp_dir);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     printf("====================================================\n");
@@ -1044,9 +1605,12 @@ int main(void) {
     RUN_TEST(test_password_128_and_monotonic_lockout_eviction, g_checks);
     RUN_TEST(test_session_monotonic_ttl_and_const_time_token, g_checks);
     RUN_TEST(test_session_proactive_reaping, g_checks);
+    RUN_TEST(test_session_cap_pa1_and_ctx_token_binding, g_checks);
+    RUN_TEST(test_case_insensitive_username_and_perm_virtual_paths, g_checks);
+    RUN_TEST(test_perm_atomic_update_recursive_share_guard_and_acl_limit, g_checks);
 
     printf("====================================================\n");
-    printf("  ALL M2 UNIT TESTS PASSED SUCCESSFULLY! (%d/12)  \n", g_checks);
+    printf("  ALL M2 UNIT TESTS PASSED SUCCESSFULLY! (%d/15)  \n", g_checks);
     printf("====================================================\n");
     return 0;
 }

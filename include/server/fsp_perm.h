@@ -75,6 +75,23 @@ int fsp_perm_grant(uint32_t actor_id, const char *path, uint32_t target_user, ui
 /** Thu hồi quyền của một user trong danh sách ACL (yêu cầu quyền SHARE) */
 int fsp_perm_revoke(uint32_t actor_id, const char *path, uint32_t target_user);
 
+/** Yêu cầu cập nhật phân quyền nguyên tử trong một lần khóa & ghi đĩa duy nhất */
+typedef struct {
+    bool set_perm_bits;
+    uint16_t perm_bits;
+    bool set_level;
+    fsp_sharing_level_t level;
+    bool has_grant;
+    uint32_t grant_user_id;
+    uint8_t grant_mask;
+    bool has_revoke;
+    uint32_t revoke_user_id;
+    bool recursive;
+} fsp_perm_update_req_t;
+
+/** Cập nhật quyền/mức chia sẻ/ACL nguyên tử (1 lần giữ mutex, 1 lần ghi đĩa, rollback toàn bộ) */
+int fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_req_t *req);
+
 /** Cập nhật quyền có hỗ trợ cờ đệ quy (recursive=true) */
 int fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bits,
                            fsp_sharing_level_t level, bool recursive);

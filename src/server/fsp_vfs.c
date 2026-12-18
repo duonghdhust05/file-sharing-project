@@ -599,9 +599,32 @@ done:
     return status;
 }
 
+fsp_status_t fsp_vfs_normalize_virtual(const char* cwd, const char* input,
+                                       char out_vpath[FSP_PATH_MAX]) {
+    char vpath[FSP_PATH_MAX] = "/";
+    if (out_vpath != NULL)
+        out_vpath[0] = '\0';
+    if (cwd == NULL || input == NULL || out_vpath == NULL || cwd[0] != '/' || input[0] == '\0' ||
+        strnlen(cwd, FSP_PATH_MAX) == FSP_PATH_MAX ||
+        strnlen(input, FSP_PATH_MAX) == FSP_PATH_MAX || !safe_text(cwd) || !safe_text(input))
+        return FSP_STATUS_BAD_REQUEST;
+
+    fsp_status_t status = normalize(cwd, vpath);
+    if (status != FSP_STATUS_OK)
+        return status;
+    if (input[0] == '/')
+        memcpy(vpath, "/", 2);
+    status = normalize(input, vpath);
+    if (status != FSP_STATUS_OK)
+        return status;
+
+    memcpy(out_vpath, vpath, strlen(vpath) + 1);
+    return FSP_STATUS_OK;
+}
+
 fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, char* out_vpath,
                          size_t vpath_size, char* out_realpath, size_t realpath_size) {
-    char vpath[FSP_PATH_MAX] = "/";
+    char vpath[FSP_PATH_MAX];
     char root[PATH_MAX], candidate[PATH_MAX], parent[PATH_MAX], resolved[PATH_MAX];
     struct stat st;
     fsp_status_t status;
@@ -610,18 +633,10 @@ fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, ch
         out_vpath[0] = '\0';
     if (out_realpath != NULL && realpath_size > 0)
         out_realpath[0] = '\0';
-    if (cwd == NULL || input == NULL || out_vpath == NULL || out_realpath == NULL ||
-        vpath_size == 0 || realpath_size == 0 || cwd[0] != '/' || input[0] == '\0' ||
-        strnlen(cwd, FSP_PATH_MAX) == FSP_PATH_MAX ||
-        strnlen(input, FSP_PATH_MAX) == FSP_PATH_MAX || !safe_text(cwd) || !safe_text(input))
+    if (out_vpath == NULL || out_realpath == NULL || vpath_size == 0 || realpath_size == 0)
         return FSP_STATUS_BAD_REQUEST;
 
-    status = normalize(cwd, vpath);
-    if (status != FSP_STATUS_OK)
-        return status;
-    if (input[0] == '/')
-        memcpy(vpath, "/", 2);
-    status = normalize(input, vpath);
+    status = fsp_vfs_normalize_virtual(cwd, input, vpath);
     if (status != FSP_STATUS_OK)
         return status;
 

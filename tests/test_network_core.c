@@ -3,6 +3,7 @@
  * client là socket TCP thật. Bao gồm Probe 1 qua mạng thật và NFR-3 (>= 5 client đồng thời).
  */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -591,10 +593,109 @@ cleanup:
     return rc;
 }
 
+/* Chống Active-Active split-brain trên cùng storage/ bằng khóa POSIX fcntl (Slice 4)
+ * @covers: NFR-A5, NFR-C2, NFR-D2 */
+static int test_storage_lock_prevents_split_brain(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    int lock_fd = -1;
+    char tmp_dir[] = "/tmp/fsp_s4_lock_XXXXXX";
+    char lock_path[256] = {0};
+
+    if (fsp_server_acquire_storage_lock(NULL) != -1 || fsp_server_acquire_storage_lock("") != -1) {
+        fprintf(stderr, "[FAIL] invalid lock_path must fail closed\n");
+        return 1;
+    }
+    fsp_server_release_storage_lock(-1);
+
+    if (mkdtemp(tmp_dir) == NULL) {
+        fprintf(stderr, "[FAIL] mkdtemp failed\n");
+        return 1;
+    }
+    snprintf(lock_path, sizeof(lock_path), "%s/.fsp_server.lock", tmp_dir);
+
+    /* Tiến trình 1 giữ khóa thành công */
+    lock_fd = fsp_server_acquire_storage_lock(lock_path);
+    if (lock_fd < 0) {
+        fprintf(stderr, "[FAIL] primary process failed to acquire storage lock (errno=%d)\n",
+                errno);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tiến trình 2 (fork) cố giành cùng khóa -> PHẢI bị chặn với EACCES/EAGAIN */
+    pid_t p1 = fork();
+    if (p1 < 0) {
+        fprintf(stderr, "[FAIL] fork child 1 failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (p1 == 0) {
+        int cfd = fsp_server_acquire_storage_lock(lock_path);
+        if (cfd >= 0) {
+            fsp_server_release_storage_lock(cfd);
+            _exit(2);
+        }
+        int err = errno;
+        _exit((err == EACCES || err == EAGAIN) ? 0 : 3);
+    }
+    int wstatus = 0;
+    if (waitpid(p1, &wstatus, 0) < 0 || !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "[FAIL] second server process was not blocked by storage lock (exit=%d)\n",
+                WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tiến trình 1 nhả khóa -> tiến trình con Cold-Standby lấy khóa thành công rồi thoát đột ngột
+     */
+    fsp_server_release_storage_lock(lock_fd);
+    lock_fd = -1;
+
+    pid_t p2 = fork();
+    if (p2 < 0) {
+        fprintf(stderr, "[FAIL] fork child 2 failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (p2 == 0) {
+        int cfd = fsp_server_acquire_storage_lock(lock_path);
+        if (cfd < 0)
+            _exit(4);
+        /* Không gọi release: kiểm chứng OS tự thu hồi khóa khi tiến trình kết thúc/crash */
+        _exit(0);
+    }
+    wstatus = 0;
+    if (waitpid(p2, &wstatus, 0) < 0 || !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "[FAIL] standby process could not acquire released lock (exit=%d)\n",
+                WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Sau khi con thoát mà không nhả thủ công, tiến trình mới phải lấy lại khóa ngay */
+    lock_fd = fsp_server_acquire_storage_lock(lock_path);
+    if (lock_fd < 0) {
+        fprintf(stderr, "[FAIL] lock not auto-released by OS on process exit\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    fsp_server_release_storage_lock(lock_fd);
+    if (lock_path[0])
+        unlink(lock_path);
+    rmdir(tmp_dir);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
     printf("=== M1 NETWORK CORE INTEGRATION TESTS (C11, real TCP) ===\n");
+    RUN_TEST(test_storage_lock_prevents_split_brain, passed);
     RUN_TEST(test_request_response_and_unknown_event, passed);
     RUN_TEST(test_ping_pong, passed);
     RUN_TEST(test_sticky_500_frames_over_tcp, passed);

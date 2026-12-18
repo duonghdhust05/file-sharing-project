@@ -406,6 +406,15 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
                         : "Missing or invalid username/password format.");
             return;
         }
+        if (status == 409) {
+            snprintf(
+                out, out_size, "%s",
+                vi ? "Tài khoản đã đạt giới hạn phiên đăng nhập đồng thời (409). Vui lòng đăng "
+                     "xuất bớt thiết bị hoặc cửa sổ khác."
+                   : "Maximum concurrent sessions reached for this account (409). Please sign out "
+                     "from another window or device.");
+            return;
+        }
         if (status < 0) {
             snprintf(out, out_size, "%s",
                      vi ? "Mất kết nối tới máy chủ khi đang đăng nhập."

@@ -108,7 +108,23 @@ static void on_perm_share_add_clicked(GtkButton *btn, gpointer user_data) {
         return;
 
     const char *raw_user = gtk_entry_get_text(GTK_ENTRY(app->perm_entry_user));
-    if (!raw_user || raw_user[0] == '\0') {
+    char clean_user[64] = {0};
+    if (raw_user) {
+        while (*raw_user == ' ' || *raw_user == '\t' || *raw_user == '\r' || *raw_user == '\n')
+            ++raw_user;
+        size_t ulen = strlen(raw_user);
+        while (ulen > 0 && (raw_user[ulen - 1] == ' ' || raw_user[ulen - 1] == '\t' ||
+                            raw_user[ulen - 1] == '\r' || raw_user[ulen - 1] == '\n')) {
+            --ulen;
+        }
+        if (ulen >= sizeof(clean_user))
+            ulen = sizeof(clean_user) - 1;
+        if (ulen > 0) {
+            memcpy(clean_user, raw_user, ulen);
+            clean_user[ulen] = '\0';
+        }
+    }
+    if (clean_user[0] == '\0') {
         gui_dialog_show_error(GTK_WINDOW(app->perm_dialog),
                               fsp_i18n_tr(app->lang, FSP_MSG_PERM_MISSING_INFO_TITLE),
                               fsp_i18n_tr(app->lang, FSP_MSG_PERM_MISSING_USER));
@@ -135,7 +151,7 @@ static void on_perm_share_add_clicked(GtkButton *btn, gpointer user_data) {
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_PERM_GRANT;
     snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", app->perm_target_path);
-    snprintf(cmd.arg2, sizeof(cmd.arg2), "%s", raw_user);
+    snprintf(cmd.arg2, sizeof(cmd.arg2), "%s", clean_user);
     cmd.perm_mask = mask;
     cmd.recursive = recursive;
 
@@ -234,7 +250,11 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
         app->perm_share_store = NULL;
     }
 
-    snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", remote_path);
+    if (remote_path != app->perm_target_path) {
+        size_t plen = strnlen(remote_path, sizeof(app->perm_target_path) - 1u);
+        memmove(app->perm_target_path, remote_path, plen);
+        app->perm_target_path[plen] = '\0';
+    }
     app->perm_set_req_id = 0;
 
     app->perm_dialog = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -250,10 +270,10 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     char header[GUI_PATH_MAX + 96];
     if (info->owner[0] != '\0') {
         snprintf(header, sizeof(header), fsp_i18n_tr(app->lang, FSP_MSG_PERM_HEADER_OWNER_FMT),
-                 remote_path, info->owner);
+                 app->perm_target_path, info->owner);
     } else {
         snprintf(header, sizeof(header), fsp_i18n_tr(app->lang, FSP_MSG_PERM_HEADER_ID_FMT),
-                 remote_path, info->owner_id);
+                 app->perm_target_path, info->owner_id);
     }
     app->perm_lbl_path = gtk_label_new(header);
     gtk_widget_set_halign(app->perm_lbl_path, GTK_ALIGN_START);

@@ -17,6 +17,7 @@ static session_slot_t *g_sessions = NULL;
 static size_t g_session_count = 0;
 static size_t g_session_cap = 0;
 static int64_t g_session_timeout_ms = (int64_t)FSP_SESSION_TIMEOUT_S * 1000LL;
+static size_t g_max_sessions_per_user = FSP_MAX_SESSIONS_PER_USER;
 
 static int64_t monotonic_now_ms(void) {
     struct timespec ts;
@@ -95,6 +96,15 @@ static size_t reap_expired_locked(int64_t now_ms) {
     return reaped;
 }
 
+static size_t active_count_for_user_locked(uint32_t user_id) {
+    size_t count = 0;
+    for (size_t i = 0; i < g_session_count; ++i) {
+        if (g_sessions[i].data.is_valid && g_sessions[i].data.user_id == user_id)
+            ++count;
+    }
+    return count;
+}
+
 int fsp_session_create(uint32_t user_id, const char *username, char *out_token, size_t out_size) {
     if (!out_token || out_size < 37)
         return -1;
@@ -106,6 +116,12 @@ int fsp_session_create(uint32_t user_id, const char *username, char *out_token, 
     pthread_mutex_lock(&g_session_lock);
     int64_t now_ms = monotonic_now_ms();
     (void)reap_expired_locked(now_ms);
+
+    if (g_max_sessions_per_user > 0 &&
+        active_count_for_user_locked(user_id) >= g_max_sessions_per_user) {
+        pthread_mutex_unlock(&g_session_lock);
+        return FSP_SESSION_ERR_LIMIT;
+    }
 
     /* Cấp phát thêm bộ nhớ nếu đầy */
     if (g_session_count >= g_session_cap) {
@@ -228,6 +244,20 @@ size_t fsp_session_reap_expired(void) {
 size_t fsp_session_active_count(void) {
     pthread_mutex_lock(&g_session_lock);
     size_t n = g_session_count;
+    pthread_mutex_unlock(&g_session_lock);
+    return n;
+}
+
+void fsp_session_set_max_per_user(size_t max_sessions) {
+    pthread_mutex_lock(&g_session_lock);
+    g_max_sessions_per_user = (max_sessions > 0) ? max_sessions : (size_t)FSP_MAX_SESSIONS_PER_USER;
+    pthread_mutex_unlock(&g_session_lock);
+}
+
+size_t fsp_session_active_count_for_user(uint32_t user_id) {
+    pthread_mutex_lock(&g_session_lock);
+    (void)reap_expired_locked(monotonic_now_ms());
+    size_t n = active_count_for_user_locked(user_id);
     pthread_mutex_unlock(&g_session_lock);
     return n;
 }

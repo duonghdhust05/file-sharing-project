@@ -530,6 +530,8 @@ static int test_tier3_net_loopback_real_server_m1_m2(void) {
     id = client_net_post(net, &cmd);
     CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,
           "async CMD_PERM_GET -> 200");
+    CHECK(strcmp(ev.path, "/home/netuser/f.txt") == 0,
+          "CMD_PERM_GET phai giu nguyen ev.path de GUI mo dialog khong bi rong");
     CHECK(ev.perm_info.perm_bits == 0640u && ev.perm_info.sharing_level == FSP_LEVEL_SHARED,
           "perm_info khop 0640 SHARED");
     CHECK(ev.perm_info.share_count == 1 &&
@@ -539,7 +541,7 @@ static int test_tier3_net_loopback_real_server_m1_m2(void) {
 
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_PERM_REVOKE;
-    snprintf(cmd.arg1, sizeof(cmd.arg1), "/home/netuser/f.txt");
+    snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", ev.path);
     snprintf(cmd.arg2, sizeof(cmd.arg2), "netbinh");
     id = client_net_post(net, &cmd);
     CHECK(id > 0 && collector_wait_result(&col, id, &ev) == 0 && ev.status == FSP_STATUS_OK,

@@ -1219,7 +1219,8 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
                                        sizeof(err_msg), app->lang);
             handle_session_expired(app, err_msg);
         } else if (ev->status == (int)FSP_STATUS_OK) {
-            gui_dialog_perm_open(app, app->perm_target_path, &ev->perm_info);
+            const char *target_path = (ev->path[0] != '\0') ? ev->path : app->perm_target_path;
+            gui_dialog_perm_open(app, target_path, &ev->perm_info);
         } else {
             char err_msg[GUI_MSG_MAX];
             gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,

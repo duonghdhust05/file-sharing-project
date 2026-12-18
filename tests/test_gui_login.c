@@ -485,6 +485,18 @@ static int test_i18n_dictionary_and_login_english(void) {
                                 sizeof(err), FSP_LANG_EN);
     CHECK(strstr(err, "locked") != NULL, "EN lockout error message");
 
+    /* Slice 1 (PA1): 409 on LOGIN must explain concurrent session cap (not file exists) */
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_CONFLICT, NULL, err, sizeof(err),
+                                FSP_LANG_EN);
+    CHECK(strstr(err, "409") != NULL && strstr(err, "session") != NULL &&
+              strstr(err, "directory") == NULL,
+          "EN login 409 explains concurrent session limit");
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_CONFLICT, NULL, err, sizeof(err),
+                                FSP_LANG_VI);
+    CHECK(strstr(err, "409") != NULL && strstr(err, "phiên") != NULL &&
+              strstr(err, "thư mục") == NULL,
+          "VI login 409 explains concurrent session limit");
+
     /* Verify FSP_ERR_CTX_TRANSFER and timeout error localization (EN & VI) */
     fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_TRANSFER, FSP_STATUS_CONFLICT, NULL, err,
                           sizeof(err));

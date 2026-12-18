@@ -35,6 +35,22 @@ static int64_t monotonic_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
+static bool ascii_streq_ci(const char *a, const char *b) {
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z')
+            ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z')
+            cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb)
+            return false;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
 static bool valid_username(const char *u) {
     if (!u)
         return false;
@@ -223,9 +239,9 @@ int fsp_user_register(const char *username, const char *password, const char *fu
 
     pthread_mutex_lock(&g_user_lock);
 
-    /* Kiểm tra trùng tên */
+    /* Kiểm tra trùng tên (không phân biệt hoa/thường để chống va chạm /home trên NTFS/WSL2) */
     for (size_t i = 0; i < g_user_count; ++i) {
-        if (strcmp(g_users[i].username, username) == 0) {
+        if (ascii_streq_ci(g_users[i].username, username)) {
             pthread_mutex_unlock(&g_user_lock);
             return (int)FSP_STATUS_CONFLICT;
         }

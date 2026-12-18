@@ -1,6 +1,7 @@
 #include "server/fsp_server.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -283,4 +284,36 @@ void fsp_server_destroy(fsp_server_t *s) {
     pthread_cond_destroy(&s->all_gone);
     pthread_mutex_destroy(&s->lock);
     free(s);
+}
+
+int fsp_server_acquire_storage_lock(const char *lock_path) {
+    if (!lock_path || lock_path[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    fl.l_start = 0;
+    fl.l_len = 0;
+
+    while (fcntl(fd, F_SETLK, &fl) != 0) {
+        if (errno == EINTR)
+            continue;
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    return fd;
+}
+
+void fsp_server_release_storage_lock(int lock_fd) {
+    if (lock_fd >= 0)
+        close(lock_fd);
 }

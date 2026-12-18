@@ -585,7 +585,7 @@ int fsp_perm_grant(uint32_t actor_id, const char *path, uint32_t target_user, ui
     }
 
     pthread_mutex_unlock(&g_perm_lock);
-    return (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
+    return (int)FSP_STATUS_PAYLOAD_TOO_LARGE;
 }
 
 int fsp_perm_revoke(uint32_t actor_id, const char *path, uint32_t target_user) {
@@ -622,9 +622,21 @@ int fsp_perm_revoke(uint32_t actor_id, const char *path, uint32_t target_user) {
     return (int)FSP_STATUS_OK;
 }
 
-int fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bits,
-                           fsp_sharing_level_t level, bool recursive) {
-    if (!path || perm_bits > 0777 || (unsigned)level > 2u)
+static bool is_descendant_path(const char *parent, const char *candidate) {
+    if (strcmp(parent, "/") == 0)
+        return candidate[0] == '/' && candidate[1] != '\0';
+    size_t plen = strlen(parent);
+    return strncmp(candidate, parent, plen) == 0 && candidate[plen] == '/';
+}
+
+int fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_req_t *req) {
+    if (!path || !req)
+        return (int)FSP_STATUS_BAD_REQUEST;
+    if (req->set_perm_bits && req->perm_bits > 0777)
+        return (int)FSP_STATUS_BAD_REQUEST;
+    if (req->set_level && (unsigned)req->level > 2u)
+        return (int)FSP_STATUS_BAD_REQUEST;
+    if (req->has_grant && (req->grant_mask == 0 || req->grant_mask > 7))
         return (int)FSP_STATUS_BAD_REQUEST;
 
     pthread_mutex_lock(&g_perm_lock);
@@ -637,6 +649,11 @@ int fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bi
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_FORBIDDEN;
     }
+    /* Lock order: g_perm_lock -> g_user_lock. Check target user only after SHARE passes. */
+    if (req->has_grant && fsp_user_find_by_id(req->grant_user_id, NULL) != 0) {
+        pthread_mutex_unlock(&g_perm_lock);
+        return (int)FSP_STATUS_NOT_FOUND;
+    }
 
     fsp_path_meta_t *backup = (fsp_path_meta_t *)malloc(g_meta_count * sizeof(*backup));
     if (!backup) {
@@ -645,34 +662,83 @@ int fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bi
     }
     memcpy(backup, g_metas, g_meta_count * sizeof(*backup));
 
-    root->perm_bits = perm_bits;
-    root->sharing_level = level;
+    int status = (int)FSP_STATUS_OK;
 
-    if (recursive) {
-        char prefix[520];
-        snprintf(prefix, sizeof(prefix), "%s/", path);
-        size_t prefix_len = strlen(prefix);
+    if (req->has_grant) {
+        bool updated = false;
+        for (size_t i = 0; i < root->acl_count; ++i) {
+            if (root->acl[i].user_id == req->grant_user_id) {
+                root->acl[i].mask = req->grant_mask;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            if (root->acl_count >= FSP_MAX_ACL_ENTRIES) {
+                status = (int)FSP_STATUS_PAYLOAD_TOO_LARGE;
+                goto rollback;
+            }
+            root->acl[root->acl_count].user_id = req->grant_user_id;
+            root->acl[root->acl_count].mask = req->grant_mask;
+            root->acl_count++;
+        }
+    }
 
-        for (size_t i = 0; i < g_meta_count; ++i) {
-            if (strncmp(g_metas[i].path, prefix, prefix_len) == 0) {
-                g_metas[i].perm_bits = perm_bits;
-                g_metas[i].sharing_level = level;
-                /* Sao chép danh sách ACL nếu có */
-                g_metas[i].acl_count = root->acl_count;
-                memcpy(g_metas[i].acl, root->acl, sizeof(root->acl));
+    if (req->has_revoke) {
+        for (size_t i = 0; i < root->acl_count; ++i) {
+            if (root->acl[i].user_id == req->revoke_user_id) {
+                root->acl[i] = root->acl[--root->acl_count];
+                break;
             }
         }
     }
 
-    if (save_db_locked() != 0) {
-        memcpy(g_metas, backup, g_meta_count * sizeof(*backup));
-        free(backup);
-        pthread_mutex_unlock(&g_perm_lock);
-        return (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
+    if (req->set_perm_bits)
+        root->perm_bits = req->perm_bits;
+    if (req->set_level)
+        root->sharing_level = req->level;
+
+    if (req->recursive) {
+        for (size_t i = 0; i < g_meta_count; ++i) {
+            if (!is_descendant_path(path, g_metas[i].path))
+                continue;
+            if (!allowed_locked(actor_id, &g_metas[i], FSP_ACCESS_SHARE))
+                continue;
+            if (req->set_perm_bits)
+                g_metas[i].perm_bits = req->perm_bits;
+            if (req->set_level)
+                g_metas[i].sharing_level = req->level;
+            g_metas[i].acl_count = root->acl_count;
+            memcpy(g_metas[i].acl, root->acl, sizeof(root->acl));
+        }
     }
+
+    if (save_db_locked() != 0) {
+        status = (int)FSP_STATUS_INTERNAL_SERVER_ERROR;
+        goto rollback;
+    }
+
     free(backup);
     pthread_mutex_unlock(&g_perm_lock);
     return (int)FSP_STATUS_OK;
+
+rollback:
+    memcpy(g_metas, backup, g_meta_count * sizeof(*backup));
+    free(backup);
+    pthread_mutex_unlock(&g_perm_lock);
+    return status;
+}
+
+int fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bits,
+                           fsp_sharing_level_t level, bool recursive) {
+    fsp_perm_update_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.set_perm_bits = true;
+    req.perm_bits = perm_bits;
+    req.set_level = true;
+    req.level = level;
+    req.recursive = recursive;
+    return fsp_perm_update(actor_id, path, &req);
 }
 
 int fsp_perm_get_meta(const char *path, fsp_path_meta_t *out_meta) {

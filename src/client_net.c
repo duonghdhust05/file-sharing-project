@@ -496,6 +496,7 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
         }
         case CMD_PERM_GET:
             ev->status = fsp_client_get_perm(cli, cmd->arg1, &ev->perm_info);
+            copy_str_trunc(ev->path, sizeof(ev->path), cmd->arg1);
             break;
         case CMD_PERM_SET:
             ev->status = fsp_client_set_perm(cli, cmd->arg1, cmd->arg2,

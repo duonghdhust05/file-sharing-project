@@ -1205,9 +1205,11 @@ int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, c
     if (mode && mode[0] != '\0') {
         char *end = NULL;
         unsigned long parsed = strtoul(mode, &end, 8);
-        if (end != mode && *end == '\0' && parsed <= 0777u) {
-            perm_bits = (unsigned int)parsed;
+        if (mode[0] < '0' || mode[0] > '7' || end == mode || *end != '\0' || parsed > 0777u) {
+            snprintf(cli->last_error, sizeof(cli->last_error), "Invalid octal permission mode");
+            return -1;
         }
+        perm_bits = (unsigned int)parsed;
     }
 
     char payload[768];

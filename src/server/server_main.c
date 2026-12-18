@@ -84,21 +84,35 @@ int main(int argc, char **argv) {
     /* Ghi vào socket đã bị client đóng phải trả lỗi EPIPE, không được giết cả server */
     signal(SIGPIPE, SIG_IGN);
 
+    int exit_code = 1;
+    int lock_fd = -1;
+
+    if (ensure_dir("storage") != 0) {
+        fprintf(stderr, "Cannot create storage directory: %s\n", strerror(errno));
+        goto cleanup;
+    }
+
+    lock_fd = fsp_server_acquire_storage_lock("storage/.fsp_server.lock");
+    if (lock_fd < 0) {
+        if (errno == EACCES || errno == EAGAIN) {
+            fprintf(stderr,
+                    "Another fsp_server instance already holds storage/.fsp_server.lock "
+                    "(split-brain prevented). Stop the active server before starting standby.\n");
+        } else {
+            fprintf(stderr, "Cannot acquire storage/.fsp_server.lock: %s\n", strerror(errno));
+        }
+        goto cleanup;
+    }
+
     if (register_handlers() != 0) {
         fprintf(stderr, "Cannot initialize server modules or register handlers\n");
-        fsp_session_destroy_all();
-        fsp_user_db_destroy();
-        fsp_perm_db_destroy();
-        return 1;
+        goto cleanup;
     }
 
     g_server = fsp_server_create(port, FSP_BACKLOG);
     if (!g_server) {
         fprintf(stderr, "Cannot listen on port %u: %s\n", (unsigned)port, strerror(errno));
-        fsp_session_destroy_all();
-        fsp_user_db_destroy();
-        fsp_perm_db_destroy();
-        return 1;
+        goto cleanup;
     }
 
     struct sigaction sa;
@@ -113,11 +127,18 @@ int main(int argc, char **argv) {
     fflush(stdout);
 
     fsp_server_run(g_server);
-    fsp_server_destroy(g_server);
-    g_server = NULL;
+    exit_code = 0;
+
+cleanup:
+    if (g_server) {
+        fsp_server_destroy(g_server);
+        g_server = NULL;
+    }
     fsp_session_destroy_all();
     fsp_user_db_destroy();
     fsp_perm_db_destroy();
-    printf("Server stopped.\n");
-    return 0;
+    fsp_server_release_storage_lock(lock_fd);
+    if (exit_code == 0)
+        printf("Server stopped.\n");
+    return exit_code;
 }
