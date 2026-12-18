@@ -12,9 +12,9 @@ Thư mục này chứa bản đặc tả chi tiết **14 mục + biểu đồ Me
 
 | Mã | Tên Use Case | R | Ưu tiên | Đợt 1 — Đồng bộ `src/` | Đợt 2 — Red-Team | Trạng thái (`Đ1` / `Đ2`) | Tài liệu |
 |:-:|:---|:-:|:-:|:-:|:-:|:-:|:---|
-| UC01 | Đăng ký tài khoản | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[ ]` / `[ ]` | [UC01-dang-ky-tai-khoan.md](UC01-dang-ky-tai-khoan.md) |
-| UC02 | Đăng nhập | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[ ]` / `[ ]` | [UC02-dang-nhap.md](UC02-dang-nhap.md) |
-| UC03 | Đăng xuất | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[ ]` / `[ ]` | [UC03-dang-xuat.md](UC03-dang-xuat.md) |
+| UC01 | Đăng ký tài khoản | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[x]` / `[ ]` | [UC01-dang-ky-tai-khoan.md](UC01-dang-ky-tai-khoan.md) |
+| UC02 | Đăng nhập | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[x]` / `[ ]` | [UC02-dang-nhap.md](UC02-dang-nhap.md) |
+| UC03 | Đăng xuất | R1 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[x]` / `[ ]` | [UC03-dang-xuat.md](UC03-dang-xuat.md) |
 | UC04 | Liệt kê nội dung thư mục (`ls`) | R2 | MUST | M3 (Minh Dương) | M2 (Hiếu) | `[ ]` / `[ ]` | [UC04-liet-ke-thu-muc.md](UC04-liet-ke-thu-muc.md) |
 | UC05 | Đổi thư mục hiện tại (`cd`, `pwd`) | R2 | MUST | M3 (Minh Dương) | M2 (Hiếu) | `[ ]` / `[ ]` | [UC05-doi-thu-muc-hien-tai.md](UC05-doi-thu-muc-hien-tai.md) |
 | UC06 | Tạo thư mục (`mkdir`) | R2 | MUST | M3 (Minh Dương) | M2 (Hiếu) | `[ ]` / `[ ]` | [UC06-tao-thu-muc.md](UC06-tao-thu-muc.md) |
@@ -24,7 +24,7 @@ Thư mục này chứa bản đặc tả chi tiết **14 mục + biểu đồ Me
 | UC10 | Upload cả thư mục | R4 | MUST | M3 (Minh Dương) | M1 (Nguyên) | `[ ]` / `[ ]` | [UC10-upload-thu-muc.md](UC10-upload-thu-muc.md) |
 | UC11 | Download cả thư mục | R4 | MUST | M3 (Minh Dương) | M1 (Nguyên) | `[ ]` / `[ ]` | [UC11-download-thu-muc.md](UC11-download-thu-muc.md) |
 | UC12 | Tìm kiếm file theo tên + tải từ kết quả | R5 | MUST | M3 (Minh Dương) | M2 (Hiếu) | `[ ]` / `[ ]` | [UC12-tim-kiem-file.md](UC12-tim-kiem-file.md) |
-| UC13 | Xem / đặt quyền và mức chia sẻ | R6 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[ ]` / `[ ]` | [UC13-phan-quyen-chia-se.md](UC13-phan-quyen-chia-se.md) |
+| UC13 | Xem / đặt quyền và mức chia sẻ | R6 | MUST | M2 (Hiếu) | M3 (Minh Dương) | `[x]` / `[ ]` | [UC13-phan-quyen-chia-se.md](UC13-phan-quyen-chia-se.md) |
 
 *(Ghi chú: M4 — Hà Đức Dương phụ trách phản biện E2E Client SDK / CLI / GTK GUI / Failover Mode 2 trên toàn bộ `UC01`–`UC13` ở Đợt 2; với `UC08`–`UC09`, M1 đồng bộ tầng truyền tải theo `src/server/fsp_transfer.c` + `src/common/fsp_packet.c` và M3 + M4 phản biện chéo VFS/GUI.)*
 

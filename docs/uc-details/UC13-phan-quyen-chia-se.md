@@ -261,7 +261,7 @@ erDiagram
 - **Đa ngôn ngữ:** nhãn và thông báo lấy từ `fsp_i18n`, mặc định tiếng Anh, tùy chọn tiếng Việt.
 - **CLI:**
   - `getperm <path>`
-  - `chmod <path> <mode> [PRIVATE|SHARED|PUBLIC] [-R]`. **Chú ý:** bỏ trống mức chia sẻ thì lệnh gửi `PRIVATE`, nên file đang chia sẻ sẽ bị đóng lại.
+  - `chmod <path> <mode> [PRIVATE|SHARED|PUBLIC] [-R]`. Khi bỏ trống mức chia sẻ, client không gửi trường `level` trong `PERM_SET`, nên server giữ nguyên mức chia sẻ hiện tại (`PRIVATE`/`SHARED`/`PUBLIC`).
   - `share <path> <user> <quyền> [-R]`, với `<quyền>` là số `1`–`7` theo mask ACL hoặc tổ hợp chữ `r`, `w`, `s`
   - `unshare <path> <user> [-R]`
 

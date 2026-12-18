@@ -156,7 +156,7 @@ sequenceDiagram
 #### 11. Yêu cầu Hành vi Giao diện GTK & CLI
 - Sau khi bấm **[Đăng xuất]**, GUI đóng các hộp thoại, ẩn màn hình chính và quay về màn hình Đăng nhập kèm thông báo.
 - **Chống bấm đúp:** `logout_req_id` khác 0 thì nút Đăng xuất và các nút thao tác bị khóa cho đến khi nhận kết quả có `req_id` khớp.
-- **Client luôn đăng xuất cục bộ:** `fsp_client_logout` xóa `token` phía client và báo thành công kể cả khi server trả lỗi; GUI ngắt kết nối ngay sau đó nên server vẫn dọn phiên.
+- **Đăng xuất cục bộ & fail-closed lỗi mạng:** `fsp_client_logout` luôn xóa `token` và đặt `is_logged_in = false` phía client; trả `0` khi nhận phản hồi từ server, hoặc trả `-1` và ngắt kết nối ngay (`fsp_client_disconnect`) nếu socket gửi/nhận bị đứt. GUI đóng kết nối ngay sau đó nên server vẫn dọn phiên.
 - **Đa ngôn ngữ:** nhãn và thông báo lấy từ `fsp_i18n`, mặc định tiếng Anh, tùy chọn tiếng Việt.
 - **CLI:** `logout`.
 

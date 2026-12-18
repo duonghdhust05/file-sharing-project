@@ -215,9 +215,9 @@ Các trường số nguyên trong `FileChunkHeader` cũng gửi dạng **big-end
 
 | Sự kiện | Yêu cầu (JSON phẳng) | Phản hồi thành công | Lỗi có thể | Handler |
 |:---|:---|:---|:---|:-:|
-| `AUTH_REGISTER` | `username`, `password`, `full_name`? | 201 `{"user_id":N}` | 400, 409 | M2 |
-| `AUTH_LOGIN` | `username`, `password` | 200 `{"token":"…","home":"/home/an"}` | 400, 401 | M2 |
-| `AUTH_LOGOUT` | `token` | 200 | 401 | M2 |
+| `AUTH_REGISTER` | `username`, `password`, `full_name`? | 201 `{"user_id":N}` | 400, 409, 500 *(403 nếu home thuộc user khác)* | M2 |
+| `AUTH_LOGIN` | `username`, `password` | 200 `{"token":"…","home":"/home/an"}` | 400, 401, 409, 500 | M2 |
+| `AUTH_LOGOUT` | `token` | 200 (không có trường bổ sung) | 400, 401, 500 | M2 |
 | `DIR_PWD` | `token` | 200 `{"path":"/home/an"}` | 401 | M3 |
 | `DIR_CHANGE` | `token`, `path` | 200 `{"path":"/home/an/BaoCao"}` | 401, 403, 404 | M3 |
 | `DIR_LIST` | `token`, `path`? (mặc định `cwd`) | 200 `{"path":…,"count":N}` + dòng: `name⇥type(f/d)⇥size⇥mtime⇥owner⇥perm(octal)⇥level` | 401, 403, 404 | M3 |
@@ -231,8 +231,8 @@ Các trường số nguyên trong `FileChunkHeader` cũng gửi dạng **big-end
 | `FOLDER_UPLOAD_REQ` | dòng 1: `token`, `path` (thư mục đích mới); các dòng sau: `d⇥rel/path` hoặc `f⇥rel/path⇥size` | 201 `{"dirs":D}` (server đã tạo các thư mục) — sau đó client upload từng file bằng `FILE_UPLOAD_REQ` | 401, 403, 409 | M3 |
 | `FOLDER_DOWNLOAD_REQ` | `token`, `path` | 200 `{"count":N,"skipped":K}` + dòng `d⇥rel/path` / `f⇥rel/path⇥size` (chỉ mục có quyền đọc) — sau đó client tải từng file bằng `FILE_DOWNLOAD_REQ` | 401, 403, 404 | M3 |
 | `SEARCH_QUERY` | `token`, `keyword`, `ext`? | 200 `{"count":N}` + dòng `path⇥size⇥owner` (tối đa 100) | 400 (từ khóa rỗng), 401 | M3 |
-| `PERM_GET` | `token`, `path` | 200 `{"owner":…,"group":G,"perm":"0644","level":1}` + dòng `username⇥mask` | 401, 403, 404 | M2 |
-| `PERM_SET` | `token`, `path`, và **một hoặc nhiều** trường: `perm`, `level`, `grant_user`+`grant_mask`, `revoke_user`, `recursive` (`true`/`false`) | 200 `{"updated":N}` | 400, 401, 403, 404 | M2 |
+| `PERM_GET` | `token`, `path` | 200 `{"owner_id":N,"owner":…,"group_id":G,"perm_bits":N,"perm":"0644","sharing_level":0/1/2}` + dòng `username⇥mask` | 400, 401, 403, 404 | M2 |
+| `PERM_SET` | `token`, `path`, và các trường tùy chọn: `perm_bits` hoặc `perm`, `level`, `grant_user`+`grant_mask` (1–7), `revoke_user`, `recursive` (`true`/`false`) | 200 (không có trường bổ sung) | 400, 401, 403, 404, 413, 500 | M2 |
 | `PING` / `PONG` | frame `type=6/7`, không payload | — | — | M1 |
 
 > `FOLDER_UPLOAD_REQ` là yêu cầu duy nhất có nhiều dòng; dòng đầu vẫn là JSON phẳng. Tất cả tên sự kiện đã có sẵn trong `FSPProtocol.h` — **không cần thêm sự kiện mới**.
@@ -345,59 +345,70 @@ int dispatcher_handle(client_ctx_t *ctx, const fsp_frame_t *req);
 > Module M2 đã hoàn tất port sang C11 tại `include/server/fsp_{user,session,perm,auth_handler}.h` và `src/server/`. Phần này đặc tả chi tiết giao diện và hành vi tương ứng.
 
 ### 5.1 Người dùng
-* `users.json` (JSON-lines): `id`, `username`, `full_name`, `salt` (32 hex), `password_hash` (64 hex), `group_id`, `created_at`.
-* Đăng ký: kiểm tra `username` `[A-Za-z0-9_]{3,32}`, `password` 6–128 ký tự → salt 16 byte từ `/dev/urandom` (hoặc `getrandom`) → `hash = SHA256(salt_hex ‖ password)` → user đầu tiên có `id = 1` (Admin) → `group_id = id` (nhóm riêng).
-* Đăng nhập: so sánh hash bằng hàm so sánh thời gian hằng; sai 5 lần liên tiếp khóa 5 phút (COULD, đã có).
-* Khi đăng ký thành công: gọi `perm_register("/home/<username>", id, 0755, PRIVATE)`; M3 tạo thư mục thật trên đĩa.
+* `users.json` (JSON-lines): `id`, `username`, `salt` (32 hex), `password_hash` (64 hex), `full_name`, `group_id`, `created_at`; ghi nguyên tử qua `.tmp` → `fsync` → `rename` dưới khóa `g_user_lock`.
+* Đăng ký: kiểm tra `username` `[A-Za-z0-9_]{3,32}`, `password` **6–128 byte** (không phải số ký tự UTF-8), `full_name` tùy chọn tối đa 100 byte. Trùng `username` xét **không phân biệt hoa/thường ASCII** → `409` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)); khi đăng nhập vẫn phân biệt hoa/thường.
+* Sinh salt 16 byte từ `/dev/urandom` → `hash = SHA256(salt_hex ‖ password)` → user đầu tiên có `id = 1` (Admin) → `group_id = id` (nhóm riêng).
+* Sau khi lưu user, handler gọi `fsp_vfs_prepare_home()` (M3 tạo `/home/<username>` và gọi `fsp_perm_register`). Nếu `fsp_vfs_prepare_home()` lỗi thì gọi `fsp_user_remove()` để gỡ bản ghi user; thư mục đã kịp tạo trên đĩa có thể còn lại.
+* Đăng nhập: so sánh hash thời gian hằng (`fsp_constant_time_memcmp`); sai 5 lần liên tiếp khóa 5 phút (`FSP_LOCKOUT_SECONDS = 300`), đo bằng `CLOCK_MONOTONIC`. Bảng `g_failures` tối đa 1000 mục, mục hết hạn tự bị dọn.
 
 ```c
-int user_register(const char *username, const char *password, const char *full_name, uint32_t *out_id);
-int user_verify(const char *username, const char *password, fsp_user_t *out);    /* trả StatusCode */
-int user_find_by_id(uint32_t id, fsp_user_t *out);
-int user_find_by_name(const char *username, fsp_user_t *out);
-int user_set_group(uint32_t actor, uint32_t user, uint32_t group);              /* Admin, COULD */
+int  fsp_user_register(const char *username, const char *password, const char *full_name, uint32_t *out_id);
+int  fsp_user_verify_login(const char *username, const char *password, fsp_user_t *out_user);
+bool fsp_user_is_locked_out(const char *username);
+int  fsp_user_find_by_id(uint32_t id, fsp_user_t *out_user);
+int  fsp_user_find_by_name(const char *username, fsp_user_t *out_user);
+int  fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id); /* Admin, COULD */
+int  fsp_user_remove(uint32_t user_id);
 ```
 
 ### 5.2 Phiên
-* Token = 32 byte ngẫu nhiên → 64 ký tự hex. Bảng phiên trong RAM: `token → {user_id, last_active}`; bảo vệ bằng mutex.
-* `cwd` nằm trong `client_ctx_t` (M1), không nằm trong bảng phiên.
-* Hủy khi `AUTH_LOGOUT` hoặc khi kết nối đóng. Hết hạn 30 phút không hoạt động (COULD, đã có).
+* Token là **UUID v4 (36 ký tự)** (buffer `token[65]` giữ headroom), lưu trong bảng phiên trên RAM (`fsp_session_t`) bảo vệ bằng `g_session_lock`, so khớp thời gian hằng.
+* `cwd` **có** trong bảng phiên (`fsp_session_t.cwd`); `client_ctx_t.cwd` là bản sao theo kết nối.
+* Giới hạn PA1 tối đa `FSP_MAX_SESSIONS_PER_USER = 8` phiên đồng thời/user ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)): phiên hết hạn được thu hồi trước khi đếm; vượt trần trả `409` (`FSP_SESSION_ERR_LIMIT`); cùng socket đăng nhập lại cùng user thì tự thay slot của chính nó.
+* `AUTH_LOGOUT`, `PERM_GET`, `PERM_SET` bắt buộc gửi `token` tường minh khớp `ctx->token`; ràng buộc có hiệu lực khi socket đã gắn token.
+* Hủy khi `AUTH_LOGOUT` hoặc khi kết nối đóng (`vfs_disconnect`). TTL 30 phút (`FSP_SESSION_TIMEOUT_S = 1800`) đo bằng `CLOCK_MONOTONIC`.
 
 ```c
-int  session_create(uint32_t user_id, char out_token[65]);
-int  session_lookup(const char *token, uint32_t *out_user_id);  /* 0 = hợp lệ, -1 → 401 */
-void session_destroy(const char *token);
+int fsp_session_create(uint32_t user_id, const char *username, char *out_token, size_t out_size); /* FSP_SESSION_ERR_LIMIT -> 409 */
+int fsp_session_validate(const char *token, fsp_session_t *out_session);
+int fsp_session_set_cwd(const char *token, const char *cwd);
+int fsp_session_destroy(const char *token);
 ```
 
 ### 5.3 Phân quyền
-* `permissions.json` (JSON-lines): `path` (ảo), `owner_id`, `group_id`, `perm_bits` (0–0777), `sharing_level` (0/1/2), `acl` dạng `"uid:mask,uid:mask"`.
+* `permissions.json` (JSON-lines): `path` (ảo), `owner_id`, `group_id`, `perm_bits` (0–0777), `sharing_level` (0/1/2), `acl` dạng `"uid:mask,uid:mask"`; ghi nguyên tử qua `.tmp` → `fsync` → `rename`.
+* Đường dẫn của `PERM_*` đi qua `fsp_vfs_normalize_virtual()` theo `cwd` (chỉ xử lý chuỗi), không qua `vfs_resolve`.
 * **Chú ý hai bảng mã khác nhau:**
   * `perm_bits` theo kiểu Linux: r = 4, w = 2, s = 1 (ví dụ `OWNER_READ = 0400`).
-  * `mask` trong ACL và tham số `action` dùng `AccessType`: READ = 1, WRITE = 2, SHARE = 4.
-* Thuật toán `perm_can_access(user_id, vpath, action)` — đúng bảng bước 0–7 trong SRS FR-6:
+  * `mask` trong ACL và tham số `access` dùng `fsp_access_t`: `FSP_ACCESS_READ = 1`, `FSP_ACCESS_WRITE = 2`, `FSP_ACCESS_SHARE = 4`.
+* Thuật toán `fsp_can_access(user_id, path, access)` — đúng bảng bước 0–7 trong SRS FR-6 *(trong mã, việc user tồn tại được kiểm tra sau bước 1, 2 và 3; kết quả qua mạng không đổi vì handler đã trả `401` trước đó)*:
 ```
-0. không có bản ghi cho vpath, hoặc user không tồn tại  → DENY
-1. user_id == 1 (Admin)                                → ALLOW
+0. không có bản ghi cho path, hoặc user không tồn tại    → DENY
+1. user_id == 1 (Admin)                                  → ALLOW
 2. user_id == owner: READ/SHARE → ALLOW; WRITE → bit OWNER_WRITE
-3. level == PRIVATE                                     → DENY
-4. user.group == meta.group và bit GROUP_<action> bật   → ALLOW
-5. level == PUBLIC và action == READ                    → ALLOW
-6. level == SHARED và acl[user_id] chứa action          → ALLOW
-7.                                                      → DENY
+3. level == PRIVATE                                      → DENY
+4. user.group == meta.group và bit GROUP_<access> bật    → ALLOW
+5. level == PUBLIC và access == READ                     → ALLOW
+6. level == SHARED và acl[user_id] chứa access           → ALLOW
+7.                                                       → DENY
 ```
-* `PERM_SET` với `recursive=true` (FR-6.4): áp dụng thay đổi cho `vpath` và mọi bản ghi có tiền tố `vpath + "/"` (chú ý: `/a-b` **không** phải con của `/a`). Ghi file một lần sau khi sửa xong; lỗi ghi → khôi phục trạng thái cũ.
-* `PERM_SET` nhận `grant_user` là **username**; server đổi sang `user_id` bằng `user_find_by_name` (không tồn tại → 404).
+* `PERM_SET` gọi `fsp_perm_update()`: một lần khóa `g_perm_lock`, một lần ghi đĩa, lỗi thì khôi phục toàn bộ trạng thái trong RAM. Thứ tự khóa: `g_perm_lock` → `g_user_lock`.
+* Đệ quy (`recursive=true`, FR-6.4): áp dụng thay đổi cho `path` và các bản ghi hậu duệ (`path + "/"`, `/a-b` **không** phải con của `/a`) mà người gọi có quyền `SHARE` (bỏ qua mục con không có quyền `SHARE`); danh sách chia sẻ (`acl`) của gốc thay thế danh sách của mục con.
+* `PERM_SET` nhận `grant_user` / `revoke_user` là **username**; server đổi sang `user_id` bằng `fsp_user_find_by_name` (không tồn tại → `404`). Trần `FSP_MAX_ACL_ENTRIES = 32` người mỗi đường dẫn: người thứ 33 → `413`; cập nhật người đã có vẫn trả `200`.
 
 ```c
-int  perm_register(const char *vpath, uint32_t owner, uint16_t bits, uint8_t level);
-int  perm_unregister(const char *vpath);                      /* gọi khi xóa */
-int  perm_rename(const char *old_vpath, const char *new_vpath); /* gọi khi đổi tên, kéo theo con */
-bool perm_can_access(uint32_t user_id, const char *vpath, uint8_t action);
-int  perm_get(const char *vpath, fsp_perm_meta_t *out);
-int  perm_chmod(uint32_t actor, const char *vpath, uint16_t bits, bool recursive);
-int  perm_set_level(uint32_t actor, const char *vpath, uint8_t level, bool recursive);
-int  perm_grant(uint32_t actor, const char *vpath, uint32_t target, uint8_t mask, bool recursive);
-int  perm_revoke(uint32_t actor, const char *vpath, uint32_t target, bool recursive);
+int  fsp_perm_register(const char *path, uint32_t owner_id, uint16_t perm_bits, fsp_sharing_level_t level);
+int  fsp_perm_remove(const char *path);                                    /* gọi khi xóa */
+int  fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_path);
+bool fsp_can_access(uint32_t user_id, const char *path, fsp_access_t access);
+int  fsp_perm_get_meta(const char *path, fsp_path_meta_t *out_meta);
+int  fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_req_t *req);
+int  fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits);
+int  fsp_perm_chown(uint32_t actor_id, const char *path, uint32_t new_owner_id, uint32_t new_group_id);
+int  fsp_perm_set_level(uint32_t actor_id, const char *path, fsp_sharing_level_t level);
+int  fsp_perm_grant(uint32_t actor_id, const char *path, uint32_t target_user, uint8_t mask);
+int  fsp_perm_revoke(uint32_t actor_id, const char *path, uint32_t target_user);
+int  fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_bits, fsp_sharing_level_t level, bool recursive);
 ```
 
 ---

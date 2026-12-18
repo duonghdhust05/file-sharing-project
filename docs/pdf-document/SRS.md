@@ -183,10 +183,10 @@ sequenceDiagram
 ### FR-1 Quản lý người dùng (R1)
 | Mã | Yêu cầu | Ưu tiên |
 |:---|:---|:-:|
-| FR-1.1 | Đăng ký với `username` (3–32 ký tự `[A-Za-z0-9_]`) và `password` (6–128 ký tự). Trùng username (không phân biệt chữ hoa/thường để chống va chạm `/home/` trên NTFS/WSL2 — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)) → `409`. | MUST |
+| FR-1.1 | Đăng ký với `username` (3–32 ký tự `[A-Za-z0-9_]`) và `password` (6–128 **byte**). Trùng username (không phân biệt hoa/thường ASCII để chống va chạm `/home/` trên NTFS/WSL2 — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)) → `409`. | MUST |
 | FR-1.2 | Khi đăng ký, server tạo thư mục `/home/<username>`, chủ sở hữu là người đó, mức `PRIVATE` (lỗi tạo thư mục tự rollback tài khoản). | MUST |
 | FR-1.3 | Mật khẩu lưu dạng **băm SHA-256 có salt ngẫu nhiên**, không lưu mật khẩu gốc. | MUST |
-| FR-1.4 | Đăng nhập thành công trả về session token (tối đa `FSP_MAX_SESSIONS_PER_USER = 8` phiên đồng thời/user theo PA1, vượt trần → `409 Conflict`, cùng socket đăng nhập lại cùng user được tự thay slot); mọi yêu cầu bảo vệ phải gửi `"token"` tường minh khớp `ctx->token` của chính kết nối, nếu không → `401`. | MUST |
+| FR-1.4 | Đăng nhập thành công trả về session token; mọi yêu cầu (trừ đăng ký/đăng nhập) phải có token hợp lệ và khớp với token đã gắn vào kết nối (`ctx->token`, nếu có), nếu không → `401`. Mỗi user tối đa `FSP_MAX_SESSIONS_PER_USER = 8` phiên đồng thời (PA1, cùng socket đăng nhập lại cùng user được tự thay slot), vượt quá → `409`. | MUST |
 | FR-1.5 | Đăng xuất hoặc ngắt kết nối → token bị hủy. | MUST |
 | FR-1.6 | Token tự hết hạn sau 30 phút không hoạt động. | COULD *(M2 đã có)* |
 | FR-1.7 | Khóa tạm tài khoản sau 5 lần sai mật khẩu liên tiếp. | COULD *(M2 đã có)* |
@@ -258,8 +258,8 @@ sequenceDiagram
 |:---|:---|:-:|
 | FR-6.1 | Áp dụng `can_access` cho **mọi** thao tác FR-2 → FR-5. | MUST |
 | FR-6.2 | File/thư mục mới: chủ sở hữu = người tạo, `perm` = `0644` (file) / `0755` (thư mục), `level = PRIVATE`. Mỗi file/thư mục tạo ra (kể cả từng file trong thư mục được upload) đều phải có bản ghi quyền. | MUST |
-| FR-6.3 | `PERM_GET` xem quyền; `PERM_SET` cập nhật nguyên tử `perm`, `level`, thêm/xóa người trong `share_list` (cần quyền `SHARE`, chuẩn hóa đường dẫn ảo theo `cwd`, trần 32 mục ACL vượt trần → `413 Payload Too Large` — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). | MUST |
-| FR-6.4 | `PERM_SET` trên thư mục có tùy chọn **"áp dụng cho toàn bộ bên trong"** (đệ quy) để chia sẻ cả thư mục trong một thao tác; chỉ cập nhật các mục con mà người gọi có quyền `SHARE` (không leo thang quyền sang tệp của người dùng khác). | MUST |
+| FR-6.3 | `PERM_GET` xem quyền (cần `READ` hoặc `SHARE`); `PERM_SET` đổi `perm`, `level`, thêm/xóa người trong `share_list` (cần quyền `SHARE`, chuẩn hóa đường dẫn ảo theo `cwd`). Mỗi yêu cầu được áp dụng trọn vẹn (nguyên tử) hoặc không áp dụng. Tối đa 32 người mỗi đường dẫn, vượt quá → `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). | MUST |
+| FR-6.4 | `PERM_SET` trên thư mục có tùy chọn **"áp dụng cho toàn bộ bên trong"** (đệ quy) để chia sẻ cả thư mục trong một thao tác; chỉ áp dụng cho mục con mà người gọi có quyền `SHARE` (không leo thang quyền sang tệp của người dùng khác). | MUST |
 | FR-6.5 | Dữ liệu quyền lưu bền vững (`permissions.json`), còn nguyên sau khi khởi động lại server. | MUST |
 | FR-6.6 | Đổi chủ sở hữu (`chown`) và đổi nhóm của user — chỉ Admin. | COULD *(M2 đã có)* |
 | FR-6.7 | Mục mới tạo trong thư mục đã chia sẻ tự thừa hưởng `level` và `share_list` của thư mục cha. | COULD |
