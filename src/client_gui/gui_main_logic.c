@@ -40,6 +40,16 @@ void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char
              (remote_cwd && remote_cwd[0] != '\0') ? remote_cwd : "/");
 }
 
+void gui_main_state_reset_pending(gui_main_state_t *st) {
+    if (!st)
+        return;
+    st->nav_busy = false;
+    st->op_busy = false;
+    st->list_req_id = 0;
+    st->cd_req_id = 0;
+    st->op_req_id = 0;
+}
+
 bool gui_main_begin_nav(gui_main_state_t *st, client_cmd_type_t cmd_type, uint64_t req_id) {
     if (!st || st->nav_busy || req_id == 0)
         return false;
@@ -90,11 +100,7 @@ gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client
                 return GUI_MAIN_EV_RECONNECTED;
 
             case CLIENT_CONN_AUTH_FAILED:
-                st->nav_busy = false;
-                st->op_busy = false;
-                st->list_req_id = 0;
-                st->cd_req_id = 0;
-                st->op_req_id = 0;
+                gui_main_state_reset_pending(st);
                 if (out_err && out_err_size > 0) {
                     snprintf(out_err, out_err_size, "%s",
                              fsp_i18n_tr(lang, FSP_MSG_CONN_AUTH_FAILED_ERR));
@@ -102,11 +108,7 @@ gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client
                 return GUI_MAIN_EV_CONN_LOST;
 
             case CLIENT_CONN_DISCONNECTED:
-                st->nav_busy = false;
-                st->op_busy = false;
-                st->list_req_id = 0;
-                st->cd_req_id = 0;
-                st->op_req_id = 0;
+                gui_main_state_reset_pending(st);
                 if (out_err && out_err_size > 0) {
                     snprintf(out_err, out_err_size, "%s",
                              fsp_i18n_tr(lang, FSP_MSG_CONN_DISCONNECTED_ERR));

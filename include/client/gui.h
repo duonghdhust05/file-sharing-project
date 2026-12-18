@@ -10,6 +10,7 @@
  */
 
 #include <gtk/gtk.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -26,7 +27,7 @@ typedef enum {
 
 typedef struct fsp_gui_app {
     client_net_t *net;
-    bool closing;
+    atomic_bool closing;
     fsp_lang_t lang;
     bool syncing_lang_ui;
 

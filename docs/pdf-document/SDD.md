@@ -469,7 +469,7 @@ Kiến trúc phía Client tách thành **4 lớp độc lập** (`CMakeLists.txt
 
 | Lớp | Thư viện / Binary | File nguồn chính | Vai trò |
 | :--- | :--- | :--- | :--- |
-| **1. Client SDK & i18n** | `libfsp_client_api.a` | `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c` | Đóng gói giao thức FSP (21 thao tác mạng), streaming 64 KB + `.part` + CRC32, kiểm tra fail-closed tham số (VD: `mode` octal trong `fsp_client_set_perm()`), từ điển song ngữ **EN (mặc định) / VI (tùy chọn)** & định dạng lỗi theo ngữ cảnh (`FSP_ERR_CTX_CONNECT`, `LOGIN`, `REGISTER`, `PERM`, `TRANSFER`, `GENERAL`). |
+| **1. Client SDK & i18n** | `libfsp_client_api.a` | `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c` | Đóng gói giao thức FSP (21 thao tác mạng), streaming 64 KB + mở `.part` trước `FILE_DOWNLOAD_REQ` (chống desync TCP) + CRC32, kiểm tra fail-closed tràn JSON/đường dẫn & `mode` octal trong `fsp_client_set_perm()` (giữ nguyên `sharing_level` nếu bỏ qua `level`), từ điển song ngữ **EN (mặc định) / VI (tùy chọn)** & định dạng lỗi theo ngữ cảnh (gồm `413` giới hạn 32 user ACL). |
 | **2. Luồng mạng & Resilience** | `libfsp_client_net.a` | `src/client_net.c` ([client_net.h](../../include/client/client_net.h)) | Worker `pthread` + hàng đợi FIFO + Keepalive/Reconnect Mode 2 + Active-Standby failover (`NFR-D4`, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md)). |
 | **3. Sans-IO UI Logic** | `libfsp_gui_login_logic.a`, `libfsp_gui_main_logic.a` | `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_main_logic.c` | Kiểm tra hợp lệ form đăng nhập/đăng ký, máy trạng thái khóa `busy` theo `req_id`, hàng đợi truyền tải `%`, chuẩn hóa tham số tìm kiếm & phân quyền — tách hẳn GTK 3 để chạy `FSP_M4_GUI_Login` & `FSP_M4_GUI_Main`. |
 | **4. Giao diện GTK 3 & CLI** | `fsp_client_gui`, `fsp_client_cli` | `src/client_gui/gui_main.c`, `gui_login.c`, `gui_dialogs.c`; `src/client_cli/cli_cmd.c`, `cli_main.c` | Desktop GUI 2 ngăn kiểu FileZilla (build có điều kiện qua `pkg-config gtk+-3.0`) và CLI chạy độc lập không cần X11 (`NFR-H2`). |
@@ -508,7 +508,14 @@ void          client_net_event_free(client_net_event_t *ev);
 
 ### 7.3 CLI Client (`fsp_client_cli` — `NFR-H2`)
 * Dùng chung `libfsp_client_api` + `libfsp_cli_core` + `libfsp_client_net`, không phụ thuộc GTK/X11; hỗ trợ cờ `--host`, `--port`, `--backup <host:port>` (tối đa 3 backup), `--lang en|vi` (mặc định `en`).
-* Đủ **22 lệnh** (`src/client_cli/cli_cmd.c`): `register`, `login`, `logout`, `ping`, `pwd`, `cd`, `ls`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit | exit`.
+* Đủ **22 lệnh** (`src/client_cli/cli_cmd.c`): `register`, `login`, `logout`, `ping`, `pwd`, `cd`, `ls`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit | exit`. `chmod <path> <mode>` bỏ qua `[level]` giữ nguyên `sharing_level` hiện tại; `cd` hiển thị `cli->current_dir` đã chuẩn hóa từ server.
+
+### 7.4 Giới hạn đã biết phía Client (Rà soát Đợt 2 M4)
+* **Failover trên CLI (`RT-M4-11`):** `fsp_client_cli` (`cli_main.c`) sử dụng `--backup` để xoay vòng endpoint **tại thời điểm kết nối khởi đầu**; cơ chế tự kết nối lại giữa phiên (Chế độ 2) và Heartbeat chạy trong worker `client_net` của `fsp_client_gui`, không áp dụng cho vòng lặp đồng bộ của CLI.
+* **Ngưỡng bộ đệm hiển thị tĩnh phía Client (`RT-M4-12`):** `CMD_LIST` (`client_net.c`) và CLI `ls` giới hạn `256` mục/thư mục; duyệt ngăn Local (`gui_local_list_dir`) và manifest tải thư mục (`fsp_client_download_folder`) giới hạn `1024` mục; bảng `TRANSFER QUEUE` lưu tối đa `GUI_QUEUE_MAX = 64` dòng (tự đẩy dòng hoàn tất cũ nhất). Phù hợp chuẩn kho test `< 1.000` tệp của đồ án.
+* **Phạm vi ngăn Local (`RT-M4-13`):** Ngăn Local trên `fsp_client_gui` hỗ trợ duyệt thư mục và Upload (`UC08`, `UC10`), không bao gồm tạo/đổi tên/xóa file cục bộ hay kéo-thả (`FR-7.8` = `COULD`, `NFR-F5` = `OUT-OF-SCOPE`).
+* **Tranh chấp PA1 khi Primary tắt đột ngột (`RT-M4-14`):** Nếu một kết nối cũ half-open trên Primary vẫn chiếm đủ trần `8` phiên PA1 (`409 Conflict`), worker Mode 2 tiếp tục thử theo backoff cho đến khi slot cũ hết timeout `30s` hoặc cạn retry (báo mất kết nối để người dùng đăng nhập lại).
+* **Đồng bộ trạng thái đóng & đăng xuất (`RT-M4-06`, `RT-M4-07`):** Cờ dừng `fsp_gui_app_t.closing` dùng `atomic_bool` (`<stdatomic.h>`) giữa luồng GTK và luồng `client_net`; khi đăng xuất hoặc hết phiên `401`, `gui_main_state_reset_pending()` xóa sạch `req_id` đang chờ để phản hồi trễ không bật hộp thoại lỗi đè lên màn hình đăng nhập; mật khẩu tạm trong `gui_login_state_t` và `client_net_post()` luôn được xóa bằng `secure_zero()`.
 
 ---
 

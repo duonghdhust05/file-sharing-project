@@ -44,6 +44,8 @@ void gui_dialogs_close_all(fsp_gui_app_t *app) {
     }
     app->perm_get_req_id = 0;
     app->perm_set_req_id = 0;
+    app->perm_pending_user[0] = '\0';
+    app->perm_pending_mask = 0;
 
     if (app->search_dialog) {
         gtk_widget_destroy(app->search_dialog);
@@ -155,7 +157,7 @@ static void on_perm_share_add_clicked(GtkButton *btn, gpointer user_data) {
     cmd.perm_mask = mask;
     cmd.recursive = recursive;
 
-    snprintf(app->perm_pending_user, sizeof(app->perm_pending_user), "%s", raw_user);
+    snprintf(app->perm_pending_user, sizeof(app->perm_pending_user), "%s", clean_user);
     app->perm_pending_mask = mask;
 
     uint64_t id = client_net_post(app->net, &cmd);

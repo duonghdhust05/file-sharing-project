@@ -327,7 +327,8 @@ Dự án chốt bộ **28 NFR chính thức** (chi tiết phân tích & phân b�
 ### 5.3 Giới hạn đã biết & Các mục Chủ động Loại bỏ (Anti-Illusion Scope Boundary)
 * **Không mã hóa đường truyền** (không TLS/AES): mật khẩu và dữ liệu đi dạng rõ trên LAN; hướng mở rộng là bọc TLS.
 * **Không hỗ trợ truyền tiếp (resume)** khi mất kết nối — truyền lại từ đầu.
-* **Không cam kết SLA uptime 99.9%/năm & không hỗ trợ Active-Active Multi-Master Replication:** `NFR-D4` chỉ áp dụng mô hình **Active-Standby** dùng chung kho lưu trữ bền vững (`RTO ≤ 5s`, `RPO = 0` cho thao tác đã commit).
+* **Không cam kết SLA uptime 99.9%/năm & không hỗ trợ Active-Active Multi-Master Replication:** `NFR-D4` chỉ áp dụng mô hình **Active-Standby** dùng chung kho lưu trữ bền vững (`RTO ≤ 5s`, `RPO = 0` cho thao tác đã commit). Trên `fsp_client_cli`, `--backup` hỗ trợ chọn endpoint dự phòng tại lúc kết nối; tự động kết nối lại giữa phiên (Chế độ 2) áp dụng cho `fsp_client_gui` (`client_net`).
+* **Giới hạn hiển thị phía Client & Ngăn Local:** Ngăn Local trên GUI chỉ phục vụ duyệt thư mục và Upload (`UC08`, `UC10`, không hỗ trợ sửa/xóa file cục bộ hay kéo-thả); các giới hạn tĩnh phía client (`ls`/`CMD_LIST` ≤ 256 mục, `gui_local_list_dir`/manifest tải thư mục ≤ 1024 mục, hàng đợi truyền `64` dòng) được ghi nhận rõ trong [SDD.md §7.4](SDD.md#74-giới-hạn-đã-biết-phía-client-rà-soát-đợt-2-m4).
 * **Không nhận chỉ tiêu "ảo" ngoài thực tế đồ án** (`NFR-A6`, `B4`, `C4`, `E5`, `F5`, `G4`, `H3` trong [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)): không ép `RAM ≤ 50 MB` cả tiến trình GTK, không ép `≥ 50` kết nối/`epoll`, không ép file demo `≥ 2 GB`, không chạy ASan lên `libgtk3`, không hỗ trợ WinSock/Web/Mobile.
 
 ---

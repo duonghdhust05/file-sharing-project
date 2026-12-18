@@ -562,6 +562,46 @@ static int test_password_128_boundary_and_i18n(void) {
     return 0;
 }
 
+/* @covers: UC01, UC02, NFR-E3 */
+static int test_m4_slice3_password_buffer_fully_zeroed(void) {
+    gui_login_state_t st;
+    gui_login_state_init(&st);
+
+    char pw128[129];
+    memset(pw128, 'Z', 128);
+    pw128[128] = '\0';
+
+    CHECK(gui_login_begin_request(&st, GUI_AUTH_LOGIN, "127.0.0.1", 8088, "alice", pw128, 70u),
+          "begin login with 128-char password");
+
+    client_net_event_t ev;
+    client_cmd_t next_cmd;
+    char msg[GUI_MSG_MAX];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_CONNECT;
+    ev.req_id = 70u;
+    ev.status = 0;
+    CHECK(gui_login_handle_event(&st, &ev, &next_cmd, msg, sizeof(msg)) ==
+              GUI_LOGIN_OUTCOME_SEND_AUTH,
+          "connect ok -> send auth");
+    gui_login_set_auth_req_id(&st, 71u);
+
+    /* Fail with 401 -> every byte of st.password must be zeroed */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LOGIN;
+    ev.req_id = 71u;
+    ev.status = FSP_STATUS_UNAUTHORIZED;
+    CHECK(gui_login_handle_event(&st, &ev, &next_cmd, msg, sizeof(msg)) == GUI_LOGIN_OUTCOME_ERROR,
+          "401 login -> ERROR");
+
+    for (size_t i = 0; i < sizeof(st.password); ++i) {
+        CHECK(st.password[i] == '\0', "every byte of login password buffer wiped to 0");
+    }
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -572,6 +612,7 @@ int main(void) {
     RUN_TEST(test_login_integration_with_server, passed);
     RUN_TEST(test_i18n_dictionary_and_login_english, passed);
     RUN_TEST(test_password_128_boundary_and_i18n, passed);
+    RUN_TEST(test_m4_slice3_password_buffer_fully_zeroed, passed);
 
     printf("\n=== ALL %d GUI LOGIN TESTS PASSED ===\n", passed);
     return 0;

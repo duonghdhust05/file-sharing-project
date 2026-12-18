@@ -6,6 +6,7 @@
  */
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -1077,7 +1078,7 @@ static int run_e2e_an_binh_chi_body(e2e_w1_ctx_t *e) {
           "Chi tai thu muc khong co quyen -> 403");
 
     /* Probe 2: Logged-out token rejected with 401 on SEARCH_QUERY & FOLDER_DOWNLOAD_REQ */
-    char old_chi_tok[64];
+    char old_chi_tok[65];
     snprintf(old_chi_tok, sizeof(old_chi_tok), "%s", e->cli_chi.token);
     CHECK(fsp_client_logout(&e->cli_chi) == 0, "logout chi");
     snprintf(e->cli_chi.token, sizeof(e->cli_chi.token), "%s", old_chi_tok);
@@ -1682,6 +1683,310 @@ cleanup:
     return 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * Slice M4-1 (RT-M4-01): Download to unwritable dir must NOT desync TCP stream
+ * @covers: UC09, FR-3.2, NFR-A3, NFR-D1
+ * ------------------------------------------------------------------------- */
+static int test_m4_slice1_download_unwritable_dir_no_desync(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char saved_cwd[512] = {0};
+    char tmp_dir[] = "/tmp/fsp_m4s1_dl_XXXXXX";
+    fsp_server_t *srv = NULL;
+    pthread_t srv_th;
+    int srv_running = 0;
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    uint8_t *buf = NULL;
+
+    if (getcwd(saved_cwd, sizeof(saved_cwd)) == NULL || mkdtemp(tmp_dir) == NULL ||
+        chdir(tmp_dir) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0 ||
+        mkdir("dl_ok", 0755) != 0 || fsp_user_db_init("storage/users.json") != 0 ||
+        fsp_session_init() != 0 || fsp_perm_db_init("storage/permissions.json") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    if (fsp_vfs_register_handlers() != 0 || fsp_transfer_register_handlers() != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv = fsp_server_create(0, 8);
+    if (!srv) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_server_set_verbose(srv, 0);
+    if (pthread_create(&srv_th, NULL, run_real_server, srv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv_running = 1;
+
+    if (fsp_client_connect(&cli, "127.0.0.1", fsp_server_port(srv)) != 0 ||
+        fsp_client_register(&cli, "an_dl", "pass1234") != FSP_STATUS_CREATED ||
+        fsp_client_login(&cli, "an_dl", "pass1234") != FSP_STATUS_OK) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Upload 70 KB (2 chunks) so server streams real FILE_CHUNK frames on download */
+    const size_t data_len = 70000u;
+    buf = malloc(data_len);
+    if (!buf) {
+        rc = 1;
+        goto cleanup;
+    }
+    for (size_t i = 0; i < data_len; ++i)
+        buf[i] = (uint8_t)((i * 31u + 7u) & 0xFFu);
+
+    char src_path[512];
+    snprintf(src_path, sizeof(src_path), "%s/src.bin", tmp_dir);
+    FILE *fp = fopen(src_path, "wb");
+    if (!fp || fwrite(buf, 1, data_len, fp) != data_len || fclose(fp) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_upload_file(&cli, src_path, "/home/an_dl/stream.bin", NULL, NULL) !=
+        FSP_STATUS_CREATED) {
+        fprintf(stderr, "[FAIL] upload stream.bin failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* 1. Download into non-existent local dir -> fail fast (-1), ZERO TCP stream desync */
+    char bad_local[512];
+    snprintf(bad_local, sizeof(bad_local), "%s/no_such_dir/out.bin", tmp_dir);
+    int st = fsp_client_download_file(&cli, "/home/an_dl/stream.bin", bad_local, NULL, NULL);
+    if (st != -1 || !cli.is_connected) {
+        fprintf(stderr,
+                "[FAIL] unwritable local path must return -1 and keep socket synced "
+                "(st=%d, connected=%d)\n",
+                st, (int)cli.is_connected);
+        rc = 1;
+        goto cleanup;
+    }
+
+    char cwd[FSP_PATH_MAX] = {0};
+    int pwd_st = fsp_client_pwd(&cli, cwd, sizeof(cwd));
+    if (pwd_st != FSP_STATUS_OK || strcmp(cwd, "/home/an_dl") != 0) {
+        fprintf(stderr, "[FAIL] TCP desync after failed local fopen (pwd_st=%d, cwd='%s')\n",
+                pwd_st, cwd);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* 2. Download non-existent remote file into writable dir -> 404 + zero .part left behind */
+    char ok_dl_dir[512], miss_local[512];
+    snprintf(ok_dl_dir, sizeof(ok_dl_dir), "%s/dl_ok", tmp_dir);
+    snprintf(miss_local, sizeof(miss_local), "%s/dl_ok/missing.bin", tmp_dir);
+    st = fsp_client_download_file(&cli, "/home/an_dl/does_not_exist.bin", miss_local, NULL, NULL);
+    if (st != FSP_STATUS_NOT_FOUND) {
+        fprintf(stderr, "[FAIL] expected 404 for missing remote file, got %d\n", st);
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_test_has_part_files(ok_dl_dir)) {
+        fprintf(stderr, "[FAIL] orphan .part left behind after 404 download\n");
+        rc = 1;
+        goto cleanup;
+    }
+    pwd_st = fsp_client_pwd(&cli, cwd, sizeof(cwd));
+    if (pwd_st != FSP_STATUS_OK || strcmp(cwd, "/home/an_dl") != 0) {
+        fprintf(stderr, "[FAIL] socket broken after 404 download (pwd_st=%d)\n", pwd_st);
+        rc = 1;
+        goto cleanup;
+    }
+
+    (void)fsp_client_logout(&cli);
+
+cleanup:
+    free(buf);
+    fsp_client_disconnect(&cli);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_running)
+            pthread_join(srv_th, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (saved_cwd[0] != '\0' && chdir(saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Slice M4-1 (RT-M4-02): Oversized JSON payloads fail closed & 64-hex token
+ * @covers: UC02, UC05, UC06, UC07, UC08, UC09, UC12, UC13, NFR-E4
+ * ------------------------------------------------------------------------- */
+static void *peer_login_tok64(void *arg) {
+    int fd = *(int *)arg;
+    fsp_frame_t req;
+    if (fsp_recv_frame(fd, &req) == 0) {
+        fsp_send_response(
+            fd, req.event, FSP_STATUS_OK,
+            "\"token\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+            "\"home\":\"/home/tokuser\"",
+            NULL);
+        fsp_frame_free(&req);
+    }
+    return NULL;
+}
+
+static int assert_no_wire_bytes(int peer_fd) {
+    uint8_t b = 0;
+    ssize_t n = recv(peer_fd, &b, 1, MSG_DONTWAIT);
+    return (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) ? 0 : -1;
+}
+
+static int test_m4_slice1_oversized_path_fail_closed_and_tok64(void) {
+    int fds_before = fsp_test_count_open_fds();
+    char tmp_dir[] = "/tmp/fsp_m4s1_ovf_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "mkdtemp for overflow test");
+
+    char local_src[512], local_dst[512];
+    snprintf(local_src, sizeof(local_src), "%s/small.txt", tmp_dir);
+    snprintf(local_dst, sizeof(local_dst), "%s/dl.txt", tmp_dir);
+    FILE *fp = fopen(local_src, "wb");
+    CHECK(fp != NULL && fwrite("abc", 1, 3, fp) == 3 && fclose(fp) == 0, "create small.txt");
+
+    /* Construct a 320-quote path whose JSON-escaped length is 640+ bytes */
+    char long_path[400];
+    snprintf(long_path, sizeof(long_path), "/home/an/");
+    size_t base = strlen(long_path);
+    memset(long_path + base, '"', 320u);
+    long_path[base + 320u] = '\0';
+
+    char long_tok[200];
+    memset(long_tok, '"', 160u);
+    long_tok[160u] = '\0';
+
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair overflow");
+
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-ovf");
+
+    fsp_dir_entry_t dir_out[4];
+    fsp_search_entry_t srch_out[4];
+    fsp_perm_info_t pinfo;
+    size_t cnt = 0;
+
+    CHECK(fsp_client_list(&cli, long_path, dir_out, 4, &cnt) == -1, "list oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "list oversized sent 0 bytes");
+    CHECK(fsp_client_cd(&cli, long_path) == -1, "cd oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "cd oversized sent 0 bytes");
+    CHECK(fsp_client_mkdir(&cli, long_path) == -1, "mkdir oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "mkdir oversized sent 0 bytes");
+    CHECK(fsp_client_delete(&cli, long_path) == -1, "delete oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "delete oversized sent 0 bytes");
+    CHECK(fsp_client_rename(&cli, long_path, "b.txt") == -1, "rename oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "rename oversized path sent 0 bytes");
+    CHECK(fsp_client_rename(&cli, "/home/an/a.txt", long_tok) == -1,
+          "rename oversized new_name -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "rename oversized new_name sent 0 bytes");
+    CHECK(fsp_client_upload_file(&cli, local_src, long_path, NULL, NULL) == -1,
+          "upload oversized remote path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "upload oversized sent 0 bytes");
+    CHECK(fsp_client_download_file(&cli, long_path, local_dst, NULL, NULL) == -1,
+          "download oversized remote path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "download oversized sent 0 bytes");
+    CHECK_NO_PART_FILES(tmp_dir);
+    CHECK(fsp_client_search(&cli, long_tok, "txt", srch_out, 4, &cnt) == -1,
+          "search oversized keyword -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "search oversized kw sent 0 bytes");
+    CHECK(fsp_client_search(&cli, "rep", long_tok, srch_out, 4, &cnt) == -1,
+          "search oversized ext -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "search oversized ext sent 0 bytes");
+    CHECK(fsp_client_get_perm(&cli, long_path, &pinfo) == -1, "get_perm oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "get_perm oversized sent 0 bytes");
+    CHECK(fsp_client_set_perm(&cli, long_path, "0644", "PRIVATE", false) == -1,
+          "set_perm oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "set_perm oversized sent 0 bytes");
+    CHECK(fsp_client_grant_perm(&cli, long_path, "binh", FSP_ACCESS_READ, false) == -1,
+          "grant_perm oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "grant_perm oversized path sent 0 bytes");
+    CHECK(fsp_client_grant_perm(&cli, "/home/an/a.txt", long_tok, FSP_ACCESS_READ, false) == -1,
+          "grant_perm oversized user -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "grant_perm oversized user sent 0 bytes");
+    CHECK(fsp_client_revoke_perm(&cli, long_path, "binh", false) == -1,
+          "revoke_perm oversized path -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "revoke_perm oversized path sent 0 bytes");
+    CHECK(fsp_client_revoke_perm(&cli, "/home/an/a.txt", long_tok, false) == -1,
+          "revoke_perm oversized user -> -1");
+    CHECK(assert_no_wire_bytes(sv[1]) == 0, "revoke_perm oversized user sent 0 bytes");
+
+    fsp_client_disconnect(&cli);
+    close(sv[1]);
+
+    /* 64-hex token must NOT be truncated to 63 chars in fsp_client_login() */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair tok64");
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, peer_login_tok64, &sv[1]) == 0, "peer tok64");
+
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    cli.is_connected = true;
+    CHECK(fsp_client_login(&cli, "tokuser", "pass1234") == FSP_STATUS_OK, "login tok64 -> 200");
+    CHECK(strlen(cli.token) == 64u &&
+              strcmp(cli.token,
+                     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") == 0,
+          "64-char hex token preserved without truncation");
+
+    fsp_client_disconnect(&cli);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    unlink(local_src);
+    rmdir(tmp_dir);
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Slice M4-1 (RT-M4-06a): fsp_client_logout must fail-closed & disconnect on I/O error
+ * @covers: UC03, FR-1.3, NFR-D1
+ * ------------------------------------------------------------------------- */
+static int test_m4_slice1_logout_broken_socket_disconnects(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair logout broken");
+    close(sv[1]); /* Peer abruptly closed */
+
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    cli.is_connected = true;
+    cli.is_logged_in = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-broken-sock");
+
+    int rc = fsp_client_logout(&cli);
+    CHECK(rc == -1, "logout on broken socket must return -1");
+    CHECK(!cli.is_connected && cli.fd == -1,
+          "logout on broken socket must disconnect and close fd");
+    CHECK(!cli.is_logged_in && cli.token[0] == '\0',
+          "logout on broken socket must clear local session token");
+
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -1697,6 +2002,9 @@ int main(void) {
     RUN_TEST(test_tier3_e2e_folder_transfer_and_search_an_binh_chi, passed);
     RUN_TEST(test_tier3_password_128_with_json_escapes, passed);
     RUN_TEST(test_tier3_search_100_long_paths_and_32_char_owner, passed);
+    RUN_TEST(test_m4_slice1_download_unwritable_dir_no_desync, passed);
+    RUN_TEST(test_m4_slice1_oversized_path_fail_closed_and_tok64, passed);
+    RUN_TEST(test_m4_slice1_logout_broken_socket_disconnects, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;
