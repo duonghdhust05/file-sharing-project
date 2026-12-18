@@ -50,12 +50,18 @@ static bool is_safe_rel_path(const char *rel) {
         return false;
     const char *p = rel;
     while (*p) {
+        if (*p == '/')
+            return false;
+        if (p[0] == '.' && (p[1] == '/' || p[1] == '\0'))
+            return false;
         if (p[0] == '.' && p[1] == '.' && (p[2] == '/' || p[2] == '\0'))
             return false;
         const char *slash = strchr(p, '/');
         if (!slash)
             break;
         p = slash + 1;
+        if (*p == '\0')
+            return false;
     }
     return true;
 }
@@ -1013,8 +1019,23 @@ int fsp_client_upload_folder(fsp_client_t *cli, const char *local_dir, const cha
         trim_trailing_slashes(remote_dir, clean_remote, sizeof(clean_remote)) != 0)
         goto cleanup;
 
-    if (walk_local_dir(clean_local, "", &vec) != 0)
+    if (walk_local_dir(clean_local, "", &vec) != 0) {
+        snprintf(cli->last_error, sizeof(cli->last_error),
+                 "Cannot read local folder or relative path exceeds limit");
         goto cleanup;
+    }
+
+    for (size_t i = 0; i < vec.count; ++i) {
+        char chk_local[1024], chk_remote[FSP_PATH_MAX];
+        if (join_clean_path(clean_local, vec.items[i].rel_path, chk_local, sizeof(chk_local)) !=
+                0 ||
+            join_clean_path(clean_remote, vec.items[i].rel_path, chk_remote, sizeof(chk_remote)) !=
+                0) {
+            snprintf(cli->last_error, sizeof(cli->last_error),
+                     "Folder item path exceeds maximum length");
+            goto cleanup;
+        }
+    }
 
     size_t buf_cap = 1536u + vec.count * 600u;
     if (buf_cap > FSP_BUFFER_SIZE)
@@ -1130,6 +1151,19 @@ int fsp_client_download_folder(fsp_client_t *cli, const char *remote_dir, const 
         goto cleanup;
 
     fsp_frame_free(&resp);
+
+    /* Validate entire manifest fail-closed BEFORE creating local dirs or requesting files */
+    for (size_t i = 0; i < count; ++i) {
+        char chk_local[1024], chk_remote[FSP_PATH_MAX];
+        if (!is_safe_rel_path(entries[i].rel_path) ||
+            join_clean_path(clean_local, entries[i].rel_path, chk_local, sizeof(chk_local)) != 0 ||
+            (!entries[i].is_dir && join_clean_path(clean_remote, entries[i].rel_path, chk_remote,
+                                                   sizeof(chk_remote)) != 0)) {
+            snprintf(cli->last_error, sizeof(cli->last_error),
+                     "Unsafe or oversized path in folder manifest");
+            goto cleanup;
+        }
+    }
 
     if (mkdir_p(clean_local) != 0)
         goto cleanup;

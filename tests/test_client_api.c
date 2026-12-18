@@ -1987,6 +1987,321 @@ static int test_m4_slice1_logout_broken_socket_disconnects(void) {
     return 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * Probe 5 / E1: fsp_client_download_folder rejects malicious manifest paths
+ * @covers: UC11, FR-4.2, NFR-E1
+ * ------------------------------------------------------------------------- */
+typedef struct {
+    int fd;
+    const char *manifest_tsv;
+    int manifest_count;
+    int file_reqs_seen;
+} malicious_manifest_peer_t;
+
+static void *peer_malicious_manifest_server(void *arg) {
+    malicious_manifest_peer_t *p = (malicious_manifest_peer_t *)arg;
+    p->file_reqs_seen = 0;
+
+    fsp_frame_t req;
+    if (fsp_recv_frame(p->fd, &req) != 0)
+        return NULL;
+    if (strcmp(req.event, FSP_EV_FOLDER_DOWNLOAD_REQ) == 0) {
+        char fields[64];
+        snprintf(fields, sizeof(fields), "\"count\":%d,\"skipped\":0", p->manifest_count);
+        fsp_send_response(p->fd, req.event, FSP_STATUS_OK, fields, p->manifest_tsv);
+    }
+    fsp_frame_free(&req);
+
+    /* If client erroneously proceeds to download any file, count it and reply 403 */
+    while (fsp_recv_frame(p->fd, &req) == 0) {
+        if (strcmp(req.event, FSP_EV_FILE_DOWNLOAD_REQ) == 0) {
+            p->file_reqs_seen++;
+            fsp_send_error(p->fd, req.event, FSP_STATUS_FORBIDDEN, "blocked");
+        }
+        fsp_frame_free(&req);
+    }
+    return NULL;
+}
+
+static int run_malicious_manifest_case(const char *tmp_dir, const char *case_name,
+                                       const char *manifest_tsv, int manifest_count,
+                                       const char *outside_check_path) {
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair malicious manifest");
+
+    malicious_manifest_peer_t peer = {sv[1], manifest_tsv, manifest_count, 0};
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, peer_malicious_manifest_server, &peer) == 0,
+          "create malicious manifest peer");
+
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-mal");
+
+    char dl_root[512];
+    snprintf(dl_root, sizeof(dl_root), "%s/dl_%s", tmp_dir, case_name);
+
+    size_t skipped = 99;
+    int st = fsp_client_download_folder(&cli, "/home/an/bad", dl_root, NULL, NULL, &skipped);
+    fsp_client_disconnect(&cli);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    if (st != -1) {
+        fprintf(stderr, "[FAIL] Probe 5 (%s): expected -1, got %d\n", case_name, st);
+        return 1;
+    }
+    if (peer.file_reqs_seen != 0) {
+        fprintf(stderr, "[FAIL] Probe 5 (%s): client sent %d FILE_DOWNLOAD_REQ on bad manifest\n",
+                case_name, peer.file_reqs_seen);
+        return 1;
+    }
+    struct stat st_out;
+    if (outside_check_path && lstat(outside_check_path, &st_out) == 0) {
+        fprintf(stderr, "[FAIL] Probe 5 (%s): escaped file/dir created at %s\n", case_name,
+                outside_check_path);
+        return 1;
+    }
+    if (lstat(dl_root, &st_out) == 0) {
+        fprintf(stderr,
+                "[FAIL] Probe 5 (%s): local target dir %s created before manifest validation\n",
+                case_name, dl_root);
+        return 1;
+    }
+    return 0;
+}
+
+/* @covers: UC11, FR-4.2, NFR-E1 */
+static int test_m4_probe5_download_folder_rejects_malicious_manifest(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char tmp_dir[] = "/tmp/fsp_m4p5_dl_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "mkdtemp for Probe 5 manifest test");
+
+    char escape_file[512], escape_dir[512];
+    snprintf(escape_file, sizeof(escape_file), "%s/escape.txt", tmp_dir);
+    snprintf(escape_dir, sizeof(escape_dir), "%s/escape_dir", tmp_dir);
+
+    if (run_malicious_manifest_case(tmp_dir, "parent_file", "f\t../escape.txt\t4\n", 1,
+                                    escape_file) != 0 ||
+        run_malicious_manifest_case(tmp_dir, "abs_path", "f\t/etc/passwd\t4\n", 1, NULL) != 0 ||
+        run_malicious_manifest_case(tmp_dir, "parent_dir", "d\t../escape_dir\n", 1, escape_dir) !=
+            0 ||
+        run_malicious_manifest_case(tmp_dir, "nested_dotdot", "f\tsub/../../escape.txt\t4\n", 1,
+                                    escape_file) != 0 ||
+        run_malicious_manifest_case(tmp_dir, "dot_segment", "f\tsub/.\t4\n", 1, NULL) != 0 ||
+        run_malicious_manifest_case(tmp_dir, "mixed_atomic",
+                                    "d\tgood_dir\nf\tgood_dir/ok.txt\t4\nf\t../escape.txt\t4\n", 3,
+                                    escape_file) != 0) {
+        rc = 1;
+    }
+
+    if (rc == 0 && fsp_test_has_part_files(tmp_dir)) {
+        fprintf(stderr, "[FAIL] Probe 5: leftover .part files in %s\n", tmp_dir);
+        rc = 1;
+    }
+
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * F4 / E4: fsp_client_upload_folder rejects rel_path > 511B & remote > 511B
+ * @covers: UC10, FR-4.1, NFR-E4
+ * ------------------------------------------------------------------------- */
+static void *peer_deep_valid_upload_server(void *arg) {
+    int fd = *(int *)arg;
+    fsp_frame_t req;
+    if (fsp_recv_frame(fd, &req) == 0) {
+        if (strcmp(req.event, FSP_EV_FOLDER_UPLOAD_REQ) == 0) {
+            fsp_send_response(fd, req.event, FSP_STATUS_CREATED, "\"dirs\":4", NULL);
+        } else {
+            fsp_send_error(fd, req.event, FSP_STATUS_BAD_REQUEST, "unexpected");
+        }
+        fsp_frame_free(&req);
+    }
+    if (fsp_recv_frame(fd, &req) == 0 && strcmp(req.event, FSP_EV_FILE_UPLOAD_REQ) == 0) {
+        fsp_frame_free(&req);
+        fsp_send_response(fd, FSP_EV_FILE_UPLOAD_REQ, FSP_STATUS_OK,
+                          "\"transfer_id\":\"tx-deep1\",\"chunk_size\":65536,\"total_chunks\":1",
+                          NULL);
+        fsp_frame_t cf, fin;
+        if (fsp_recv_frame(fd, &cf) == 0)
+            fsp_frame_free(&cf);
+        if (fsp_recv_frame(fd, &fin) == 0) {
+            fsp_send_response(fd, fin.event, FSP_STATUS_CREATED, NULL, NULL);
+            fsp_frame_free(&fin);
+        }
+    }
+    return NULL;
+}
+
+/* @covers: UC10, FR-4.1, NFR-E4 */
+static int test_m4_f4_upload_folder_rejects_oversized_rel_path(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char tmp_dir[] = "/tmp/fsp_m4f4_up_XXXXXX";
+    int sv[2] = {-1, -1};
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+
+    if (mkdtemp(tmp_dir) == NULL) {
+        return 1;
+    }
+
+    char up_root[256];
+    snprintf(up_root, sizeof(up_root), "%s/up", tmp_dir);
+    if (mkdir(up_root, 0755) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Build 5 nested dirs of 100 chars each -> rel_path = 504 bytes (<= 511) */
+    char cur[1024];
+    snprintf(cur, sizeof(cur), "%s", up_root);
+    char seg[101];
+    for (int d = 0; d < 5; ++d) {
+        memset(seg, 'a' + d, 100);
+        seg[100] = '\0';
+        size_t len = strlen(cur);
+        int n = snprintf(cur + len, sizeof(cur) - len, "/%s", seg);
+        if (n < 0 || len + (size_t)n >= sizeof(cur) || mkdir(cur, 0755) != 0) {
+            rc = 1;
+            goto cleanup;
+        }
+    }
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    cli.fd = sv[0];
+    sv[0] = -1;
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-f4");
+
+    /* Case 1: File inside d5 with 7-char name -> rel_path = 504 + 1 + 7 = 512 bytes (> 511) */
+    char file512[1056];
+    snprintf(file512, sizeof(file512), "%s/f123456", cur);
+    if (write_file_bytes(file512, "HI", 2) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_upload_folder(&cli, up_root, "/home/an/up", NULL, NULL) != -1 ||
+        assert_no_wire_bytes(sv[1]) != 0) {
+        fprintf(stderr,
+                "[FAIL] F4 Case 1: 512B file rel_path must fail-closed with 0 wire bytes\n");
+        rc = 1;
+        goto cleanup;
+    }
+    unlink(file512);
+
+    /* Case 2: Subdir inside d5 with 7-char name -> rel_path = 512 bytes (> 511) */
+    char dir512[1056];
+    snprintf(dir512, sizeof(dir512), "%s/dir1234", cur);
+    if (mkdir(dir512, 0755) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_upload_folder(&cli, up_root, "/home/an/up", NULL, NULL) != -1 ||
+        assert_no_wire_bytes(sv[1]) != 0) {
+        fprintf(stderr, "[FAIL] F4 Case 2: 512B dir rel_path must fail-closed with 0 wire bytes\n");
+        rc = 1;
+        goto cleanup;
+    }
+    rmdir(dir512);
+
+    /* Case 3: File with 508B rel_path (<= 511), but remote_dir + "/" + rel_path = 520B (> 511)
+     * Must fail-closed BEFORE sending FOLDER_UPLOAD_REQ (0 wire bytes) */
+    char file508[1056];
+    snprintf(file508, sizeof(file508), "%s/a.t", cur);
+    if (write_file_bytes(file508, "HI", 2) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_upload_folder(&cli, up_root, "/home/an/up", NULL, NULL) != -1 ||
+        assert_no_wire_bytes(sv[1]) != 0) {
+        fprintf(
+            stderr,
+            "[FAIL] F4 Case 3: combined remote path > 511B must fail-closed with 0 wire bytes\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    fsp_client_disconnect(&cli);
+    close(sv[1]);
+    sv[1] = -1;
+
+    /* Case 4 (positive boundary): 4 nested dirs (403B) + 11B file = 415B rel_path, 427B remote */
+    char ok_root[256];
+    snprintf(ok_root, sizeof(ok_root), "%s/ok_up", tmp_dir);
+    if (mkdir(ok_root, 0755) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    snprintf(cur, sizeof(cur), "%s", ok_root);
+    for (int d = 0; d < 4; ++d) {
+        memset(seg, 'p' + d, 100);
+        seg[100] = '\0';
+        size_t len = strlen(cur);
+        int n = snprintf(cur + len, sizeof(cur) - len, "/%s", seg);
+        if (n < 0 || len + (size_t)n >= sizeof(cur) || mkdir(cur, 0755) != 0) {
+            rc = 1;
+            goto cleanup;
+        }
+    }
+    char ok_file[1056];
+    snprintf(ok_file, sizeof(ok_file), "%s/ok_file.txt", cur);
+    if (write_file_bytes(ok_file, "OK", 2) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, peer_deep_valid_upload_server, &sv[1]) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    sv[0] = -1;
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-f4-ok");
+
+    int st = fsp_client_upload_folder(&cli, ok_root, "/home/an/up", NULL, NULL);
+    fsp_client_disconnect(&cli);
+    pthread_join(th, NULL);
+    close(sv[1]);
+    sv[1] = -1;
+
+    if (st != FSP_STATUS_CREATED && st != FSP_STATUS_OK) {
+        fprintf(stderr, "[FAIL] F4 Case 4: valid 415B rel_path upload failed (st=%d)\n", st);
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    fsp_client_disconnect(&cli);
+    if (sv[0] >= 0)
+        close(sv[0]);
+    if (sv[1] >= 0)
+        close(sv[1]);
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -2005,6 +2320,8 @@ int main(void) {
     RUN_TEST(test_m4_slice1_download_unwritable_dir_no_desync, passed);
     RUN_TEST(test_m4_slice1_oversized_path_fail_closed_and_tok64, passed);
     RUN_TEST(test_m4_slice1_logout_broken_socket_disconnects, passed);
+    RUN_TEST(test_m4_probe5_download_folder_rejects_malicious_manifest, passed);
+    RUN_TEST(test_m4_f4_upload_folder_rejects_oversized_rel_path, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;
