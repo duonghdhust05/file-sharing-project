@@ -428,6 +428,16 @@ static int test_i18n_english_errors_log_and_queue(void) {
               strstr(msg, "Permission denied") == NULL,
           "VI 403 error has zero English mixing");
 
+    /* Slice M4-2 (RT-M4-05b): FSP_ERR_CTX_PERM 413 must explain 32-user ACL cap in EN & VI */
+    gui_main_format_error_lang(CMD_PERM_GRANT, FSP_STATUS_PAYLOAD_TOO_LARGE,
+                               "Share list full (max 32)", msg, sizeof(msg), FSP_LANG_EN);
+    CHECK(strstr(msg, "413") != NULL && strstr(msg, "32") != NULL,
+          "EN 413 perm error explains 32-user share limit");
+    gui_main_format_error_lang(CMD_PERM_GRANT, FSP_STATUS_PAYLOAD_TOO_LARGE,
+                               "Share list full (max 32)", msg, sizeof(msg), FSP_LANG_VI);
+    CHECK(strstr(msg, "413") != NULL && strstr(msg, "32") != NULL && strstr(msg, "chia sẻ") != NULL,
+          "VI 413 perm error explains 32-user share limit");
+
     client_net_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.ev_type = CLIENT_EV_RESULT;
@@ -564,6 +574,56 @@ static int test_nfr_d4_conn_state_events_and_i18n(void) {
     return 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * Slice M4-3 (RT-M4-06c, RT-M4-05a): Reset pending reqs on logout & local dir i18n
+ * @covers: UC03, NFR-F2, NFR-F3
+ * ------------------------------------------------------------------------- */
+static int test_m4_slice3_reset_pending_blocks_stale_responses(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp/local", "/home/an");
+
+    /* NULL safety */
+    gui_main_state_reset_pending(NULL);
+
+    CHECK(gui_main_begin_nav(&st, CMD_LIST, 41), "lock nav_busy with LIST req 41");
+    CHECK(gui_main_begin_op(&st, 42), "lock op_busy with UPLOAD req 42");
+
+    /* Simulate logout / session expired clearing in-flight req_ids */
+    gui_main_state_reset_pending(&st);
+    CHECK(!st.nav_busy && !st.op_busy, "reset_pending clears nav_busy and op_busy");
+    CHECK(st.list_req_id == 0 && st.cd_req_id == 0 && st.op_req_id == 0,
+          "reset_pending zeroes all pending req_ids");
+    CHECK(strcmp(st.local_cwd, "/tmp/local") == 0 && strcmp(st.remote_cwd, "/home/an") == 0,
+          "reset_pending preserves local_cwd and remote_cwd");
+
+    /* Late responses from pre-logout commands must be ignored (GUI_MAIN_EV_NONE) */
+    client_net_event_t ev;
+    char err[256];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LIST;
+    ev.req_id = 41;
+    ev.status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) == GUI_MAIN_EV_NONE,
+          "late pre-logout LIST error ignored");
+
+    ev.cmd_type = CMD_UPLOAD;
+    ev.req_id = 42;
+    ev.status = FSP_STATUS_FORBIDDEN;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) == GUI_MAIN_EV_NONE,
+          "late pre-logout UPLOAD error ignored");
+
+    /* Verify local-dir error i18n keys exist cleanly in EN & VI (RT-M4-05a) */
+    const char *en_title = fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE);
+    const char *en_body = fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_DLG_LOCAL_DIR_ERR);
+    const char *vi_title = fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE);
+    CHECK(strstr(en_title, "Lỗi") == NULL && strstr(en_body, "Thư mục") == NULL,
+          "EN local dir error keys contain zero Vietnamese");
+    CHECK(strstr(vi_title, "cục bộ") != NULL, "VI local dir error title populated");
+
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -577,6 +637,7 @@ int main(void) {
     RUN_TEST(test_search_input_normalization, passed);
     RUN_TEST(test_i18n_english_errors_log_and_queue, passed);
     RUN_TEST(test_nfr_d4_conn_state_events_and_i18n, passed);
+    RUN_TEST(test_m4_slice3_reset_pending_blocks_stale_responses, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

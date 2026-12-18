@@ -463,68 +463,92 @@ Duyệt toàn bộ kho mỗi lần tìm là chấp nhận được với quy mô
 
 ---
 
-## 7. M4 — CLIENT GUI & CLI (Hà Đức Dương)
+## 7. M4 — CLIENT SDK, GUI (GTK 3) & CLI (Hà Đức Dương)
 
-### 7.1 Mô hình hai luồng
+Kiến trúc phía Client tách thành **4 lớp độc lập** (`CMakeLists.txt`) để phần lớn nghiệp vụ, i18n, mạng bất đồng bộ và máy trạng thái UI có thể kiểm thử headless 100% dưới ASan+UBSan và TSan mà không phụ thuộc `libgtk3`:
+
+| Lớp | Thư viện / Binary | File nguồn chính | Vai trò |
+| :--- | :--- | :--- | :--- |
+| **1. Client SDK & i18n** | `libfsp_client_api.a` | `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c` | Đóng gói giao thức FSP (21 thao tác mạng), streaming 64 KB + mở `.part` trước `FILE_DOWNLOAD_REQ` (chống desync TCP) + CRC32, kiểm tra fail-closed tràn JSON/đường dẫn & `mode` octal trong `fsp_client_set_perm()` (giữ nguyên `sharing_level` nếu bỏ qua `level`), từ điển song ngữ **EN (mặc định) / VI (tùy chọn)** & định dạng lỗi theo ngữ cảnh (gồm `413` giới hạn 32 user ACL). |
+| **2. Luồng mạng & Resilience** | `libfsp_client_net.a` | `src/client_net.c` ([client_net.h](../../include/client/client_net.h)) | Worker `pthread` + hàng đợi FIFO + Keepalive/Reconnect Mode 2 + Active-Standby failover (`NFR-D4`, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md)). |
+| **3. Sans-IO UI Logic** | `libfsp_gui_login_logic.a`, `libfsp_gui_main_logic.a` | `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_main_logic.c` | Kiểm tra hợp lệ form đăng nhập/đăng ký, máy trạng thái khóa `busy` theo `req_id`, hàng đợi truyền tải `%`, chuẩn hóa tham số tìm kiếm & phân quyền — tách hẳn GTK 3 để chạy `FSP_M4_GUI_Login` & `FSP_M4_GUI_Main`. |
+| **4. Giao diện GTK 3 & CLI** | `fsp_client_gui`, `fsp_client_cli` | `src/client_gui/gui_main.c`, `gui_login.c`, `gui_dialogs.c`; `src/client_cli/cli_cmd.c`, `cli_main.c` | Desktop GUI 2 ngăn kiểu FileZilla (build có điều kiện qua `pkg-config gtk+-3.0`) và CLI chạy độc lập không cần X11 (`NFR-H2`). |
+
+### 7.1 Mô hình hai luồng & Cơ chế Resilience (`client_net.c` — `NFR-F1`, `NFR-D4`)
 ```c
-typedef enum { CMD_LOGIN, CMD_LIST, CMD_CD, CMD_MKDIR, CMD_UPLOAD, CMD_DOWNLOAD,
-               CMD_UPLOAD_DIR, CMD_DOWNLOAD_DIR, CMD_SEARCH, CMD_PERM_GET, CMD_PERM_SET } cmd_type_t;
+typedef enum {
+    CMD_CONNECT = 0, CMD_DISCONNECT, CMD_PING,
+    CMD_REGISTER, CMD_LOGIN, CMD_LOGOUT,
+    CMD_PWD, CMD_LIST, CMD_CD, CMD_MKDIR, CMD_DELETE, CMD_RENAME,
+    CMD_UPLOAD, CMD_DOWNLOAD, CMD_UPLOAD_DIR, CMD_DOWNLOAD_DIR,
+    CMD_SEARCH, CMD_PERM_GET, CMD_PERM_SET, CMD_PERM_GRANT, CMD_PERM_REVOKE
+} client_cmd_type_t;
 
-typedef struct client_cmd {
-    cmd_type_t type;
-    char arg1[PATH_MAX], arg2[PATH_MAX];  /* đường dẫn local/remote, từ khóa... */
-    struct client_cmd *next;
-} client_cmd_t;
+typedef void (*client_net_dispatch_fn)(client_net_event_t *ev, void *ui_ctx);
 
-void client_net_start(void);              /* tạo luồng mạng */
-void client_net_post(client_cmd_t *cmd);  /* gọi từ luồng GTK: thêm vào hàng đợi, signal cond */
+client_net_t *client_net_start(client_net_dispatch_fn dispatch_fn, void *ui_ctx);
+uint64_t      client_net_post(client_net_t *net, const client_cmd_t *cmd);
+void          client_net_stop(client_net_t *net);
+void          client_net_event_free(client_net_event_t *ev);
 ```
-* Luồng mạng: `pthread_cond_wait` chờ lệnh → gửi frame → nhận phản hồi → tạo struct kết quả (`malloc`) → `g_idle_add(on_result_idle, result)`.
-* `on_result_idle` chạy trên luồng GTK: cập nhật `GtkListStore`, hộp thoại lỗi… rồi `free(result)` và trả `G_SOURCE_REMOVE`.
-* Tiến độ truyền: sau mỗi chunk luồng mạng gửi `g_idle_add(on_progress_idle, {id, bytes_done, total})`; để tránh dồn quá nhiều callback, chỉ gửi khi phần trăm thay đổi.
+* **Luồng UI → Luồng mạng:** UI gọi `client_net_post()` đẩy bản sao `client_cmd_t` (mang `req_id` tăng dần) vào hàng đợi FIFO bảo vệ bằng `pthread_mutex_t` + `pthread_cond_t` (`CLOCK_MONOTONIC`).
+* **Luồng mạng → Luồng UI:** Sau khi thực thi qua `fsp_client_api`, worker cấp phát `client_net_event_t` (`CLIENT_EV_RESULT`, `CLIENT_EV_PROGRESS` khi `%` thay đổi, hoặc `CLIENT_EV_CONN_STATE`) và gọi `dispatch_fn`. Ở GTK, `gui_net_dispatch()` chỉ bọc `g_idle_add()` để đẩy về luồng chính GTK, xử lý rồi gọi `client_net_event_free(ev)` và trả `G_SOURCE_REMOVE`.
+* **Keepalive, Auto-Reconnect Mode 2 & Failover ([ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md)):**
+  * Khi rỗi, worker dùng `pthread_cond_timedwait(CLOCK_MONOTONIC)` gửi `PING`/`PONG` mỗi `10s` (< `SO_RCVTIMEO = 30s` của server).
+  * Khi mất kết nối, worker xoay vòng tối đa `FSP_MAX_ENDPOINTS = 4` endpoint (`--backup host:port`), thử lại theo backoff mũ `0.5s → 1s → 2s → 4s` (±15% jitter, tối đa `4` vòng), tự chạy `AUTH_LOGIN` + khôi phục `cwd` (`DIR_CHANGE`, fallback `home`), và **xóa sạch thông tin đăng nhập tạm bằng `secure_zero()`** khi `LOGOUT`, `DISCONNECT`, `401`, cạn retry hoặc `client_net_stop()`.
+  * Chỉ lệnh chỉ đọc thuần (`PING`, `PWD`, `LIST`, `CD`, `SEARCH`, `PERM_GET`) được retry tối đa 1 lần sau khi nối lại; mọi lệnh ghi và truyền file/thư mục fail-closed ngay (`status < 0`) để bảo toàn `NFR-A3`.
 
-### 7.2 Cấu trúc giao diện (bố cục như SRS §6)
-| Màn hình | Widget chính |
-|:---|:---|
-| Đăng nhập | `GtkGrid` + 4 `GtkEntry` (host, port, user, pass) + 2 `GtkButton` + `GtkLabel` báo lỗi |
-| Màn hình chính | `GtkPaned` ngang chứa 2 khung (Local, Remote): mỗi khung có `GtkEntry` đường dẫn + `GtkTreeView`/`GtkListStore`; thanh nút; `GtkTextView` nhật ký; `GtkTreeView` hàng đợi truyền với cột `GtkCellRendererProgress` |
-| Hộp thoại quyền | `GtkDialog` + lưới 3×3 `GtkCheckButton` + 3 `GtkRadioButton` (mức) + danh sách chia sẻ + ô "áp dụng cho toàn bộ bên trong" |
-| Hộp thoại tìm kiếm | `GtkDialog` + `GtkEntry` từ khóa, đuôi file + `GtkTreeView` kết quả + nút Download |
+### 7.2 Cấu trúc giao diện GTK 3 & Đa ngôn ngữ (`fsp_i18n`, SRS §6)
+| Màn hình / Hộp thoại | Widget chính & Ràng buộc an toàn UI |
+| :--- | :--- |
+| **Đăng nhập / Đăng ký** (`gui_login.c`) | `GtkGrid` (Server, Port, Username, Password max 128B), chọn ngôn ngữ `English` / `Tiếng Việt`, nút `[Sign In]` / `[Register]`, `GtkLabel` lỗi định dạng qua `fsp_i18n` (gồm cả `409` giới hạn 8 phiên PA1 và `401` lockout 5 phút). Khóa nút theo `req_id` chống double-submit (`NFR-F3`). |
+| **Màn hình chính** (`gui_main.c`) | Khởi động nhận `--lang en|vi` và `--backup host:port`; top-bar hiện `user@host:port \| Remote CWD` + trạng thái reconnect + chuyển đổi `EN ↔ VI` trực tiếp; `GtkPaned` 2 ngăn Local (`opendir`/`readdir` trực tiếp) và Remote (`GtkTreeView`/`GtkListStore`); `COMMAND LOG` (`GtkTextView`); `TRANSFER QUEUE` (`GtkCellRendererProgress`). Tự quay về màn hình đăng nhập khi `401` hoặc cạn reconnect. |
+| **Hộp thoại Phân quyền** (`gui_dialogs.c`) | Lưới 3×3 `GtkCheckButton` (`r`/`w`/`s` cho Owner/Group/Others), 3 `GtkRadioButton` (`Private`/`Shared`/`Public`), danh sách `share_list` theo `username` + `[Add]`/`[Remove]` (cắt khoảng trắng đầu/cuối `username` trước khi gửi, sao chép an toàn tránh overlap `perm_target_path`), checkbox đệ quy, `[Save]`/`[Cancel]`. |
+| **Hộp thoại Tìm kiếm** (`gui_dialogs.c`) | `GtkEntry` từ khóa + đuôi file, `GtkTreeView` kết quả (`Path`, `Size`, `Owner` dạng `username`), nút `[Download Selected]` gọi trực tiếp `CMD_DOWNLOAD` (`UC09`). |
 
-* Ngăn Local đọc trực tiếp bằng `opendir/readdir` trên luồng GTK (nhanh, không qua mạng).
-* Khi đang chờ phản hồi: vô hiệu hóa nút liên quan (`gtk_widget_set_sensitive`).
+### 7.3 CLI Client (`fsp_client_cli` — `NFR-H2`)
+* Dùng chung `libfsp_client_api` + `libfsp_cli_core` + `libfsp_client_net`, không phụ thuộc GTK/X11; hỗ trợ cờ `--host`, `--port`, `--backup <host:port>` (tối đa 3 backup), `--lang en|vi` (mặc định `en`).
+* Đủ **22 lệnh** (`src/client_cli/cli_cmd.c`): `register`, `login`, `logout`, `ping`, `pwd`, `cd`, `ls`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit | exit`. `chmod <path> <mode>` bỏ qua `[level]` giữ nguyên `sharing_level` hiện tại; `cd` hiển thị `cli->current_dir` đã chuẩn hóa từ server.
 
-### 7.3 CLI client
-Dùng cùng `client_net`/`libfsp_common`, đọc lệnh từ stdin: `register`, `login`, `pwd`, `ls`, `cd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `perm`, `chmod`, `share`. Mục đích: M2/M3 test server khi GUI chưa xong, và viết kịch bản kiểm thử end-to-end.
-
----
-
-## 8. CHIẾN LƯỢC KIỂM THỬ
-
-| Mức | Nội dung | Công cụ |
-|:---|:---|:---|
-| Unit | Từng module với dữ liệu thật (buffer byte, file tạm, bảng quyền thật) | `tests/test_*.c` + CTest |
-| Tích hợp | Server thật trên cổng ngẫu nhiên + client socket trong test | CTest |
-| End-to-end | Kịch bản SRS §3.4 và bảng truy vết SRS §9 qua CLI client | Script shell + `sha256sum`, `diff -r` |
-| Bộ nhớ & Race | Toàn bộ test headless dưới ASan + UBSan (`NFR-G1`); test đa luồng dưới TSan (`NFR-C3`) | `-fsanitize=address,undefined` · `-fsanitize=thread` |
-
-**Ánh xạ 6 Probe → file test:**
-| Probe | File test | Ví dụ ca kiểm thử |
-|:-:|:---|:---|
-| 1 | `test_packet.c` | 2 frame trong 1 buffer; 1 frame gửi qua socketpair thành 3 lần |
-| 2 | `test_auth.c` | không token / token giả / token đã logout → 401 |
-| 3 | `test_perm.c` | mỗi bước 0–7; `PRIVATE` + `0666` vẫn từ chối; PERM_SET đệ quy không đụng `/a-b` khi sửa `/a` |
-| 4 | `test_transfer.c` | lật 1 bit trong chunk → lỗi, không còn `.part` |
-| 5 | `test_vfs.c` | `../../etc/passwd`, `cd ../../..`, symlink trỏ ra ngoài → 403 |
-| 6 | `test_concurrency.c` + toàn bộ dưới ASan | 5 client upload đồng thời, file đích đúng nội dung |
+### 7.4 Giới hạn đã biết phía Client (Rà soát Đợt 2 M4)
+* **Failover trên CLI (`RT-M4-11`):** `fsp_client_cli` (`cli_main.c`) sử dụng `--backup` để xoay vòng endpoint **tại thời điểm kết nối khởi đầu**; cơ chế tự kết nối lại giữa phiên (Chế độ 2) và Heartbeat chạy trong worker `client_net` của `fsp_client_gui`, không áp dụng cho vòng lặp đồng bộ của CLI.
+* **Ngưỡng bộ đệm hiển thị tĩnh phía Client (`RT-M4-12`):** `CMD_LIST` (`client_net.c`) và CLI `ls` giới hạn `256` mục/thư mục; duyệt ngăn Local (`gui_local_list_dir`) và manifest tải thư mục (`fsp_client_download_folder`) giới hạn `1024` mục; bảng `TRANSFER QUEUE` lưu tối đa `GUI_QUEUE_MAX = 64` dòng (tự đẩy dòng hoàn tất cũ nhất). Phù hợp chuẩn kho test `< 1.000` tệp của đồ án.
+* **Phạm vi ngăn Local (`RT-M4-13`):** Ngăn Local trên `fsp_client_gui` hỗ trợ duyệt thư mục và Upload (`UC08`, `UC10`), không bao gồm tạo/đổi tên/xóa file cục bộ hay kéo-thả (`FR-7.8` = `COULD`, `NFR-F5` = `OUT-OF-SCOPE`).
+* **Tranh chấp PA1 khi Primary tắt đột ngột (`RT-M4-14`):** Nếu một kết nối cũ half-open trên Primary vẫn chiếm đủ trần `8` phiên PA1 (`409 Conflict`), worker Mode 2 tiếp tục thử theo backoff cho đến khi slot cũ hết timeout `30s` hoặc cạn retry (báo mất kết nối để người dùng đăng nhập lại).
+* **Đồng bộ trạng thái đóng & đăng xuất (`RT-M4-06`, `RT-M4-07`):** Cờ dừng `fsp_gui_app_t.closing` dùng `atomic_bool` (`<stdatomic.h>`) giữa luồng GTK và luồng `client_net`; khi đăng xuất hoặc hết phiên `401`, `gui_main_state_reset_pending()` xóa sạch `req_id` đang chờ để phản hồi trễ không bật hộp thoại lỗi đè lên màn hình đăng nhập; mật khẩu tạm trong `gui_login_state_t` và `client_net_post()` luôn được xóa bằng `secure_zero()`.
 
 ---
 
-## 9. VẤN ĐỀ MỞ CẦN NHÓM QUYẾT ĐỊNH
+## 8. CHIẾN LƯỢC KIỂM THỬ & CỔNG CI
 
-| # | Vấn đề | Đề xuất |
+| Mức kiểm thử | Nội dung thực tế trên `HEAD` | Công cụ / Mục tiêu CTest |
+| :--- | :--- | :--- |
+| **Unit & Contract** | Hợp đồng 42B/88B, đóng/mở frame, JSON phẳng + `\u0000`, SHA-256, `can_access` 0–7, `fsp_perm_update`, `vfs_resolve`, parser TSV, Sans-IO GUI logic & `fsp_i18n` | `FSP_Protocol_Contract`, `FSP_Probe1_Packet`, `FSP_Json`, `FSP_Probe5_VFS`, `FSP_M4_GUI_Main` |
+| **Tích hợp Loopback** | Server thật trên cổng động (`port = 0`) + socket TCP thật, fault-injection `client_net` Mode 2/failover, `fork()` kiểm thử khóa `storage/.fsp_server.lock` | `FSP_M2_Auth_Permissions`, `FSP_Network_Core_Integration`, `FSP_M3_VFS_Commands`, `FSP_Probe4_Transfer`, `FSP_M3_Folder_Transfer`, `FSP_M3_Search`, `FSP_M4_Client_API`, `FSP_M4_Client_CLI`, `FSP_M4_Client_Net`, `FSP_M4_GUI_Login` |
+| **Đồng thời & File lớn** | ≥ 5 client tranh chấp đa luồng (`pthread_barrier_t`, `SIGPIPE` ignore) & truyền 500 MB giữ bộ nhớ O(1) | `FSP_M4_Concurrency_Probe6`, `FSP_M3_Transfer_Large` *(17/17 CTest trong `CMakeLists.txt`)* |
+| **Bộ nhớ, Race & Governance** | ASan + UBSan (`NFR-G1`), TSan (`NFR-C3`, bọc `setarch x86_64 -R` trên WSL2), `clang-format 18.1.3 --dry-run --Werror`, kiểm tra tài liệu & `@covers` | `.github/workflows/ci.yml` + `scripts/check_docs_governance.py` + `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES` |
+
+**Ánh xạ 6 Probe bắt buộc → bài test CTest thực tế:**
+
+| Probe | Target CTest / File test | Kiểm chứng cốt lõi (`@covers`) |
 |:-:|:---|:---|
-| 1 | `DEFAULT_DIR_PERM = 0755` trong `FSPProtocol.h` nghĩa là bộ Nhóm có bit `s` → thành viên cùng nhóm đổi được quyền thư mục khi mức ≠ `PRIVATE` | Đổi giá trị hằng thành `0744` (chỉ đổi giá trị, không đổi cấu trúc header) — cần cả 4 người đồng ý |
-| 2 | Phản hồi dạng danh sách dùng "JSON dòng đầu + các dòng TSV" (§3.3) thay vì JSON lồng | Chốt trong buổi họp Ngày 1–2 (LEARNING-ROADMAP §4) |
-| 3 | `Config.h` còn hằng `THREAD_POOL_SIZE` và lớp CRC32 C++ | Bỏ hằng; chuyển CRC32 sang `fsp_crc32.c` khi port C11 |
-| 4 | Một kết nối, xử lý tuần tự (§2.3) | Giữ nguyên cho bản nộp; kết nối truyền riêng là COULD |
+| 1 | `FSP_Probe1_Packet` (`tests/test_packet.c`) & `FSP_Network_Core_Integration` | 2 frame dính trong 1 buffer tách đúng; 1 frame gửi từng mảnh ghép đúng (`NFR-A4`). |
+| 2 | `FSP_M2_Auth_Permissions` (`tests/test_auth_permissions.c`) | Không token, token giả, token hết TTL/đã logout, token đánh tráo giữa 2 socket (`ctx->token`) → `401`; vượt trần 8 phiên PA1 → `409` (`NFR-E2`). |
+| 3 | `FSP_M2_Auth_Permissions` & `FSP_M4_Client_API` | Đủ 8 bước `0–7` của `fsp_can_access()`; `PRIVATE` + `0666` vẫn `403`; đệ quy `SHARE` không chạm `/a-b` và không leo thang tệp của user khác; ACL thứ 33 trả `413`. |
+| 4 | `FSP_Probe4_Transfer` (`tests/test_transfer.c`) & `FSP_M4_Client_API` | Lật 1 bit trong chunk 64 KB → bắt sai CRC32, hủy phiên truyền, `CHECK_NO_PART_FILES` xác nhận sạch `.part` (`NFR-A2`, `NFR-A3`). |
+| 5 | `FSP_Probe5_VFS` (`tests/test_vfs.c`), `FSP_M3_VFS_Commands`, `FSP_M2_Auth_Permissions` | `../../../../etc/passwd`, `cd ../../..`, symlink thoát `./storage/server_root`, traversal trong `PERM_*` & manifest `rel_path` → `403` (`NFR-E1`). |
+| 6 | `FSP_M4_Concurrency_Probe6` (`tests/test_concurrency.c`), `FSP_M3_Transfer_Large` + toàn bộ 17 suite dưới ASan+UBSan & TSan | ≥ 5 client đồng thời tranh chấp đăng ký/upload/`rm`/`mv`/quyền, 0 leak, 0 UB, 0 data race, 500 MB O(1) RSS (`NFR-C1`, `NFR-C3`, `NFR-G1`). |
+
+---
+
+## 9. CÁC QUYẾT ĐỊNH KIẾN TRÚC ĐÃ CHỐT (ĐÓNG CÁC VẤN ĐỀ MỞ)
+
+Toàn bộ các vấn đề mở từ giai đoạn thiết kế đầu (v2.1) đã được cả nhóm thống nhất, hiện thực hóa trên `develop` và kiểm chứng qua CTest:
+
+| # | Vấn đề mở ban đầu | Quyết định đã chốt & Hiện thực trên `HEAD` | Tài liệu căn cứ |
+|:-:|:---|:---|:---|
+| 1 | `FSP_DEFAULT_DIR_PERM = 0755` trong `FSPProtocol.h` bật bit `s` cho Nhóm | **Giữ nguyên `0755` để bảo toàn hợp đồng `FSPProtocol.h` bất biến**; an toàn thực tế được bảo vệ bởi 2 lớp: thư mục mới luôn có mức `PRIVATE` (Bước 3 bỏ qua mọi bit Nhóm) và mỗi user mặc định thuộc nhóm riêng `group_id = user_id` (chỉ Admin mới ghép nhóm chung). | `FSPProtocol.h`, `fsp_user.c`, `fsp_perm.c` |
+| 2 | Định dạng danh sách "JSON dòng đầu + TSV các dòng sau" (§3.3) | **Đã chốt và thống nhất 100%** cho `DIR_LIST`, `SEARCH_QUERY`, `FOLDER_UPLOAD_REQ`/`FOLDER_DOWNLOAD_REQ` Manifest và `PERM_GET` (`share_list`: `username\tmask`), kèm cột `owner` dạng `username` trên cả `DIR_LIST` lẫn `SEARCH_QUERY`. | `fsp_vfs.c`, `fsp_search.c`, `fsp_auth_handler.c`, `fsp_client_api.c` |
+| 3 | Dư thừa C++ / hằng `THREAD_POOL_SIZE` cũ trong `Config.h` | **Đã chuyển đổi hoàn toàn sang C11 thuần** (`CMAKE_C_STANDARD 11`, `CMAKE_C_EXTENSIONS OFF`), CRC32 nằm tại `src/common/fsp_crc32.c`, server dùng `1 thread / client` giới hạn `FSP_MAX_CLIENTS = 64`. | `CMakeLists.txt`, `include/common/Config.h`, `fsp_server.c` |
+| 4 | Một kết nối TCP tuần tự (§2.3) & độ chịu lỗi khi rớt mạng | **Giữ 1 kết nối TCP / client** và bổ sung `NFR-D4` (Heartbeat `PING`/`PONG` 10s, Auto-Reconnect Mode 2, Active-Standby `--backup` failover, `RTO ≤ 5s`, `RPO = 0`). | [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) |
+| 5 | Rủi ro multi-user (nhiều tab cùng tài khoản, NTFS hoa/thường, split-brain `storage/`) | **Đã chốt theo PA1 & gia cố 4 lát cắt:** trần `FSP_MAX_SESSIONS_PER_USER = 8` (`409` + self-slot replace), ràng buộc `ctx->token`, cấm trùng username hoa/thường, `fsp_vfs_normalize_virtual()`, `fsp_perm_update()` nguyên tử + chặn leo thang `SHARE` + ACL `413`, và khóa `storage/.fsp_server.lock` bằng POSIX `fcntl(F_SETLK)`. | [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) |

@@ -54,11 +54,18 @@ void gui_login_state_init(gui_login_state_t *st) {
     memset(st, 0, sizeof(*st));
 }
 
+static void secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (len--) {
+        *p++ = 0u;
+    }
+}
+
 static void clear_pending(gui_login_state_t *st) {
     st->busy = false;
     st->pending_action = GUI_AUTH_NONE;
     st->pending_req_id = 0;
-    memset(st->password, 0, sizeof(st->password));
+    secure_zero(st->password, sizeof(st->password));
 }
 
 bool gui_login_validate_input_lang(gui_auth_action_t action, const char *host, const char *port_str,

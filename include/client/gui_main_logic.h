@@ -80,6 +80,12 @@ typedef enum {
 void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char *remote_cwd);
 
 /**
+ * Xóa toàn bộ yêu cầu đang chờ (nav_busy/op_busy và list/cd/op req_id) khi đăng xuất hoặc
+ * hết phiên để chặn phản hồi cũ bật hộp thoại lỗi trên cửa sổ đã ẩn (UC03, NFR-F3).
+ */
+void gui_main_state_reset_pending(gui_main_state_t *st);
+
+/**
  * Đánh dấu bắt đầu thao tác điều hướng Remote (LIST/CD) để khóa nút chống bấm lặp (NFR-F3).
  * @return true nếu chấp nhận, false nếu đang bận hoặc req_id == 0.
  */

@@ -145,7 +145,7 @@ static void *six_client_worker(void *arg) {
         goto cleanup;
     }
 
-    char saved_token[64];
+    char saved_token[65];
     snprintf(saved_token, sizeof(saved_token), "%s", cli.token);
 
     /* Đồng bộ sau register để cả 6 /home/user_i cùng tồn tại trước bước kiểm tra chéo 403 */

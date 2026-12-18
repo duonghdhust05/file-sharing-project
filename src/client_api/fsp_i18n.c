@@ -472,6 +472,12 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
             }
             return;
         }
+        if (status == 413) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Danh sách chia sẻ đã đạt giới hạn tối đa 32 người dùng (413)."
+                        : "Share list has reached the maximum limit of 32 users (413).");
+            return;
+        }
     }
 
     if (op_ctx == FSP_ERR_CTX_TRANSFER) {

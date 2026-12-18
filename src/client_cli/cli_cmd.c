@@ -295,7 +295,8 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
     if (strcmp(cmd, "cd") == 0 && argc == 2) {
         int st = fsp_client_cd(cli, argv[1]);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CD_OK_FMT), argv[1]);
+            const char *shown = (cli->current_dir[0] != '\0') ? cli->current_dir : argv[1];
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CD_OK_FMT), shown);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);
@@ -376,7 +377,7 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         return FSP_CLI_ERR;
     }
     if (strcmp(cmd, "chmod") == 0 && argc >= 3 && argc <= 5) {
-        const char *level = "PRIVATE";
+        const char *level = NULL;
         bool recursive = false;
         for (int i = 3; i < argc; ++i) {
             if (strcmp(argv[i], "-R") == 0 || strcmp(argv[i], "recursive") == 0) {
@@ -387,8 +388,11 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         }
         int st = fsp_client_set_perm(cli, argv[1], argv[2], level, recursive);
         if (st == (int)FSP_STATUS_OK) {
+            const char *lvl_disp =
+                level ? level
+                      : ((g_cli_lang == FSP_LANG_VI) ? "giữ nguyên mức" : "level unchanged");
             fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CHMOD_OK_FMT), argv[1], argv[2],
-                    level);
+                    lvl_disp);
             return FSP_CLI_OK;
         }
         print_api_error_ctx(cli, FSP_ERR_CTX_PERM, st, err);

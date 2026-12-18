@@ -26,7 +26,7 @@ typedef struct {
     int fd;
     bool is_connected;
     bool is_logged_in;
-    char token[64];
+    char token[65];
     char username[64];
     char current_dir[512];
     char last_error[256];

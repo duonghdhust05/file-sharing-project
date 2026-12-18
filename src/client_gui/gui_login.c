@@ -80,7 +80,7 @@ static gboolean on_login_delete_event(GtkWidget *widget, GdkEvent *event, gpoint
     (void)event;
     fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
     if (app) {
-        app->closing = true;
+        atomic_store(&app->closing, true);
     }
     gtk_main_quit();
     return TRUE;

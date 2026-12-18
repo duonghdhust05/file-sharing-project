@@ -74,6 +74,8 @@ static void handle_session_expired(fsp_gui_app_t *app, const char *err_msg) {
     if (!app)
         return;
     gui_dialogs_close_all(app);
+    gui_main_state_reset_pending(&app->main_state);
+    app->current_user[0] = '\0';
     client_cmd_t disc;
     memset(&disc, 0, sizeof(disc));
     disc.type = CMD_DISCONNECT;
@@ -286,7 +288,7 @@ static void request_remote_cd(fsp_gui_app_t *app, const char *target_path) {
 static gboolean gui_on_net_event_idle(gpointer user_data) {
     gui_idle_payload_t *payload = (gui_idle_payload_t *)user_data;
     if (payload) {
-        if (payload->app && !payload->app->closing && payload->ev) {
+        if (payload->app && !atomic_load(&payload->app->closing) && payload->ev) {
             gui_login_on_net_event(payload->app, payload->ev);
             gui_main_on_net_event(payload->app, payload->ev);
         }
@@ -298,7 +300,7 @@ static gboolean gui_on_net_event_idle(gpointer user_data) {
 
 static void gui_net_dispatch(client_net_event_t *ev, void *ui_ctx) {
     fsp_gui_app_t *app = (fsp_gui_app_t *)ui_ctx;
-    if (!app || app->closing) {
+    if (!app || atomic_load(&app->closing)) {
         client_net_event_free(ev);
         return;
     }
@@ -402,6 +404,20 @@ static void on_logout_clicked(GtkButton *button, gpointer user_data) {
 
 /* ---- Callbacks UI: Ngăn Local ---- */
 
+static bool try_change_local_dir(fsp_gui_app_t *app, const char *target_dir) {
+    gui_local_entry_t dummy[1];
+    size_t cnt = 0;
+    if (gui_local_list_dir(target_dir, dummy, 1, &cnt) != 0) {
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_LOCAL_DIR_ERR));
+        return false;
+    }
+    snprintf(app->main_state.local_cwd, sizeof(app->main_state.local_cwd), "%s", target_dir);
+    refresh_local_pane(app);
+    return true;
+}
+
 static void on_local_path_activate(GtkEntry *entry, gpointer user_data) {
     fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
     if (!app)
@@ -410,16 +426,9 @@ static void on_local_path_activate(GtkEntry *entry, gpointer user_data) {
     if (!txt || txt[0] == '\0')
         return;
 
-    gui_local_entry_t dummy[1];
-    size_t cnt = 0;
-    if (gui_local_list_dir(txt, dummy, 1, &cnt) != 0) {
-        gui_dialog_show_error(GTK_WINDOW(app->main_window), "Lỗi đường dẫn cục bộ",
-                              "Thư mục cục bộ không tồn tại hoặc không thể truy cập.");
+    if (!try_change_local_dir(app, txt)) {
         gtk_entry_set_text(entry, app->main_state.local_cwd);
-        return;
     }
-    snprintf(app->main_state.local_cwd, sizeof(app->main_state.local_cwd), "%s", txt);
-    refresh_local_pane(app);
 }
 
 static void on_local_up_clicked(GtkButton *button, gpointer user_data) {
@@ -429,8 +438,7 @@ static void on_local_up_clicked(GtkButton *button, gpointer user_data) {
         return;
     char parent[GUI_PATH_MAX];
     gui_path_parent(app->main_state.local_cwd, parent, sizeof(parent));
-    snprintf(app->main_state.local_cwd, sizeof(app->main_state.local_cwd), "%s", parent);
-    refresh_local_pane(app);
+    (void)try_change_local_dir(app, parent);
 }
 
 static void on_local_row_activated(GtkTreeView *tree, GtkTreePath *path, GtkTreeViewColumn *col,
@@ -451,8 +459,7 @@ static void on_local_row_activated(GtkTreeView *tree, GtkTreePath *path, GtkTree
     if (is_dir && name && name[0] != '\0') {
         char next_dir[GUI_PATH_MAX];
         gui_path_join(app->main_state.local_cwd, name, next_dir, sizeof(next_dir));
-        snprintf(app->main_state.local_cwd, sizeof(app->main_state.local_cwd), "%s", next_dir);
-        refresh_local_pane(app);
+        (void)try_change_local_dir(app, next_dir);
     }
     g_free(name);
 }
@@ -745,7 +752,7 @@ static gboolean on_main_delete_event(GtkWidget *widget, GdkEvent *event, gpointe
     (void)event;
     fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
     if (app) {
-        app->closing = true;
+        atomic_store(&app->closing, true);
     }
     gtk_main_quit();
     return TRUE;
@@ -1193,6 +1200,8 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
         app->logout_req_id = 0;
         gtk_widget_set_sensitive(app->btn_logout, TRUE);
         gui_dialogs_close_all(app);
+        gui_main_state_reset_pending(&app->main_state);
+        app->current_user[0] = '\0';
 
         client_cmd_t disc;
         memset(&disc, 0, sizeof(disc));
@@ -1352,6 +1361,7 @@ int main(int argc, char **argv) {
 
     fsp_gui_app_t app;
     memset(&app, 0, sizeof(app));
+    atomic_init(&app.closing, false);
     app.lang = FSP_LANG_EN;
 
     client_net_endpoint_t backup_eps[FSP_MAX_ENDPOINTS];
@@ -1400,7 +1410,7 @@ int main(int argc, char **argv) {
 
     gtk_main();
 
-    app.closing = true;
+    atomic_store(&app.closing, true);
     client_net_stop(app.net);
     while (g_main_context_iteration(NULL, FALSE)) {
     }

@@ -2,7 +2,7 @@
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
 > **Trạng thái:** `v1.1 Chính thức (Baseline) — Đã chốt 20 Core (MUST) + 8 Bổ trợ (SHOULD) = 28 NFR`  
-> **Cập nhật theo:** [SRS.md](../pdf-document/SRS.md) v3.2 · [SDD.md](../pdf-document/SDD.md) v2.1 · [UC-CHECKLIST.md](UC-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](README.md)  
+> **Cập nhật theo:** [SRS.md](../pdf-document/SRS.md) v3.3 · [SDD.md](../pdf-document/SDD.md) · [UC-CHECKLIST.md](UC-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](README.md)  
 > **Bối cảnh thực tế:** C11 + POSIX Raw TCP Socket + `pthread` + GTK 3 trên Linux/WSL2. M1–M4 triển khai & kiểm chứng bám sát bộ 28 NFR này.
 
 ---

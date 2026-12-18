@@ -659,6 +659,7 @@ uint64_t client_net_post(client_net_t *net, const client_cmd_t *cmd) {
     pthread_mutex_lock(&net->mu);
     if (net->stopping) {
         pthread_mutex_unlock(&net->mu);
+        secure_zero(&node->cmd, sizeof(node->cmd));
         free(node);
         return 0;
     }
