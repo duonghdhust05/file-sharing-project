@@ -6,7 +6,7 @@
 * **Nhóm 7:** Trần Sỹ Nguyên (20235985), Bùi Đức Hiếu (20235931), Vũ Nhật Minh Dương (20235925), Hà Đức Dương (20235923)
 * **Tài liệu liên kết:** [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [uc-details/](../uc-details/README.md)
 
-> SRS trả lời câu hỏi **"làm gì"**; SDD trả lời **"làm thế nào"**. Mọi mã yêu cầu (`FR-x`, `NFR-A..H`, `UC01`–`UC13`) tham chiếu tới SRS v3.1.
+> SRS trả lời câu hỏi **"làm gì"**; SDD trả lời **"làm thế nào"**. Mọi mã yêu cầu (`FR-x`, `NFR-A..H`, `UC01`–`UC13`) tham chiếu tới SRS v3.3 (28 NFR chính thức = 20 MUST + 8 SHOULD, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md), [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). §1–§4 đồng bộ As-Built theo `develop` (Wave 1 — M1).
 
 ---
 
@@ -29,9 +29,10 @@
 | Mục tiêu | Quyết định thiết kế tương ứng |
 |:---|:---|
 | Đáp ứng đủ 7 yêu cầu gốc R1–R7 | Mỗi yêu cầu ↔ một nhóm sự kiện FSP (§3.4) |
-| Dễ hiểu, dễ giải thích cho cả nhóm | 1 kết nối TCP / client, 1 thread / client, JSON phẳng cho lệnh |
-| Truyền file lớn an toàn bộ nhớ | Bộ đệm cố định 64 KB, file tạm `.part` |
-| Không lộ dữ liệu | Mọi handler đi qua `session_lookup` → `vfs_resolve` → `perm_can_access` |
+| Dễ hiểu, dễ giải thích cho cả nhóm | 1 kết nối TCP / client, 1 thread / client (tối đa `FSP_MAX_CLIENTS = 64`), JSON phẳng cho lệnh |
+| Truyền file lớn an toàn bộ nhớ | Bộ đệm cố định 64 KB (500 MB giữ RSS `2628 KiB`), file tạm `.part` công bố bằng `linkat()` no-clobber |
+| Không lộ dữ liệu | Mọi handler đi qua `fsp_session_validate` (gắn `ctx->token`) → `vfs_resolve` → `fsp_can_access`; truyền file kiểm tra lại ở mỗi chunk |
+| Không treo, không split-brain | `SO_RCVTIMEO` + `SO_SNDTIMEO` = 30s, tắt êm bằng `SIGINT`/`SIGTERM`, khóa `storage/.fsp_server.lock` (`fcntl F_SETLK`) |
 | 4 người làm song song | Hợp đồng chung `FSPProtocol.h` + bảng sự kiện §3.4 được chốt trước |
 
 ### 1.2 So sánh với phần mềm tham chiếu (FileZilla)
@@ -42,7 +43,7 @@
 | Dữ liệu file | Byte thô trên kết nối dữ liệu, kết thúc bằng đóng kết nối | Chunk ≤ 64 KB, mỗi chunk có header 88 byte + CRC32 |
 | Trạng thái phiên | `cwd` lưu theo kết nối | `cwd` lưu trong phiên, khóa bằng token |
 
-### 1.3 Ma trận Hiện thực hóa 13 UC (v1.0) & 27 NFR Chính thức vào Kiến trúc
+### 1.3 Ma trận Hiện thực hóa 13 UC (v1.5 As-Built) & 28 NFR Chính thức vào Kiến trúc
 
 #### A. Ánh xạ 13 Use Case chính thức → Sự kiện FSP & Module C11
 | UC | Sự kiện FSP | Module / Hàm C11 chủ chốt | NFR trọng tâm của UC |
@@ -54,22 +55,22 @@
 | `UC05` | `DIR_CHANGE`, `DIR_PWD` | `vfs_resolve`, `fsp_session_set_cwd`, `fsp_client_cd/pwd` | `NFR-A4, B3, E1, E2, F1, F2, F4` |
 | `UC06` | `DIR_MKDIR` | `vfs_mkdir`, `fsp_perm_register`, `fsp_client_mkdir` | `NFR-A4, A5, B3, E1, E2, F1–F4` |
 | `UC07` | `FS_DELETE`, `FS_RENAME` | `vfs_delete/rename`, `fsp_perm_remove/rename` | `NFR-A4, A5, B3, C2, E1, E2, F1, F2` |
-| `UC08` | `FILE_UPLOAD_REQ`, `FILE_CHUNK`, `FILE_UPLOAD_FINISH` | `transfer_upload_*`, `fsp_crc32`, `.part`, `fsp_client_upload_file` | `NFR-A1–A5, B1–B2, C1–C3, D1–D3, E1–E2, F1–F4` |
-| `UC09` | `FILE_DOWNLOAD_REQ`, `FILE_CHUNK` | `transfer_send_file`, `fsp_can_access(READ)`, `fsp_client_download_file` | `NFR-A1–A4, B1–B2, C1–C3, D1–D3, E1–E2, F1–F4` |
+| `UC08` | `FILE_UPLOAD_REQ`, `FILE_CHUNK`, `FILE_UPLOAD_FINISH` | `upload_begin/chunk/finish`, `fsp_crc32`, `.part` + `linkat`, `fsp_transfer_abort`, `fsp_client_upload_file` | `NFR-A1–A5, B1–B2, C1–C3, D1–D4, E1–E2, F1–F4` |
+| `UC09` | `FILE_DOWNLOAD_REQ`, `FILE_CHUNK` | `download_file` (kiểm tra lại phiên + `READ` mỗi chunk), `fsp_client_download_file` | `NFR-A1–A4, B1–B2, C1–C3, D1–D4, E1–E2, F1–F4` |
 | `UC10` | `FOLDER_UPLOAD_REQ` (+ `UC08`) | `manifest_build/apply`, `vfs_mkdir`, `fsp_perm_register` | `NFR-A1–A5, B1–B2, C1–C2, D1, E1–E2, F1–F4` |
-| `UC11` | `FOLDER_DOWNLOAD_REQ` (+ `UC09`) | `manifest_build` lọc `READ` + `skipped`, `transfer_send_file` | `NFR-A1–A4, B1–B2, C1–C2, D1, E1–E2, F1–F4` |
+| `UC11` | `FOLDER_DOWNLOAD_REQ` (+ `UC09`) | `manifest_build` lọc `READ` + `skipped`, `download_file` | `NFR-A1–A4, B1–B2, C1–C2, D1, E1–E2, F1–F4` |
 | `UC12` | `SEARCH_QUERY` (+ include `UC09`) | `search_by_name`, `fsp_can_access(READ)`, max 100 | `NFR-A4, B2–B3, C2, E1–E2, E4, F1–F4` |
 | `UC13` | `PERM_GET`, `PERM_SET` | `fsp_can_access(SHARE)`, `fsp_perm_set_recursive`, `grant/revoke` | `NFR-A4, A5, B3, C2–C3, E1–E2, F1–F4` |
 
-#### B. Ánh xạ 27 NFR chính thức → Cơ chế Thiết kế Kỹ thuật
+#### B. Ánh xạ 28 NFR chính thức → Cơ chế Thiết kế Kỹ thuật
 | Nhóm NFR | Mã đã chốt | Cơ chế hiện thực hóa trong kiến trúc SDD |
 |:---|:---|:---|
-| **A. Toàn vẹn** | `NFR-A1`, `NFR-A2`, `NFR-A3`, `NFR-A4`, `NFR-A5` | `send_exact`/`recv_exact` + header 42B (`A4`); chunk ≤ 64 KB + CRC32 (`A2`); ghi `.part` → `rename()` (`A3`, `A1`); ghi `users.json`/`permissions.json` qua `.tmp + rename()` (`A5`). |
+| **A. Toàn vẹn** | `NFR-A1`, `NFR-A2`, `NFR-A3`, `NFR-A4`, `NFR-A5` | `send_exact`/`recv_exact` + header 42B (`A4`); chunk ≤ 64 KB + CRC32 (`A2`); ghi `.part` → `linkat()` no-clobber → `unlinkat(.part)` (`A3`, `A1`); ghi `users.json`/`permissions.json` qua `.tmp + rename()` (`A5`). |
 | **B. Bộ nhớ & Phản hồi** | `NFR-B1`, `NFR-B2`, `NFR-B3` | Bộ đệm truyền cố định 64 KB (`B1`); chặn `payload_len > FSP_BUFFER_SIZE` 128 KB (`B2`); `SEARCH_QUERY` giới hạn 100 kết quả, JSON phẳng + TSV (`B3`). |
-| **C. Đồng thời** | `NFR-C1`, `NFR-C2`, `NFR-C3` | `1 thread / client` (`pthread_create` + `pthread_detach`) phục vụ ≥ 5 client (`C1`); mutex riêng cho `user`, `session`, `perm` theo thứ tự khóa cố định (`C2`); kiểm tra bằng TSan (`C3`). |
-| **D. Tin cậy** | `NFR-D1`, `NFR-D2`, `NFR-D3` | Lỗi socket chạy `dispatcher_run_cleanups()` hủy phiên & `unlink(.part)` (`D1`); `SIGPIPE` `SIG_IGN` + `SO_REUSEADDR` (`D2`); `PING`/`PONG` + `SO_RCVTIMEO = 30s` (`D3`). |
+| **C. Đồng thời** | `NFR-C1`, `NFR-C2`, `NFR-C3` | `1 thread / client` (`pthread_create` + `pthread_detach`) phục vụ ≥ 5 client, trần `FSP_MAX_CLIENTS = 64` (`C1`); mutex riêng cho `user`, `session`, `perm` theo thứ tự khóa cố định (`C2`); kiểm tra bằng TSan (`C3`). |
+| **D. Tin cậy** | `NFR-D1`, `NFR-D2`, `NFR-D3`, `NFR-D4` | Lỗi socket chạy `dispatcher_run_cleanups()` hủy phiên & `unlinkat(.part)` (`D1`); `SIGPIPE` `SIG_IGN` + `MSG_NOSIGNAL` + `SO_REUSEADDR` (`D2`); `PING`/`PONG` + `SO_RCVTIMEO` + `SO_SNDTIMEO` = 30s (`D3`); heartbeat client 10s, auto-reconnect Mode 2, `--backup` failover và khóa `storage/.fsp_server.lock` chống split-brain (`D4` — ADR-0001, ADR-0002). |
 | **E. Bảo mật** | `NFR-E1`, `NFR-E2`, `NFR-E3`, `NFR-E4` | `vfs_resolve()` + `realpath()` (`E1`); `session_validate` (`401`) + 8 bước `fsp_can_access` (`403`) + Zero-Leak search/folder (`E2`); Salted SHA-256 + constant-time (`E3`); lockout 5 lần, TTL 30p, chặn `\u0000` JSON (`E4`). |
-| **F. UI/UX GTK 3** | `NFR-F1`, `NFR-F2`, `NFR-F3`, `NFR-F4` | Luồng GTK tách luồng mạng `pthread`, giao tiếp qua hàng đợi + `g_idle_add()` (`F1`); `ERROR_RESP` có trường `"error"` tiếng Việt (`F2`); `gtk_widget_set_sensitive(FALSE)` (`F3`); progress `%` + vùng nhật ký (`F4`). |
+| **F. UI/UX GTK 3** | `NFR-F1`, `NFR-F2`, `NFR-F3`, `NFR-F4` | Luồng GTK tách luồng mạng `pthread`, giao tiếp qua hàng đợi + `g_idle_add()` (`F1`); `ERROR_RESP` có trường `"error"`, client dịch sang EN mặc định / VI tùy chọn qua `fsp_i18n` (`F2`); `gtk_widget_set_sensitive(FALSE)` (`F3`); progress `%` + vùng nhật ký (`F4`). |
 | **G. Chất lượng C11** | `NFR-G1`, `NFR-G2`, `NFR-G3` | `ctest` headless dưới ASan + UBSan (`G1`); `-std=c11 -Wall -Wextra -Wpedantic` + `.clang-format` (`G2`); thuần POSIX socket + `pthread` (`G3`). |
 | **H. Triển khai** | `NFR-H1`, `NFR-H2` | CMake ≥ 3.16 trên Linux/WSL2 (`H1`); `fsp_client_cli` dùng chung `libfsp_common` + `fsp_client_api` (`H2`). |
 
@@ -97,7 +98,7 @@ flowchart TB
     end
 
     subgraph SERVER["Server"]
-        MAIN["server_main.c<br>accept loop"]
+        MAIN["server_main.c + fsp_server.c<br>poll/accept loop, cap 64<br>storage lock, SIGINT/SIGTERM"]
         CT["client_thread()<br>1 thread / client"]
         DP["fsp_dispatcher.c"]
         AU["fsp_user.c / fsp_session.c / fsp_sha256.c (M2)"]
@@ -128,7 +129,7 @@ sequenceDiagram
     C->>T: Frame [header 42B][payload JSON]
     T->>T: fsp_recv_frame(): đọc đủ 42B, kiểm tra magic, độ dài, CRC32
     T->>D: dispatcher_handle(ctx, event, payload)
-    D->>S: session_lookup(token)
+    D->>S: fsp_session_validate(token) + khớp ctx->token
     alt token sai
         S-->>C: ERROR_RESP 401
     end
@@ -136,7 +137,7 @@ sequenceDiagram
     alt ra ngoài thư mục gốc
         V-->>C: ERROR_RESP 403
     end
-    D->>P: perm_can_access(user, vpath, action)
+    D->>P: fsp_can_access(user, vpath, action)
     alt không có quyền
         P-->>C: ERROR_RESP 403
     end
@@ -147,10 +148,12 @@ sequenceDiagram
 ### 2.3 Mô hình luồng (threading)
 | Tiến trình | Luồng | Nhiệm vụ | Đồng bộ |
 |:---|:---|:---|:---|
-| Server | Luồng chính | `socket → bind → listen → accept` lặp vô hạn | — |
+| Server | Luồng chính | `socket → bind → listen`, rồi lặp `poll(listen_fd, 200 ms)` → `accept` cho tới khi cờ `atomic stop` bật; đặt `SO_RCVTIMEO`/`SO_SNDTIMEO` cho mỗi socket mới; quá `FSP_MAX_CLIENTS = 64` thì `close()` ngay (không gửi frame lỗi) | `s->lock` bảo vệ danh sách client + bộ đếm `active` |
 | Server | 1 luồng / client (`pthread_create` + `pthread_detach`) | Đọc frame, gọi dispatcher, gửi phản hồi, phục vụ truyền file | Bảng user, bảng phiên, bảng quyền: mỗi bảng 1 `pthread_mutex_t` |
 | Client | Luồng GTK | Vẽ giao diện, nhận thao tác | Chỉ đọc kết quả qua callback `g_idle_add` |
 | Client | Luồng mạng | Lấy lệnh từ hàng đợi, gửi/nhận frame, truyền file | Hàng đợi lệnh: `pthread_mutex_t` + `pthread_cond_t` |
+
+> **Graceful shutdown:** `sigaction(SIGINT/SIGTERM)` chỉ gọi `fsp_server_request_stop()` (ghi `atomic_int`, an toàn trong signal handler) → vòng `poll` thoát trong ≤ 200 ms → `fsp_server_destroy()` `shutdown(SHUT_RDWR)` mọi fd client dưới `s->lock`, chờ `all_gone` (mọi `client_thread` đã chạy cleanup) rồi đóng `listen_fd` → `fsp_session_destroy_all()`, hủy user/perm DB → nhả khóa `storage/.fsp_server.lock`.
 
 > **Giới hạn đã chấp nhận:** mỗi client dùng **một kết nối**, lệnh xử lý **tuần tự**. Trong lúc đang truyền file, lệnh duyệt thư mục phía Remote sẽ chờ tới khi truyền xong (GUI vẫn không treo vì chờ ở luồng mạng). Mở kết nối thứ hai cho truyền file là hướng mở rộng (COULD).
 
@@ -160,21 +163,26 @@ storage/server_root/            ← gốc "/" ảo
   home/<username>/...           ← thư mục cá nhân (tạo khi đăng ký)
 storage/users.json              ← JSON-lines: id, username, full_name, salt, password_hash, group_id, created_at
 storage/permissions.json        ← JSON-lines: path, owner_id, group_id, perm_bits, sharing_level, acl
+storage/.fsp_server.lock        ← khóa độc quyền fcntl(F_SETLK, F_WRLCK) chống 2 server dùng chung storage (split-brain)
 storage/client_downloads/       ← thư mục tải về mặc định của client
 ```
-File `storage/*.json` ghi theo kiểu **ghi file tạm rồi `rename()`** để không bao giờ bị ghi dở.
+File `storage/*.json` ghi theo kiểu **ghi file tạm rồi `rename()`** để không bao giờ bị ghi dở. File dữ liệu upload đi qua `<tên>.part` và chỉ xuất hiện dưới tên thật nhờ `linkat()` (không ghi đè). `server_main` lấy khóa `storage/.fsp_server.lock` **trước** khi nạp `users.json`/`permissions.json`; nếu khóa đang bị giữ (`EACCES`/`EAGAIN`) thì in thông báo split-brain và thoát mã 1.
 
 ### 2.5 Cấu trúc mã nguồn
 ```
-include/common/   FSPProtocol.h  Config.h  fsp_socket.h  fsp_packet.h  fsp_crc32.h  fsp_json.h
-include/server/   fsp_dispatcher.h  fsp_user.h  fsp_session.h  fsp_sha256.h  fsp_perm.h
-                  fsp_vfs.h  fsp_transfer.h  fsp_search.h
-include/client/   client_net.h  gui.h
-src/common/       (libfsp_common — dùng chung server, CLI, GUI)
-src/server/       server_main.c + các module trên
-src/client_cli/   cli_main.c
-src/client_gui/   gui_main.c  gui_login.c  gui_dialogs.c  client_net.c
-tests/            test_*.c (CTest)
+include/common/   FSPProtocol.h  Config.h  fsp_socket.h  fsp_packet.h  fsp_crc32.h  fsp_json.h  fsp_sha256.h
+include/server/   fsp_server.h  fsp_dispatcher.h  fsp_auth_handler.h  fsp_user.h  fsp_session.h
+                  fsp_perm.h  fsp_vfs.h  fsp_transfer.h  fsp_search.h
+include/client/   fsp_client_api.h  fsp_i18n.h  client_net.h  fsp_cli.h  gui.h
+                  gui_login_logic.h  gui_main_logic.h
+src/common/       fsp_socket.c fsp_packet.c fsp_crc32.c fsp_json.c fsp_sha256.c   (lib fsp_common)
+src/server/       fsp_server.c fsp_dispatcher.c + M2/M3 modules                   (lib fsp_server_core)
+                  server_main.c                                                    (fsp_server)
+src/client_api/   fsp_client_api.c fsp_i18n.c                                      (lib fsp_client_api)
+src/client_net.c  luồng mạng + Mode 2 resilience                                   (lib fsp_client_net)
+src/client_cli/   cli_cmd.c cli_main.c                                             (fsp_client_cli)
+src/client_gui/   gui_*.c, gui_*_logic.c (Sans-IO)                                 (fsp_client_gui)
+tests/            test_*.c + test_util.h (CTest)
 ```
 
 ---
@@ -224,10 +232,10 @@ Các trường số nguyên trong `FileChunkHeader` cũng gửi dạng **big-end
 | `DIR_MKDIR` | `token`, `path` | 201 | 401, 403, 409 | M3 |
 | `FS_DELETE` | `token`, `path` | 200 | 401, 403, 404, 409 (thư mục không rỗng) | M3 |
 | `FS_RENAME` | `token`, `path`, `new_name` | 200 | 401, 403, 404, 409 | M3 |
-| `FILE_UPLOAD_REQ` | `token`, `path` (đích, gồm tên file), `size` | 200 `{"transfer_id":…,"chunk_size":65536,"total_chunks":N}` | 401, 403, 409 | M3 |
-| *(client → server)* `FILE_CHUNK` | frame `type=3`, payload = `FileChunkHeader` + dữ liệu | *(không phản hồi từng chunk)* | `ERROR_RESP` 400 nếu sai CRC/thứ tự → phiên bị hủy | M3 |
-| `FILE_UPLOAD_FINISH` | `token`, `transfer_id` | 201 `{"path":…}` | 400 (thiếu chunk), 401 | M3 |
-| `FILE_DOWNLOAD_REQ` | `token`, `path` | 200 `{"transfer_id":…,"size":S,"total_chunks":N}` rồi server gửi liên tiếp N frame `FILE_CHUNK` | 401, 403, 404 | M3 |
+| `FILE_UPLOAD_REQ` | `token`, `path` (đích, gồm tên file), `size` (≥ 0) | 200 `{"transfer_id":…,"chunk_size":65536,"total_chunks":N}` | 400, 401, 403 (thiếu `WRITE`, `/`, đuôi `.part`), 409 (đã tồn tại, đang upload trùng đích, kết nối đã có upload), 500 | M3 |
+| *(client → server)* `FILE_CHUNK` | frame `type=3`, payload = `FileChunkHeader` + dữ liệu | *(không phản hồi từng chunk)* | `ERROR_RESP` 400 (sai id/thứ tự/độ dài/CRC), 401 (mất phiên), 403 (mất `WRITE`), 500 (ghi đĩa) → phiên bị hủy, xóa `.part` | M3 |
+| `FILE_UPLOAD_FINISH` | `token`, `transfer_id` | 201 `{"path":…}` (commit `linkat`) | 400 (thiếu chunk/sai id), 401, 403, 409 (đích xuất hiện trước `linkat`), 500 | M3 |
+| `FILE_DOWNLOAD_REQ` | `token`, `path` | 200 `{"transfer_id":…,"size":S,"total_chunks":N}` rồi server gửi liên tiếp N frame `FILE_CHUNK` | 400 (không phải file thường), 401, 403, 404; giữa luồng: 401/403/500 thay cho chunk kế tiếp | M3 |
 | `FOLDER_UPLOAD_REQ` | dòng 1: `token`, `path` (thư mục đích mới); các dòng sau: `d⇥rel/path` hoặc `f⇥rel/path⇥size` | 201 `{"dirs":D}` (server đã tạo các thư mục) — sau đó client upload từng file bằng `FILE_UPLOAD_REQ` | 401, 403, 409 | M3 |
 | `FOLDER_DOWNLOAD_REQ` | `token`, `path` | 200 `{"count":N,"skipped":K}` + dòng `d⇥rel/path` / `f⇥rel/path⇥size` (chỉ mục có quyền đọc) — sau đó client tải từng file bằng `FILE_DOWNLOAD_REQ` | 401, 403, 404 | M3 |
 | `SEARCH_QUERY` | `token`, `keyword`, `ext`? | 200 `{"count":N}` + dòng `path⇥size⇥owner` (tối đa 100) | 400 (từ khóa rỗng), 401 | M3 |
@@ -245,27 +253,29 @@ sequenceDiagram
     participant S as Server (client_thread)
     participant D as Đĩa
 
-    C->>S: FILE_UPLOAD_REQ {path, size}
-    S->>S: session, vfs_resolve(thư mục cha), can_access(WRITE), file chưa tồn tại
-    S->>D: open("<tên>.part")
-    S-->>C: 200 {transfer_id, total_chunks}
+    C->>S: FILE_UPLOAD_REQ {token, path, size}
+    S->>S: phiên + ctx->token, vfs_resolve, chặn "/" & ".part", fsp_can_access(cha, WRITE), không busy, đích chưa tồn tại
+    S->>D: openat(parent_fd, "<tên>.part", O_EXCL|O_NOFOLLOW)
+    S-->>C: 200 {transfer_id, chunk_size, total_chunks}
     loop i = 0 .. N-1
         C->>S: FILE_CHUNK [hdr 88B: id, i, N, size, crc][dữ liệu ≤ 64KB]
-        S->>S: id đúng? i đúng thứ tự? crc32(dữ liệu) == chunk_crc?
+        S->>S: phiên còn hợp lệ? còn WRITE? id/i/N/size/len đúng? crc32 == chunk_crc?
         alt sai
-            S->>D: close + unlink(.part)
-            S-->>C: ERROR_RESP 400
+            S->>D: fclose + unlinkat(.part)
+            S-->>C: ERROR_RESP 400 / 401 / 403 / 500
         end
-        S->>D: write(dữ liệu)
+        S->>D: fwrite(dữ liệu)
     end
-    C->>S: FILE_UPLOAD_FINISH {transfer_id}
-    S->>S: đủ N chunk? tổng byte == size?
-    S->>D: close, rename(.part → tên thật)
-    S->>S: perm_register(path, owner=user, 0644, PRIVATE)
-    S-->>C: 201
+    C->>S: FILE_UPLOAD_FINISH {token, transfer_id}
+    S->>S: đủ N chunk? tổng byte == size? còn WRITE?
+    S->>D: fclose
+    S->>S: fsp_perm_register(path, owner, 0644, PRIVATE)
+    S->>D: linkat(.part → tên thật) — không ghi đè; lỗi → fsp_perm_remove (409 nếu EEXIST)
+    S->>D: unlinkat(.part)
+    S-->>C: 201 {path}
 ```
 
-Mất kết nối giữa chừng → `client_thread` thoát vòng lặp, đóng file và `unlink` file `.part` (NFR-4).
+Mất kết nối giữa chừng (hoặc im lặng quá `SO_RCVTIMEO = 30s`) → `client_thread` thoát vòng lặp, `dispatcher_run_cleanups()` gọi `fsp_transfer_abort()` đóng file và `unlinkat` file `.part` (`NFR-D1`). Bước 3 và bước commit chạy dưới `fsp_vfs_lock()`.
 
 ---
 
@@ -278,6 +288,9 @@ int  fsp_listen(uint16_t port, int backlog);           /* trả fd hoặc -1 */
 int  fsp_connect(const char *host, uint16_t port);     /* trả fd hoặc -1 */
 int  send_exact(int fd, const void *buf, size_t len);  /* 0 = OK, -1 = lỗi/đóng */
 int  recv_exact(int fd, void *buf, size_t len);        /* 0 = OK, -1 = lỗi/đóng */
+uint16_t fsp_local_port(int fd);                       /* cổng thật khi listen port 0 (test) */
+int  fsp_peer_address(int fd, char *out, size_t out_size); /* "ip:port" để ghi log */
+void fsp_close(int fd);
 
 /* fsp_packet.h */
 typedef struct {
@@ -292,6 +305,11 @@ int  fsp_recv_frame(int fd, fsp_frame_t *out);         /* 0 = OK, -1 = phải đ
 void fsp_frame_free(fsp_frame_t *f);
 int  fsp_parse_frames(const uint8_t *buf, size_t len, /* tách frame từ buffer — dùng cho Probe 1 */
                       fsp_frame_t *out, size_t max_out, size_t *consumed);
+int  fsp_validate_header(const FSPHeader *hdr, uint32_t *out_len); /* magic, type, len ≤ 128 KB */
+int  fsp_pack_frame(uint8_t type, const char *event, const void *payload, uint32_t len,
+                    uint8_t *out, size_t out_size);
+int  fsp_send_response(int fd, const char *event, int status, const char *fields, const char *lines);
+int  fsp_send_error(int fd, const char *event, int status, const char *message);
 
 /* fsp_crc32.h */
 uint32_t fsp_crc32(const void *data, size_t len);
@@ -303,7 +321,7 @@ recv_exact(fd, buf, len):
     got = 0
     while got < len:
         n = recv(fd, buf + got, len - got, 0)
-        if n > 0:  got += n
+        if n > 0:  got += n            # send_exact dùng send(..., MSG_NOSIGNAL)
         elif n < 0 and errno == EINTR: continue
         else: return -1              # n == 0 (đóng) hoặc lỗi thật
     return 0
@@ -319,23 +337,46 @@ fsp_recv_frame(fd, out):
 
 ### 4.3 Server core
 ```c
-typedef struct {
+/* fsp_dispatcher.h */
+typedef struct client_ctx {
     int      fd;
-    char     token[65];         /* rỗng nếu chưa đăng nhập */
+    uint64_t conn_id;            /* số thứ tự kết nối (log) */
+    char     peer[64];           /* "ip:port" */
+    char     token[65];          /* rỗng nếu chưa đăng nhập; mọi request sau phải trùng token này */
     uint32_t user_id;
-    char     cwd[FSP_PATH_MAX];  /* đường dẫn ảo */
-    fsp_upload_t upload;        /* trạng thái upload đang dở (M3) */
+    char     cwd[FSP_PATH_MAX];  /* đường dẫn ảo, mặc định "/" */
+    void    *upload;             /* fsp_upload_t* của M3, NULL nếu không có upload dở */
 } client_ctx_t;
 
-typedef int (*fsp_handler_fn)(client_ctx_t *ctx, const fsp_frame_t *req);
-int dispatcher_register(const char *event, fsp_handler_fn fn);   /* gọi lúc khởi động */
-int dispatcher_handle(client_ctx_t *ctx, const fsp_frame_t *req);
+typedef int  (*fsp_handler_fn)(client_ctx_t *ctx, const fsp_frame_t *req);
+typedef void (*fsp_cleanup_fn)(client_ctx_t *ctx);
+int  dispatcher_register(const char *event, fsp_handler_fn fn);  /* tối đa FSP_DISPATCHER_MAX_HANDLERS = 32 */
+int  dispatcher_register_chunk(fsp_handler_fn fn);               /* handler cho frame FILE_CHUNK (M3) */
+int  dispatcher_register_cleanup(fsp_cleanup_fn fn);             /* tối đa 8: hủy phiên (M2), xóa .part (M3) */
+int  dispatcher_handle(client_ctx_t *ctx, const fsp_frame_t *req);
+void dispatcher_run_cleanups(client_ctx_t *ctx);
+int  dispatcher_has(const char *event);
+void dispatcher_reset(void);                                     /* dùng trong test */
+
+/* fsp_server.h */
+fsp_server_t *fsp_server_create(uint16_t port, int backlog);     /* port 0 = cổng động cho test */
+int  fsp_server_run(fsp_server_t *s);                            /* chặn tới khi request_stop */
+void fsp_server_request_stop(fsp_server_t *s);                   /* an toàn trong signal handler */
+void fsp_server_destroy(fsp_server_t *s);                        /* shutdown client, chờ thread, giải phóng */
+void fsp_server_set_recv_timeout_ms(fsp_server_t *s, int ms);    /* mặc định 30 000 */
+void fsp_server_set_send_timeout_ms(fsp_server_t *s, int ms);    /* mặc định 30 000 */
+void fsp_server_set_max_clients(fsp_server_t *s, int n);         /* mặc định FSP_MAX_CLIENTS = 64 */
+int  fsp_server_acquire_storage_lock(const char *lock_path);     /* trả fd khóa hoặc -1 */
+void fsp_server_release_storage_lock(int lock_fd);
 ```
-* `server_main`: `fsp_listen(8088)` → lặp `accept` → `malloc(client_ctx_t)` → `pthread_create(client_thread)` → `pthread_detach`.
-* `client_thread`: lặp `fsp_recv_frame` → nếu `type == PING` trả `PONG`; nếu `FILE_CHUNK` chuyển cho M3; còn lại `dispatcher_handle`. Khi lỗi: hủy upload dở (M3), `session_destroy` (M2), `close(fd)`, `free(ctx)`.
-* Bảng dispatcher là mảng tĩnh `{tên, hàm}` (~20 phần tử), tìm tuyến tính bằng `strcmp` — đủ nhanh và dễ hiểu.
+* `server_main [port]` (mặc định `FSP_SERVER_PORT = 8088`): `signal(SIGPIPE, SIG_IGN)` → tạo `storage/` → `fsp_server_acquire_storage_lock("storage/.fsp_server.lock")` → nạp DB + đăng ký handler M2/M3 → `fsp_server_create(port, FSP_BACKLOG = 64)` → cài `sigaction(SIGINT/SIGTERM)` → `fsp_server_run()` → `goto cleanup` theo thứ tự ngược (destroy server, phiên, DB, nhả khóa).
+* `fsp_server_run`: lặp `poll(listen_fd, 200 ms)` → `accept`; nếu `active ≥ max_clients` thì đóng socket ngay (client chỉ thấy EOF); ngược lại đặt `SO_RCVTIMEO` và `SO_SNDTIMEO` (30s), cấp `client_node_t`, đưa vào danh sách dưới `s->lock`, `pthread_create(client_thread)` → `pthread_detach`.
+* `client_thread`: lặp `fsp_recv_frame` → `PING` trả `PONG`; `EVENT_REQ` và `FILE_CHUNK` → `dispatcher_handle`; loại khác → `ERROR_RESP 400 "unexpected message type"`. Khi `recv` lỗi/hết giờ, frame dị dạng hoặc handler trả lỗi: `dispatcher_run_cleanups()` (hủy upload dở, hủy phiên), rồi **đóng `fd` khi còn giữ `s->lock`** để `fsp_server_destroy()` không bao giờ `shutdown()` nhầm một fd đã bị OS cấp lại, giảm `active` và báo `all_gone`.
+* Bảng dispatcher là mảng tĩnh `{tên, hàm}` (tối đa 32 phần tử), tìm tuyến tính bằng `strcmp`; sự kiện chưa đăng ký nhận `ERROR_RESP 400 "unknown event"`.
 * `SO_REUSEADDR` để khởi động lại server ngay; `SIGPIPE` bị bỏ qua (`signal(SIGPIPE, SIG_IGN)`) để `send` vào socket đã đóng trả lỗi thay vì giết tiến trình (`NFR-D2`).
-* Bổ sung `setsockopt(SO_RCVTIMEO)` với `FSP_SOCKET_TIMEOUT_S = 30` (`Config.h`) kết hợp `PING`/`PONG` để dọn kết nối treo im lặng (`NFR-D3`).
+* `setsockopt(SO_RCVTIMEO)` và `setsockopt(SO_SNDTIMEO)` với `FSP_SOCKET_TIMEOUT_S = 30` (`Config.h`) cho mỗi socket client: kết hợp `PING`/`PONG` (client gửi mỗi 10s) để dọn kết nối im lặng, và ngắt client đọc chậm làm `send()` bị chặn quá 30s (`NFR-D3`, `NFR-D3b`; test `test_idle_recv_timeout`, `test_send_timeout_closes_slow_reader`).
+* **Khóa split-brain (`NFR-D4`, ADR-0002):** `fsp_server_acquire_storage_lock()` mở `storage/.fsp_server.lock` (`O_RDWR|O_CREAT|O_CLOEXEC`, `0600`) và đặt `F_WRLCK` toàn file bằng `fcntl(F_SETLK)` không chặn (lặp lại khi `EINTR`). Server thứ hai trỏ cùng `storage/` nhận `EACCES`/`EAGAIN` và thoát; khóa tự nhả khi tiến trình chết nên Standby lên thay được ngay (test `test_storage_lock_prevents_split_brain` dùng `fork()`).
+* **Trần kết nối (`NFR-C2d`):** `FSP_MAX_CLIENTS = 64` kiểm tra hai lần (trước và sau khi cấp node, dưới `s->lock`) để không vượt trần khi có race (test `test_max_clients_cap`).
 * Bảng CRC32 khởi tạo **một lần trước khi tạo thread** (hoặc là mảng hằng) để tránh data race.
 
 ---
