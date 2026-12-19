@@ -4,7 +4,8 @@
 > **Phạm vi & Tính linh hoạt:**  
 > * **Quy trình TDD (viết test trước) là TÙY CHỌN** — thành viên có thể viết test trước hoặc code trước, test sau.  
 > * **Chất lượng kiểm thử là BẮT BUỘC 100%** — tuyệt đối không viết test đối phó (`assert(1)`, mock luôn thành công, hay tự viết lại logic cần test trong file test).  
-> * **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.1 & [AGENTS.md](../../AGENTS.md).
+> * **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.3 (13 UC, FR-1..FR-7, **28 NFR** = 20 MUST + 8 SHOULD, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) & [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)), [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) & [AGENTS.md](../../AGENTS.md).  
+> * **Cổng tài liệu tự động:** `python3 scripts/check_docs_governance.py` phải báo `PASSED` trước khi mở PR (xem §4 Phase 4).
 
 ---
 
@@ -24,9 +25,9 @@
 1. **Tầng 1 — Pure Unit Test (Zero-IO / Sans-IO):** Hàm xử lý nhị phân, JSON, kiểm tra quyền `fsp_can_access()` và chuẩn hóa chuỗi đường dẫn nhận buffer/struct C thuần, không gọi `recv`/`send`/`open`.
 2. **Tầng 2 — Component Socket/FS Test (`socketpair` & `mkdtemp`):** Giả lập phân mảnh TCP, dính gói và ngắt kết nối giữa chừng bằng `socketpair(AF_UNIX, SOCK_STREAM, 0, sv)` trên thư mục tạm `mkdtemp()`, kèm kiểm tra `CHECK_NO_PART_FILES`.
 3. **Tầng 3 — Integration & Concurrency Test (Loopback `port = 0` + TSan):** Khởi chạy `fsp_server_create(0, ...)` trên port động và gọi từ client TCP thật (`fsp_client_api` / `pthread`), kiểm tra sạch race condition dưới `-fsanitize=thread` (`NFR-C3`).
-4. **Tầng 4 — Resource & FD Hygiene:** Kiểm tra rò rỉ file descriptor bằng `CHECK_NO_FD_LEAK` (`/proc/self/fd`), chạy `ctest` headless dưới `-fsanitize=address,undefined` (`NFR-G1`), và theo dõi RSS ổn định khi truyền file 500 MB (`NFR-B1`).
+4. **Tầng 4 — Resource & FD Hygiene:** Kiểm tra rò rỉ file descriptor bằng `CHECK_NO_FD_LEAK` (`/proc/self/fd`), chạy `ctest` headless dưới `-fsanitize=address,undefined` (`NFR-G1`), và theo dõi RSS ổn định khi truyền file 500 MB (`NFR-B1` — `FSP_M3_Transfer_Large` = `fsp_test_transfer --large`, đo roundtrip 500 MB giữ RSS `2628 KiB`, ngưỡng tăng < 16 MiB).
 
-> **Quy ước truy vết (`@covers`):** Mỗi hàm `test_*()` cần ghi chú `/* @covers: UCxx, FR-x.y, NFR-xx */` ngay phía trên để đối chiếu nhanh với [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) và [SRS.md](../pdf-document/SRS.md) §9.
+> **Quy ước truy vết (`@covers`):** Mỗi hàm `test_*()` cần ghi chú `/* @covers: UCxx, FR-x.y, NFR-xx */` ngay phía trên để đối chiếu nhanh với [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) và [SRS.md](../pdf-document/SRS.md) §9. Quy ước này được **kiểm tra tự động** bởi `scripts/check_docs_governance.py`: mọi UC tick `[x]` ở cột Test của `UC-CHECKLIST.md` và mọi NFR tick `[x]` trong `NFR-CHECKLIST.md` (trừ `NFR-G2`, `NFR-G3`, `NFR-H1` kiểm chứng tĩnh) bắt buộc có ít nhất một thẻ `@covers` tương ứng trong `tests/*.c`, nếu không CI sẽ FAIL.
 
 ---
 
@@ -63,4 +64,4 @@ Thay thế quy trình 2 cổng cũ (vốn dễ bỏ sót edge case ở RED, over
    * **Quy trình 5 bước:** Xác nhận baseline GREEN → Đọc diff GREEN + contract/schema → Liệt kê điểm cần sửa theo Checklist A→F trước khi sửa → Áp dụng từng cải thiện & chạy lại test → Nếu lộ ra edge case chưa có test, **không tự ý đổi hành vi** mà ghi vào mục **Đề xuất test bổ sung** để đưa vào vòng **RED** tiếp theo.
    * **Báo cáo bắt buộc sau Refactor:** gồm 3 phần: *Các thay đổi đã thực hiện* (file, vấn đề gốc, lý do tối ưu), *Các điểm đã kiểm tra và đạt chuẩn*, và *Đề xuất test bổ sung (nếu có)*.
 5. **Phase 4 — Nghiệm thu CI (`preflight-audit`):**
-   * Sau khi hoàn tất Refactor, chạy `clang-format` (v18.1.3) và `ctest --output-on-failure` dưới cả `Release`, `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
+   * Sau khi hoàn tất Refactor, chạy `clang-format` (v18.1.3, `--dry-run --Werror`), `python3 scripts/check_docs_governance.py` (thêm `--diff-base origin/develop` để nhận cảnh báo code đổi mà tài liệu chưa đổi) và `ctest --output-on-failure` dưới cả `Release`, `-fsanitize=address,undefined` (`NFR-G1`) lẫn `-fsanitize=thread` (`NFR-C3`).
