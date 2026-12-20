@@ -55,7 +55,7 @@ Mỗi tính năng phải được bao phủ bởi **6 Probe** sau (chi tiết: [
 |:-:|:---|:-:|
 | 1 | **Dính gói / tách gói:** 2 frame trong 1 buffer tách đúng; 1 frame đến thành nhiều mảnh ghép đúng | M1 |
 | 2 | **Phiên:** không token, token giả, token đã logout → `401` | M2 |
-| 3 | **Phân quyền:** mỗi bước 0–7 của `can_access` có test; file `PRIVATE` có bit `0666` vẫn từ chối người khác (`403`) | M2 |
+| 3 | **Phân quyền:** mỗi bước 0–6 của `can_access` có test; file `PRIVATE` có bit `0666` vẫn từ chối người khác (`403`) | M2 |
 | 4 | **Chunk hỏng:** lật 1 bit trong chunk → phát hiện sai CRC32, không còn file `.part` | M3 |
 | 5 | **Path traversal:** `../../../../etc/passwd`, `cd ../../..` không thoát khỏi `/` ảo | M3 |
 | 6 | **Bộ nhớ & đồng thời:** test chạy sạch dưới ASan + UBSan và TSan (`NFR-C3`); ≥ 5 client đồng thời hoạt động đúng | Cả nhóm |

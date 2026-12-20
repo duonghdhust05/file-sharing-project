@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FILE_DOWNLOAD_REQ`, `FSP_MSG_FILE_CHUNK` (`0x03`, event `FILE_CHUNK`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C thực tế** | Server: `src/server/fsp_transfer.c` (`download_file`); Khung: `src/common/fsp_packet.c`, `src/common/fsp_crc32.c`, `src/server/fsp_server.c` (`SO_SNDTIMEO`); Client: `src/client_api/fsp_client_api.c` (`fsp_client_download_file`), `src/client_net.c`, `src/client_gui/gui_main.c`, `src/client_cli/cli_cmd.c` (`get`) |
-| **Tác nhân chính** | Người dùng (`User`), Quản trị viên (`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Tải file từ server (ngăn Remote hoặc kết quả tìm kiếm `UC12`) về máy cục bộ, khớp từng byte, RAM O(1) và giao diện không treo khi tải 500 MB.
@@ -36,7 +36,7 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện (`fsp_can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FILE_DOWNLOAD_REQ` | File trên server | `User`, `Admin` | `fsp_can_access(user_id, path, FSP_ACCESS_READ)` | Ngoài sandbox, đuôi `.part`, `/` hoặc thiếu `READ` (`403`); không tồn tại (`404`); không phải file thường (`400`) |
+| `FILE_DOWNLOAD_REQ` | File trên server | `User` | `fsp_can_access(user_id, path, FSP_ACCESS_READ)` | Ngoài sandbox, đuôi `.part`, `/` hoặc thiếu `READ` (`403`); không tồn tại (`404`); không phải file thường (`400`) |
 | Mỗi `FILE_CHUNK` gửi đi | Phiên tải | Chủ phiên | Phiên còn hợp lệ + `READ` còn hiệu lực | Hết phiên (`401`), bị thu hồi quyền (`403`) |
 
 ---

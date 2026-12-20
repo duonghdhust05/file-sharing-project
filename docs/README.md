@@ -97,7 +97,7 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 
 #### 3. Sản phẩm bàn giao (Expected Outputs):
 * Module User (`fsp_user.c`):
-  - Đăng ký tài khoản (User đầu tiên tự động thành Admin `id = 1`), sinh Salt 16 bytes ngẫu nhiên từ `/dev/urandom`.
+  - Đăng ký tài khoản (mọi tài khoản bình đẳng `id >= 1`, không có vai trò Admin đặc quyền), sinh Salt 16 bytes ngẫu nhiên từ `/dev/urandom`.
   - Băm Salted SHA-256 không dùng OpenSSL, so khớp mật khẩu thời gian hằng.
   - Lưu bền vững vào `storage/users.json` (ghi file tạm `.tmp` rồi `rename`).
 * Module Session (`fsp_session.c`):

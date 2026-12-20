@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `AUTH_LOGOUT` (`FSP_EV_AUTH_LOGOUT`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C thực tế** | `fsp_auth_handler.c` (`handle_auth_logout`), `fsp_session.c` (`fsp_session_destroy`), `fsp_transfer.c` (`fsp_transfer_abort`, `on_disconnect`), `fsp_vfs.c` (`vfs_disconnect`), `fsp_server.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng (`User`), Quản trị viên (`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Kết thúc phiên làm việc một cách chủ động và thu hồi ngay hiệu lực của `session token`, ngăn chặn tái sử dụng token cũ.
@@ -36,7 +36,7 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `AUTH_LOGOUT` | Phiên hiện tại | `User`, `Admin` | Gửi kèm `token` hợp lệ khớp `ctx->token` của socket | Không thể dùng token cũ sau khi đã hủy; không thể đăng xuất phiên của socket khác từ socket đã đăng nhập |
+| `AUTH_LOGOUT` | Phiên hiện tại | `User` | Gửi kèm `token` hợp lệ khớp `ctx->token` của socket | Không thể dùng token cũ sau khi đã hủy; không thể đăng xuất phiên của socket khác từ socket đã đăng nhập |
 
 ---
 

@@ -44,7 +44,7 @@ int fsp_perm_db_init(const char *db_path);
 void fsp_perm_db_destroy(void);
 
 /**
- * Thuật toán quyết định truy cập can_access (8 bước 0–7) theo SRS FR-6:
+ * Thuật toán quyết định truy cập can_access (7 bước 0–6) theo SRS FR-6:
  * @return true = CHO PHÉP (ALLOW), false = TỪ CHỐI (DENY 403)
  */
 bool fsp_can_access(uint32_t user_id, const char *path, fsp_access_t access);
@@ -70,9 +70,8 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
 /** Thay đổi bitmask quyền (yêu cầu quyền SHARE) */
 int fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits);
 
-/** Đổi chủ sở hữu (chỉ Admin mới có quyền) */
-int fsp_perm_chown(uint32_t actor_id, const char *path, uint32_t new_owner_id,
-                   uint32_t new_group_id);
+/** Đổi chủ sở hữu / nhóm đường dẫn (hàm nội bộ phía server, không phơi qua giao thức mạng) */
+int fsp_perm_chown(const char *path, uint32_t new_owner_id, uint32_t new_group_id);
 
 /** Đổi mức chia sẻ (PRIVATE, SHARED, PUBLIC - yêu cầu quyền SHARE) */
 int fsp_perm_set_level(uint32_t actor_id, const char *path, fsp_sharing_level_t level);

@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FILE_UPLOAD_REQ`, `FSP_MSG_FILE_CHUNK` (`0x03`, event `FILE_CHUNK`), `FILE_UPLOAD_FINISH` |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C thực tế** | Server: `src/server/fsp_transfer.c` (`upload_begin`, `upload_chunk`, `upload_finish`, `fsp_transfer_abort`); Khung: `src/common/fsp_packet.c`, `src/common/fsp_crc32.c`, `src/server/fsp_server.c`; Client: `src/client_api/fsp_client_api.c` (`fsp_client_upload_file`), `src/client_net.c`, `src/client_gui/gui_main.c`, `src/client_cli/cli_cmd.c` (`put`) |
-| **Tác nhân chính** | Người dùng (`User`), Quản trị viên (`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Truyền file từ client lên server chính xác từng byte (`NFR-A1`), RAM không tăng theo kích thước file khi truyền 500 MB (`NFR-B1`), giao diện GTK không treo (`NFR-F1`).
@@ -40,7 +40,7 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện (`fsp_can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FILE_UPLOAD_REQ` | Thư mục cha của đích | `User`, `Admin` | `fsp_can_access(user_id, parent_path, FSP_ACCESS_WRITE)` | Cấm ghi đè (`409`); cấm `/` và tên kết thúc `.part` (`403`); cấm vượt sandbox (`403`) |
+| `FILE_UPLOAD_REQ` | Thư mục cha của đích | `User` | `fsp_can_access(user_id, parent_path, FSP_ACCESS_WRITE)` | Cấm ghi đè (`409`); cấm `/` và tên kết thúc `.part` (`403`); cấm vượt sandbox (`403`) |
 | `FILE_CHUNK` | Phiên upload đang mở | Chủ phiên upload | Token của kết nối trùng token upload + `WRITE` còn hiệu lực | Phiên hết hạn/đổi user (`401`), bị thu hồi quyền (`403`) |
 | `FILE_UPLOAD_FINISH` | Phiên upload đang mở | Chủ phiên upload | Như trên + đủ byte/đủ chunk | Thiếu dữ liệu/sai `transfer_id` (`400`) |
 

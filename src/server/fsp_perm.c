@@ -236,11 +236,11 @@ static fsp_path_meta_t *find_meta_locked(const char *path) {
 }
 
 static bool allowed_locked(uint32_t user_id, const fsp_path_meta_t *m, fsp_access_t access) {
-    /* Bước 1: Admin toàn quyền */
-    if (user_id == FSP_ADMIN_USER_ID)
-        return true;
+    /* Bước 0: user_id == 0 (system) không thể đăng nhập hay truy cập */
+    if (user_id == FSP_SYSTEM_OWNER_ID)
+        return false;
 
-    /* Bước 2: Owner */
+    /* Bước 1: Chủ sở hữu (Owner) */
     if (user_id == m->owner_id) {
         /* Đọc (READ) và Đổi quyền (SHARE) luôn được phép đối với chủ sở hữu */
         if (access != FSP_ACCESS_WRITE)
@@ -249,17 +249,17 @@ static bool allowed_locked(uint32_t user_id, const fsp_path_meta_t *m, fsp_acces
         return (m->perm_bits & FSP_PERM_OWNER_WRITE) != 0;
     }
 
-    /* Bước 3: Mức PRIVATE từ chối người ngoài, bất kể bit nhóm hay others */
+    /* Bước 2: Mức PRIVATE từ chối người ngoài, bất kể bit nhóm hay others */
     if (m->sharing_level == FSP_LEVEL_PRIVATE)
         return false;
 
-    /* Bước 4: Kiểm tra sự tồn tại của người dùng */
+    /* Bước 0b: Kiểm tra sự tồn tại của người dùng */
     fsp_user_t u;
     if (fsp_user_find_by_id(user_id, &u) != 0)
         return false;
 
-    /* Bước 5: Cùng nhóm */
-    if (u.group_id == m->group_id) {
+    /* Bước 3: Cùng nhóm */
+    if (m->group_id != 0 && u.group_id == m->group_id) {
         if (access == FSP_ACCESS_READ && (m->perm_bits & FSP_PERM_GROUP_READ))
             return true;
         if (access == FSP_ACCESS_WRITE && (m->perm_bits & FSP_PERM_GROUP_WRITE))
@@ -268,11 +268,11 @@ static bool allowed_locked(uint32_t user_id, const fsp_path_meta_t *m, fsp_acces
             return true;
     }
 
-    /* Bước 6: Mức PUBLIC cho phép quyền ĐỌC (READ) */
+    /* Bước 4: Mức PUBLIC cho phép quyền ĐỌC (READ) */
     if (access == FSP_ACCESS_READ && m->sharing_level == FSP_LEVEL_PUBLIC)
         return true;
 
-    /* Bước 7: Mức SHARED kiểm tra danh sách ACL */
+    /* Bước 5: Mức SHARED kiểm tra danh sách ACL */
     if (m->sharing_level == FSP_LEVEL_SHARED) {
         for (size_t i = 0; i < m->acl_count; ++i) {
             if (m->acl[i].user_id == user_id && (m->acl[i].mask & (uint8_t)access)) {
@@ -281,7 +281,7 @@ static bool allowed_locked(uint32_t user_id, const fsp_path_meta_t *m, fsp_acces
         }
     }
 
-    /* Bước 8: Mặc định từ chối */
+    /* Bước 6: Mặc định từ chối */
     return false;
 }
 
@@ -308,9 +308,13 @@ int fsp_perm_register(const char *path, uint32_t owner_id, uint16_t perm_bits,
         (unsigned)level > 2u)
         return (int)FSP_STATUS_BAD_REQUEST;
 
-    fsp_user_t owner;
-    if (fsp_user_find_by_id(owner_id, &owner) != 0)
-        return (int)FSP_STATUS_BAD_REQUEST;
+    uint32_t group_id = 0;
+    if (owner_id != FSP_SYSTEM_OWNER_ID) {
+        fsp_user_t owner;
+        if (fsp_user_find_by_id(owner_id, &owner) != 0)
+            return (int)FSP_STATUS_BAD_REQUEST;
+        group_id = owner.group_id;
+    }
 
     pthread_mutex_lock(&g_perm_lock);
     if (find_meta_locked(path) != NULL) {
@@ -321,7 +325,7 @@ int fsp_perm_register(const char *path, uint32_t owner_id, uint16_t perm_bits,
     memset(&m, 0, sizeof(m));
     snprintf(m.path, sizeof(m.path), "%s", path);
     m.owner_id = owner_id;
-    m.group_id = owner.group_id;
+    m.group_id = group_id;
     m.perm_bits = perm_bits;
     m.sharing_level = level;
     m.acl_count = 0;
@@ -516,8 +520,8 @@ int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_pat
     return (int)FSP_STATUS_OK;
 }
 
-static bool is_owner_or_admin(uint32_t actor_id, const fsp_path_meta_t *m) {
-    return actor_id == FSP_ADMIN_USER_ID || actor_id == m->owner_id;
+static bool is_owner(uint32_t actor_id, const fsp_path_meta_t *m) {
+    return actor_id != FSP_SYSTEM_OWNER_ID && actor_id == m->owner_id;
 }
 
 int fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits) {
@@ -530,7 +534,7 @@ int fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits) {
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_NOT_FOUND;
     }
-    if (!is_owner_or_admin(actor_id, m)) {
+    if (!is_owner(actor_id, m)) {
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_FORBIDDEN;
     }
@@ -547,16 +551,15 @@ int fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits) {
     return (int)FSP_STATUS_OK;
 }
 
-int fsp_perm_chown(uint32_t actor_id, const char *path, uint32_t new_owner_id,
-                   uint32_t new_group_id) {
-    if (actor_id != FSP_ADMIN_USER_ID)
-        return (int)FSP_STATUS_FORBIDDEN;
-    if (new_group_id == 0)
+int fsp_perm_chown(const char *path, uint32_t new_owner_id, uint32_t new_group_id) {
+    if (!path || (new_owner_id != FSP_SYSTEM_OWNER_ID && new_group_id == 0))
         return (int)FSP_STATUS_BAD_REQUEST;
 
-    fsp_user_t new_owner;
-    if (fsp_user_find_by_id(new_owner_id, &new_owner) != 0)
-        return (int)FSP_STATUS_BAD_REQUEST;
+    if (new_owner_id != FSP_SYSTEM_OWNER_ID) {
+        fsp_user_t new_owner;
+        if (fsp_user_find_by_id(new_owner_id, &new_owner) != 0)
+            return (int)FSP_STATUS_BAD_REQUEST;
+    }
 
     pthread_mutex_lock(&g_perm_lock);
     fsp_path_meta_t *m = find_meta_locked(path);
@@ -589,7 +592,7 @@ int fsp_perm_set_level(uint32_t actor_id, const char *path, fsp_sharing_level_t 
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_NOT_FOUND;
     }
-    if (!is_owner_or_admin(actor_id, m)) {
+    if (!is_owner(actor_id, m)) {
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_FORBIDDEN;
     }
@@ -741,7 +744,7 @@ int fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_r
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_FORBIDDEN;
     }
-    if ((req->set_perm_bits || req->set_level) && !is_owner_or_admin(actor_id, root)) {
+    if ((req->set_perm_bits || req->set_level) && !is_owner(actor_id, root)) {
         pthread_mutex_unlock(&g_perm_lock);
         return (int)FSP_STATUS_FORBIDDEN;
     }
@@ -784,9 +787,9 @@ int fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_r
                 continue;
             if (!allowed_locked(actor_id, &g_metas[i], FSP_ACCESS_SHARE))
                 continue;
-            if (req->set_perm_bits && is_owner_or_admin(actor_id, &g_metas[i]))
+            if (req->set_perm_bits && is_owner(actor_id, &g_metas[i]))
                 g_metas[i].perm_bits = req->perm_bits;
-            if (req->set_level && is_owner_or_admin(actor_id, &g_metas[i]))
+            if (req->set_level && is_owner(actor_id, &g_metas[i]))
                 g_metas[i].sharing_level = req->level;
             if (req->has_grant && req->grant_user_id != g_metas[i].owner_id) {
                 status = apply_acl_grant_locked(&g_metas[i], req->grant_user_id, req->grant_mask);

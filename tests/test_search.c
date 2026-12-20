@@ -251,7 +251,7 @@ static int test_matching_and_permissions(void) {
               strstr(results[0].path, "literal.*.txt"),
           "keyword is literal text, not a regular expression");
     const uint32_t users[] = {alice_id, bob_id, guest_id, admin_id};
-    const size_t expected[] = {4, 4, 2, 5};
+    const size_t expected[] = {4, 4, 2, 2}; /* first user id=1 has no Admin override */
     for (size_t i = 0; i < 4; ++i)
         CHECK(search_by_name(users[i], "report", "", results, 100, &count) == 200 &&
                   count == expected[i],

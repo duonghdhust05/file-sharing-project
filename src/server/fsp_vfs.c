@@ -148,8 +148,7 @@ static int restore_meta(const fsp_path_meta_t* meta) {
     if (fsp_perm_get_meta(meta->path, &current) != 0)
         return -1;
     if (current.group_id != meta->group_id &&
-        fsp_perm_chown(FSP_ADMIN_USER_ID, meta->path, meta->owner_id, meta->group_id) !=
-            FSP_STATUS_OK)
+        fsp_perm_chown(meta->path, meta->owner_id, meta->group_id) != FSP_STATUS_OK)
         return -1;
     for (size_t i = 0; i < meta->acl_count; ++i)
         if (fsp_perm_grant(meta->owner_id, meta->path, meta->acl[i].user_id, meta->acl[i].mask) !=
@@ -206,8 +205,10 @@ static fsp_status_t list_directory(int fd, const char* vpath, uint32_t user_id, 
             continue;
         char owner_name[64];
         fsp_user_t owner_rec;
-        if (fsp_user_find_by_id(meta.owner_id, &owner_rec) == 0 && safe_text(owner_rec.username) &&
-            owner_rec.username[0] != '\0') {
+        if (meta.owner_id == FSP_SYSTEM_OWNER_ID) {
+            snprintf(owner_name, sizeof(owner_name), "system");
+        } else if (fsp_user_find_by_id(meta.owner_id, &owner_rec) == 0 &&
+                   safe_text(owner_rec.username) && owner_rec.username[0] != '\0') {
             snprintf(owner_name, sizeof(owner_name), "%s", owner_rec.username);
         } else {
             snprintf(owner_name, sizeof(owner_name), "%u", meta.owner_id);
@@ -583,7 +584,7 @@ fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX])
     const char* containers[] = {"/", "/home"};
     for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); ++i)
         if (fsp_perm_get_meta(containers[i], &meta) != 0 &&
-            fsp_perm_register(containers[i], FSP_ADMIN_USER_ID, FSP_DEFAULT_DIR_PERM,
+            fsp_perm_register(containers[i], FSP_SYSTEM_OWNER_ID, FSP_DEFAULT_DIR_PERM,
                               FSP_LEVEL_PUBLIC) != FSP_STATUS_CREATED)
             goto done;
     char path[FSP_PATH_MAX];
@@ -650,18 +651,16 @@ fsp_status_t fsp_vfs_prepare_group_workspace(uint32_t user_id, char out_group[FS
     const char* containers[] = {"/", "/groups"};
     for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); ++i) {
         if (fsp_perm_get_meta(containers[i], &meta) != 0 &&
-            fsp_perm_register(containers[i], FSP_ADMIN_USER_ID, FSP_DEFAULT_DIR_PERM,
+            fsp_perm_register(containers[i], FSP_SYSTEM_OWNER_ID, FSP_DEFAULT_DIR_PERM,
                               FSP_LEVEL_PUBLIC) != FSP_STATUS_CREATED)
             goto done;
     }
 
     if (fsp_perm_get_meta(path, &meta) != 0) {
-        if (fsp_perm_register(path, FSP_ADMIN_USER_ID, 0770u, FSP_LEVEL_SHARED) !=
+        if (fsp_perm_register(path, FSP_SYSTEM_OWNER_ID, 0770u, FSP_LEVEL_SHARED) !=
             FSP_STATUS_CREATED)
             goto done;
-        if (user.group_id != FSP_ADMIN_USER_ID &&
-            fsp_perm_chown(FSP_ADMIN_USER_ID, path, FSP_ADMIN_USER_ID, user.group_id) !=
-                FSP_STATUS_OK) {
+        if (fsp_perm_chown(path, FSP_SYSTEM_OWNER_ID, user.group_id) != FSP_STATUS_OK) {
             (void)fsp_perm_remove(path);
             goto done;
         }

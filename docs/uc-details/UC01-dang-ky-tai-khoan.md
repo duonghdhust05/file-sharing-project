@@ -24,7 +24,7 @@
 ##### 1.2. Tính năng Cốt lõi
 - Kiểm tra hợp lệ `username` (3–32 ký tự `[A-Za-z0-9_]`), `password` (6–128 **byte**, không phải ký tự: một chữ có dấu UTF-8 chiếm 2–3 byte) và `full_name` tùy chọn (tối đa 100 byte).
 - Chống trùng `username` (so khớp không phân biệt chữ hoa/thường ASCII để chống va chạm `/home/<username>` trên NTFS/WSL2 — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)) với mã lỗi `409 Conflict` (`FSP_STATUS_CONFLICT`). Khi đăng nhập vẫn phải gõ đúng hoa/thường.
-- Tài khoản đăng ký **đầu tiên** trên server tự động mang mã user = `1` (vai trò Quản trị viên / `Admin`).
+- Mọi tài khoản đăng ký mới đều bình đẳng (`user_id >= 1`, không có vai trò Admin đặc quyền) và có nhóm riêng mặc định `group_id = user_id`.
 - Tự động tạo thư mục `/home/<username>` và bản ghi quyền mặc định (`owner` = user mới, `perm = 0755`, `level = PRIVATE`) trong `storage/permissions.json`.
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
@@ -94,7 +94,7 @@ stateDiagram-v2
   - `handle_auth_register` đọc JSON, rồi `fsp_user_register` kiểm tra `username` (3–32 ký tự `[A-Za-z0-9_]`), `password` (6–128 byte) và `full_name` (≤ 100 byte).
   - Khóa `g_user_lock`, kiểm tra `username` chưa tồn tại (không phân biệt hoa/thường ASCII).
   - Sinh `salt` ngẫu nhiên và tính `password_hash = SHA-256(salt_hex + password)`.
-  - Gán `user_id` (tài khoản đầu tiên nhận `user_id = 1` là Admin), `group_id = user_id`, lưu vào `storage/users.json`.
+  - Gán `user_id` tuần tự (`>= 1`, mọi tài khoản bình đẳng), `group_id = user_id`, lưu vào `storage/users.json`.
 - **Bước 5 (Server VFS & Perm):** `fsp_vfs_prepare_home` tạo `./storage/server_root/home/<username>`, ghi bản ghi quyền (`owner_id`, `group_id`, `perm_bits = 0755`, `sharing_level = FSP_LEVEL_PRIVATE`) vào `storage/permissions.json`.
 - **Bước 6 (Server Response):** Trả frame `FSP_MSG_EVENT_RESP` với `{"status":201,"user_id":N}`.
 - **Bước 7 (Client UI):** Qua `g_idle_add()`, luồng GTK hiển thị thông báo đăng ký thành công và cho phép người dùng đăng nhập (`UC02`).
@@ -137,7 +137,7 @@ sequenceDiagram
 #### 7. Các Luồng Thay thế Hợp lệ (Alternative Flows — AF)
 - **`AF-UC01-01` (Đăng ký tài khoản đầu tiên):**
   - *Điều kiện:* Hệ thống chưa có tài khoản nào trong `storage/users.json`.
-  - *Xử lý:* Server cấp `user_id = 1`, tài khoản này mang quyền **Quản trị viên (Admin)** (bỏ qua kiểm tra quyền ở Bước 1 thuật toán `can_access`).
+  - *Xử lý:* Server cấp `user_id = 1` (tài khoản thường bình đẳng như mọi tài khoản khác; thư mục khung `/`, `/home`, `/groups` thuộc chủ sở hữu hệ thống `owner_id = 0`).
 
 ---
 
@@ -162,7 +162,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | `BR-UC01-01` | `username` phải dài 3–32 ký tự thuộc `[A-Za-z0-9_]`; `password` dài 6–128 byte; `full_name` tối đa 100 byte; trùng tên xét không phân biệt hoa/thường ASCII (FR-1.1). | **Hardcoded** |
 | `BR-UC01-02` | Mật khẩu bắt buộc băm bằng SHA-256 kèm salt ngẫu nhiên, tuyệt đối không lưu plaintext (FR-1.3). | **Hardcoded** |
-| `BR-UC01-03` | Tài khoản đầu tiên (`user_id = 1`) là Admin; mỗi user mặc định có nhóm riêng `group_id = user_id`. | **Hardcoded** |
+| `BR-UC01-03` | Mọi tài khoản đều bình đẳng (`user_id >= 1`, không có vai trò Admin); mỗi user mặc định có nhóm riêng `group_id = user_id`. | **Hardcoded** |
 | `BR-UC01-04` | Đường truyền LAN không mã hóa TLS trong phạm vi đồ án (SRS §5 Giới hạn đã biết). | **Scope Boundary** |
 
 ##### 9.2. Ràng buộc Phi chức năng áp dụng (NFR Integration)
@@ -209,7 +209,7 @@ erDiagram
     USER_RECORD ||--|| HOME_DIR : "owns (/home/username)"
     HOME_DIR ||--|| PERM_RECORD : "tracked in permissions.json"
     USER_RECORD {
-        uint32 id "1 = Admin, >=2 = User"
+        uint32 id "id >= 1 (User), 0 = system"
         string username "3..32 ky tu [A-Za-z0-9_]"
         string salt "16 bytes random = 32 hex"
         string password_hash "SHA-256(salt + pass)"

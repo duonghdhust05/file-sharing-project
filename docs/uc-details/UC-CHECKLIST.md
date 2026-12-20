@@ -44,7 +44,7 @@
 ### Nhóm R1 — Quản lý người dùng (`UC01`–`UC03`)
 - **UC01 — Đăng ký tài khoản (`AUTH_REGISTER` — MUST)**
   - [x] Đặc tả chuẩn tại [UC01-dang-ky-tai-khoan.md](UC01-dang-ky-tai-khoan.md)
-  - [x] `fsp_user_register`: validate `username` `[A-Za-z0-9_]{3,32}`, `password` 6–128 ký tự, salt 16 byte + SHA-256, user đầu tiên `id = 1` (Admin), trùng tên không phân biệt hoa/thường trả `409` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
+  - [x] `fsp_user_register`: validate `username` `[A-Za-z0-9_]{3,32}`, `password` 6–128 ký tự, salt 16 byte + SHA-256, mọi tài khoản bình đẳng (`id >= 1`, không có vai trò Admin), trùng tên không phân biệt hoa/thường trả `409` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
   - [x] `handle_auth_register`: đăng ký bản ghi quyền `/home/<username>` (`0755`, `PRIVATE`)
   - [x] Tạo thư mục vật lý `./storage/server_root/home/<username>` khi đăng ký (`FR-1.2`, `fsp_vfs_prepare_home`)
   - [x] Client API `fsp_client_register` (`tests/test_client_api.c`)
@@ -119,8 +119,8 @@
 ### Nhóm R6 — Phân quyền & Chia sẻ (`UC13`)
 - **UC13 — Xem / đặt quyền và mức chia sẻ (`PERM_GET`, `PERM_SET` — MUST)**
   - [x] Đặc tả chuẩn tại [UC13-phan-quyen-chia-se.md](UC13-phan-quyen-chia-se.md)
-  - [x] `fsp_perm.c`: thuật toán `can_access` bước 0–7, 9-bit `r/w/s`, `PRIVATE`/`SHARED`/`PUBLIC`, `fsp_perm_update()` nguyên tử (1 khóa + 1 lần ghi đĩa + rollback), đệ quy kiểm tra `SHARE` từng nút con + hỗ trợ `"/"`, trần 32 ACL trả `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
-  - [x] Test Probe 3 phủ bước 0–7 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
+  - [x] `fsp_perm.c`: thuật toán `can_access` 7 bước 0–6 (không có vai trò Admin), 9-bit `r/w/s`, Strict Owner Authority, `PRIVATE`/`SHARED`/`PUBLIC`, `fsp_perm_update()` nguyên tử (1 khóa + 1 lần ghi đĩa + rollback), đệ quy kiểm tra quyền từng nút con + bảo toàn ACL con, trần 32 ACL trả `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))
+  - [x] Test Probe 3 phủ bước 0–6 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
   - [x] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: ràng buộc `ctx->token`, chuẩn hóa path ảo `fsp_vfs_normalize_virtual()`, thống nhất `"perm_bits"`, `"owner"`, `share_list` TSV (`username\tmask`), `grant_user`+`grant_mask` / `revoke_user` (`404` khi user không tồn tại, `413` khi đầy 32 ACL, `recursive=true` qua `fsp_client_grant_perm()`/`fsp_client_revoke_perm()`; test loopback `tests/test_client_api.c`, `test_client_net.c`)
   - [x] CLI (`chmod`, `share`, `unshare`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`, `CMD_PERM_GRANT`, `CMD_PERM_REVOKE`)
   - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, danh sách chia sẻ `Thêm`/`Xóa` theo `username`, đệ quy)

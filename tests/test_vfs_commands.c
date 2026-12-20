@@ -130,7 +130,7 @@ static int setup(void) {
               fsp_user_register("alice", "password123", NULL, &alice_id) == 201 &&
               fsp_user_register("bob", "password123", NULL, &bob_id) == 201,
           "create three real users (alice is not admin)");
-    CHECK(alice_id != FSP_ADMIN_USER_ID, "permission tests must use a non-admin");
+    CHECK(alice_id != FSP_SYSTEM_OWNER_ID, "permission tests must use a real user");
     CHECK(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) == 201, "root permissions");
     CHECK(make_entry("/home", 1, admin_id, 0755, FSP_LEVEL_PUBLIC) == 0, "home container");
     CHECK(make_entry("/home/alice", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0, "alice home");
@@ -377,7 +377,7 @@ static int test_disk_failures_restore_metadata(void) {
           "create objects for real disk failure");
     CHECK(fsp_perm_grant(alice_id, "/home/alice/locked/file", bob_id, FSP_ACCESS_READ) == 200,
           "ACL must survive failed deletion");
-    CHECK(fsp_perm_chown(admin_id, "/home/alice/locked/file", alice_id, bob_id) == 200,
+    CHECK(fsp_perm_chown("/home/alice/locked/file", alice_id, bob_id) == 200,
           "nondefault group must survive failed deletion");
     fsp_path_meta_t before, after;
     CHECK(fsp_perm_get_meta("/home/alice/locked/file", &before) == 0, "snapshot original metadata");
@@ -586,7 +586,7 @@ static int test_group_workspace_and_inheritance(void) {
           "solo user has no group workspace");
 
     /* Move bob into alice's group */
-    CHECK(fsp_user_set_group(admin_id, bob_id, alice_id) == 200, "move bob into alice group");
+    CHECK(fsp_user_set_group(bob_id, alice_id) == 200, "move bob into alice group");
 
     char expected[FSP_PATH_MAX] = {0};
     snprintf(expected, sizeof(expected), "/groups/group_%u", alice_id);
@@ -667,7 +667,7 @@ static int test_group_workspace_and_inheritance(void) {
     CHECK(command(bob2_fd, bob2_tok, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
           "bob2 logout");
     fsp_close(bob2_fd);
-    CHECK(fsp_user_set_group(admin_id, bob_id, bob_id) == 200, "restore bob group_id");
+    CHECK(fsp_user_set_group(bob_id, bob_id) == 200, "restore bob group_id");
     return 0;
 }
 

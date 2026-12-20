@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FOLDER_UPLOAD_REQ` .`FSP_EV_FOLDER_UPLOAD_REQ`) + chuỗi `UC08` |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_transfer.c` .`manifest_build`, `manifest_apply`), `fsp_perm.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Tải toàn bộ cây thư mục nhiều cấp từ máy client lên server với cấu trúc thư mục và nội dung file giống hệt bản gốc .FR-4.4), đồng thời bảo đảm **mọi** thư mục và file con đều được cấp bản ghi quyền riêng.
@@ -42,7 +42,7 @@ flowchart LR
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FOLDER_UPLOAD_REQ` | Thư mục đích trên server | `User`, `Admin` | `can_access.user, dest_dir, FSP_ACCESS_WRITE)` | Cấm đường dẫn tương đối chứa `..`; cấm bỏ sót bản ghi quyền cho file con |
+| `FOLDER_UPLOAD_REQ` | Thư mục đích trên server | `User` | `can_access.user, dest_dir, FSP_ACCESS_WRITE)` | Cấm đường dẫn tương đối chứa `..`; cấm bỏ sót bản ghi quyền cho file con |
 
 ---
 

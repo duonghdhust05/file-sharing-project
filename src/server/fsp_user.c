@@ -251,7 +251,7 @@ int fsp_user_register(const char *username, const char *password, const char *fu
     memset(&u, 0, sizeof(u));
 
     /* User đầu tiên là Admin (id = 1) */
-    u.id = (g_user_count == 0) ? FSP_ADMIN_USER_ID : (g_users[g_user_count - 1].id + 1);
+    u.id = (g_user_count == 0) ? 1u : (g_users[g_user_count - 1].id + 1u);
     snprintf(u.username, sizeof(u.username), "%s", username);
     if (full_name) {
         snprintf(u.full_name, sizeof(u.full_name), "%s", full_name);
@@ -450,9 +450,7 @@ int fsp_user_find_by_name(const char *username, fsp_user_t *out_user) {
     return -1;
 }
 
-int fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id) {
-    if (actor_id != FSP_ADMIN_USER_ID)
-        return (int)FSP_STATUS_FORBIDDEN;
+int fsp_user_set_group(uint32_t user_id, uint32_t group_id) {
     if (group_id == 0)
         return (int)FSP_STATUS_BAD_REQUEST;
 

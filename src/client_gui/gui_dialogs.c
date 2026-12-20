@@ -255,11 +255,11 @@ static gboolean on_perm_delete_event(GtkWidget *w, GdkEvent *e, gpointer user_da
     return FALSE;
 }
 
-static bool perm_actor_is_owner_or_admin(const fsp_gui_app_t *app, const fsp_perm_info_t *info) {
-    if (!app || !info)
+static bool perm_actor_is_owner(const fsp_gui_app_t *app, const fsp_perm_info_t *info) {
+    if (!app || !info || info->owner_id == 0u)
         return false;
     if (app->current_user_id != 0u)
-        return app->current_user_id == 1u || app->current_user_id == info->owner_id;
+        return app->current_user_id == info->owner_id;
     return info->owner[0] != '\0' && strcmp(app->current_user, info->owner) == 0;
 }
 
@@ -518,7 +518,7 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
 
     app->perm_orig_ow_s = ow_s;
     app->perm_initial_level = info->sharing_level;
-    app->perm_can_edit_owner = perm_actor_is_owner_or_admin(app, info);
+    app->perm_can_edit_owner = perm_actor_is_owner(app, info);
     app->perm_can_share = info->can_share || app->perm_can_edit_owner;
 
     gtk_widget_set_sensitive(app->perm_chk_ow_w, app->perm_can_edit_owner);

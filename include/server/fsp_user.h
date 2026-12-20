@@ -16,7 +16,7 @@
 
 #include "common/FSPProtocol.h"
 
-#define FSP_ADMIN_USER_ID 1
+#define FSP_SYSTEM_OWNER_ID 0u
 #define FSP_MAX_FAILED_LOGINS 5
 #define FSP_LOCKOUT_SECONDS 300
 
@@ -41,8 +41,7 @@ int fsp_user_db_init(const char *db_path);
 void fsp_user_db_destroy(void);
 
 /**
- * Đăng ký tài khoản mới:
- * User đầu tiên có id = 1 (Admin).
+ * Đăng ký tài khoản mới (mọi tài khoản đều bình đẳng, user_id >= 1, mặc định group_id = user_id).
  * @return 201 CREATED, 400 BAD_REQUEST, 409 CONFLICT, 500 INTERNAL_ERROR
  */
 int fsp_user_register(const char *username, const char *password, const char *full_name,
@@ -64,8 +63,8 @@ int fsp_user_find_by_id(uint32_t id, fsp_user_t *out_user);
 /** Tìm người dùng theo username */
 int fsp_user_find_by_name(const char *username, fsp_user_t *out_user);
 
-/** Đổi group_id của user (chỉ Admin actor_id == 1 mới có quyền) */
-int fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id);
+/** Đổi group_id của user (hàm nội bộ phía server, không phơi qua giao thức mạng) */
+int fsp_user_set_group(uint32_t user_id, uint32_t group_id);
 
 /** Đếm số tài khoản hiện thuộc cùng group_id (trả 0 nếu group_id == 0 hoặc không có ai) */
 size_t fsp_user_group_member_count(uint32_t group_id);

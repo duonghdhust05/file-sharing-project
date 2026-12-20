@@ -55,8 +55,7 @@ Nhóm chọn **FileZilla** (client + server, mã nguồn mở, https://filezilla
 | Tác nhân | Mô tả | Quyền chính |
 |:---|:---|:---|
 | **Khách (Guest)** | Người mở client nhưng chưa đăng nhập | Chỉ đăng ký, đăng nhập |
-| **Người dùng (User)** | Đã đăng nhập. Đóng 2 vai tùy tài nguyên: **Chủ sở hữu** (file mình tạo/tải lên) hoặc **Người nhận** (file người khác chia sẻ) | Quản lý file của mình; truy cập file được chia sẻ theo quyền |
-| **Quản trị viên (Admin)** | Tài khoản đăng ký **đầu tiên** trên server (mã user = 1) | Truy cập mọi file (bỏ qua kiểm tra quyền); đổi nhóm user, đổi chủ sở hữu (COULD) |
+| **Người dùng (User)** | Đã đăng nhập (mọi tài khoản bình đẳng, không có vai trò Admin đặc quyền). Đóng 2 vai tùy tài nguyên: **Chủ sở hữu** (file mình tạo/tải lên) hoặc **Người nhận** (file người khác chia sẻ) | Quản lý file của mình; truy cập file/nhóm được chia sẻ theo quyền |
 
 > Ngoài ra có **CLI client** dùng cho kiểm thử tự động, kiểm thử tích hợp và demo dự phòng qua terminal — không phải tác nhân nghiệp vụ.
 
@@ -70,7 +69,6 @@ Nhóm chọn **FileZilla** (client + server, mã nguồn mở, https://filezilla
 flowchart LR
     Guest(["Khách"])
     User(["Người dùng"])
-    Admin(["Quản trị viên"])
 
     subgraph SYS["Hệ thống chia sẻ file"]
         UC01["UC01 Đăng ký"]
@@ -92,7 +90,6 @@ flowchart LR
     Guest --> UC02
     User --> UC03 & UC04 & UC05 & UC06 & UC07
     User --> UC08 & UC09 & UC10 & UC11 & UC12 & UC13
-    Admin -.->|"kế thừa User, bỏ qua kiểm tra quyền"| User
     UC12 -.->|"include"| UC09
 ```
 
@@ -233,24 +230,23 @@ sequenceDiagram
 ### FR-6 Phân quyền kiểu Linux (R6)
 
 **Mô hình dữ liệu:** mỗi file/thư mục có:
-* `owner` — người tạo/tải lên.
-* `group` — nhóm của chủ sở hữu. Mặc định mỗi user có **nhóm riêng** (mã nhóm = mã user); Admin có thể chuyển user vào nhóm chung.
+* `owner` — người tạo/tải lên (các thư mục khung hệ thống `/`, `/home`, `/groups`, `/groups/group_<gid>` mang `owner_id = 0` — `system`).
+* `group` — nhóm của chủ sở hữu. Mặc định mỗi user có **nhóm riêng** (mã nhóm = mã user); cấu hình nhóm chung trên server (`users.json` / hàm nội bộ `fsp_user_set_group`) tự kích hoạt không gian làm việc nhóm `/groups/group_<gid>`.
 * `perm` — 9 bit chia 3 bộ **Chủ / Nhóm / Người khác**, mỗi bộ 3 bit: `r` (4: xem, tải về), `w` (2: tải lên, tạo, xóa, đổi tên), `s` (1: đổi quyền/chia sẻ). Bit `s` thay cho bit `x` của Linux vì hệ thống không có khái niệm "thực thi". Ví dụ `0640` = `rw- r-- ---`.
 * `level` — mức chia sẻ: `PRIVATE`, `SHARED`, `PUBLIC`.
 * `share_list` — danh sách người được chia sẻ kèm quyền (`r`/`w`/`s`). Giao diện nhập theo **username**, server lưu theo mã user.
 
-**Thuật toán kiểm tra quyền `can_access(user, path, action)`:**
+**Thuật toán kiểm tra quyền `can_access(user, path, action)` (7 bước 0–6):**
 
 | Bước | Điều kiện | Kết quả |
 |:-:|:---|:---|
-| 0 | Đường dẫn chưa có bản ghi quyền, hoặc user không tồn tại | **Từ chối** |
-| 1 | Người dùng là Admin | Cho phép |
-| 2 | Người dùng là chủ sở hữu | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
-| 3 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm/Người khác) |
-| 4 | Cùng nhóm với chủ sở hữu **và** bit tương ứng của bộ **Nhóm** bật | Cho phép |
-| 5 | `level = PUBLIC` **và** `action = READ` | Cho phép |
-| 6 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | Cho phép |
-| 7 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
+| 0 | Đường dẫn chưa có bản ghi quyền, `user_id == 0` (`system`), hoặc user không tồn tại | **Từ chối** |
+| 1 | Người dùng là chủ sở hữu (`owner`) | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
+| 2 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm/Người khác) |
+| 3 | Cùng nhóm với chủ sở hữu (`group_id != 0`) **và** bit tương ứng của bộ **Nhóm** bật | Cho phép |
+| 4 | `level = PUBLIC` **và** `action = READ` | Cho phép |
+| 5 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | Cho phép |
+| 6 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
 
 > Bộ bit **Người khác** không được dùng để cấp quyền: người ngoài nhóm chỉ được truy cập qua mức `PUBLIC` (chỉ đọc) hoặc qua `share_list`.
 
@@ -261,8 +257,8 @@ sequenceDiagram
 | FR-6.3 | `PERM_GET` xem quyền (cần `READ` hoặc `SHARE`); `PERM_SET` đổi `perm`, `level`, thêm/xóa người trong `share_list` (cần quyền `SHARE`, chuẩn hóa đường dẫn ảo theo `cwd`). Mỗi yêu cầu được áp dụng trọn vẹn (nguyên tử) hoặc không áp dụng. Tối đa 32 người mỗi đường dẫn, vượt quá → `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). | MUST |
 | FR-6.4 | `PERM_SET` trên thư mục có tùy chọn **"áp dụng cho toàn bộ bên trong"** (đệ quy) để chia sẻ cả thư mục trong một thao tác; chỉ áp dụng cho mục con mà người gọi có quyền `SHARE` (không leo thang quyền sang tệp của người dùng khác). | MUST |
 | FR-6.5 | Dữ liệu quyền lưu bền vững (`permissions.json`), còn nguyên sau khi khởi động lại server. | MUST |
-| FR-6.6 | Đổi chủ sở hữu (`chown`) và đổi nhóm của user — chỉ Admin. | COULD *(M2 đã có)* |
-| FR-6.7 | Mục mới tạo trong thư mục đã chia sẻ tự thừa hưởng `level` và `share_list` của thư mục cha. | COULD |
+| FR-6.6 | Đổi chủ sở hữu (`chown`) và đổi nhóm của user (hàm nội bộ phía server, không phơi qua giao thức client). | COULD *(M2 nội bộ)* |
+| FR-6.7 | Mục mới tạo trong thư mục đã chia sẻ (`SHARED`/`PUBLIC`, trừ container hệ thống) tự thừa hưởng `group_id`, `level`, bit nhóm và `share_list` của thư mục cha. | COULD *(Đã cài)* |
 
 > **Đơn giản hóa có chủ đích (khác Linux thật):** chỉ kiểm tra quyền trên chính file/thư mục được truy cập, không kiểm tra dây chuyền các thư mục cha.
 
@@ -299,7 +295,7 @@ Dự án chốt bộ **28 NFR chính thức** (chi tiết phân tích & phân b�
 | `NFR-D1` | Tin cậy | Client ngắt đột ngột / gửi rác không làm sập server; cleanup hook hủy phiên & xóa `.part` trong < 1s | Tắt client giữa chừng, server vẫn phục vụ client khác | `UC03`, `UC08`–`UC11` |
 | `NFR-D2` | Tin cậy | Bỏ qua `SIGPIPE` (`SIG_IGN`) và bật `SO_REUSEADDR` để restart nhanh trên cổng `8088` | Tắt/bật lại server liên tiếp trên `:8088` | `UC01`–`UC03`, `UC08`, `UC09` |
 | `NFR-E1` | Bảo mật | Cô lập sandbox 100% trong `./storage/server_root`, chặn `../` và symlink qua `realpath()` (`403`) | Probe 5 (`../../../../etc/passwd`, `cd ../../..`) | `UC04`–`UC13` |
-| `NFR-E2` | Bảo mật | Fail-Closed: thiếu/sai token → `401`; 8 bước `can_access` (0–7) → `403`; tìm kiếm & tải thư mục Zero-Leak | Probe 2 + Probe 3 + test search/download thư mục | `UC02`–`UC13` |
+| `NFR-E2` | Bảo mật | Fail-Closed: thiếu/sai token → `401`; 7 bước `can_access` (0–6) → `403`; Strict Owner Authority; tìm kiếm & tải thư mục Zero-Leak | Probe 2 + Probe 3 + test search/download thư mục | `UC02`–`UC13` |
 | `NFR-E3` | Bảo mật | Mật khẩu lưu dạng `SHA-256` + 16 byte salt ngẫu nhiên, so sánh constant-time | Kiểm tra `users.json` chỉ lưu `salt_hex` & `password_hash` | `UC01`, `UC02` |
 | `NFR-F1` | Giao diện | Luồng GTK 3 tách biệt luồng mạng (`pthread` + `g_idle_add()`); Local pane mượt khi tải 500 MB | Thao tác ngăn Local khi đang tải 500 MB | `UC04`–`UC13` |
 | `NFR-F2` | Giao diện | Lỗi (`400`, `401`, `403`, `404`, `409`, `413`) hiển thị thông điệp đồng nhất 100% tiếng Anh (mặc định) hoặc tiếng Việt (chuyển đổi trực tiếp qua `fsp_i18n`), không trộn lẫn ngôn ngữ và không chỉ mã số | Kiểm tra luồng lỗi EN/VI trên `test_gui_login`, `test_gui_main`, `test_client_cli` và GUI | `UC01`–`UC13` |
@@ -487,7 +483,7 @@ storage/.fsp_server.lock    ← khóa độc quyền POSIX fcntl(F_SETLK) chốn
 | R3 | UC08–09 | FR-3 | `NFR-A1–A5, B1–B2, C1–C3, D1–D3, E1–E2, F1–F4, G1–G3, H1–H2` | M3 + M1 | Lật 1 bit chunk → sai CRC32, xóa `.part` (Probe 4); file 500 MB khớp `sha256sum` & RAM O(1) |
 | R4 | UC10–11 | FR-4 | `NFR-A1–A5, B1–B2, C1–C2, D1, E1–E2, F1–F4, G1–G3, H1–H2` | M3 | Thư mục 3 cấp, 20 file → `diff -r` khớp; lọc `READ` + báo `skipped` |
 | R5 | UC12 | FR-5 | `NFR-A4, B2–B3, C2, E1–E2, E4, F1–F4, G1–G3, H1–H2` | M3 + M2 | File `PRIVATE` người khác không xuất hiện (`[]`), giới hạn ≤ 100 kết quả |
-| R6 | UC13 | FR-6 | `NFR-A4/A5, B3, C2–C3, E1–E2, F1–F4, G1–G3, H1–H2` | M2 | Đủ 8 bước `0–7` của `can_access`; `PRIVATE` + `0666` vẫn `403` (Probe 3) |
+| R6 | UC13 | FR-6 | `NFR-A4/A5, B3, C2–C3, E1–E2, F1–F4, G1–G3, H1–H2` | M2 | Đủ 7 bước `0–6` của `can_access`; `PRIVATE` + `0666` vẫn `403` (Probe 3) |
 | R7 | Tất cả | FR-7 | `NFR-F1–F4, G2–G3, H1–H2` | M4 | GUI không treo khi truyền 500 MB; thông báo lỗi rõ nghĩa |
 | (Nền tảng) | — | — | `NFR-A4, B2, C1–C3, D1–D3, G1–G3, H1` | M1 | 2 frame dính tách đúng (Probe 1); ≥ 5 client đồng thời; ASan/UBSan sạch (Probe 6) |
 

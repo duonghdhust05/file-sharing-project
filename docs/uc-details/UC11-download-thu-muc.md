@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FOLDER_DOWNLOAD_REQ` .`FSP_EV_FOLDER_DOWNLOAD_REQ`) + chuỗi `UC09` |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_transfer.c` .`manifest_build`, `manifest_apply`), `fsp_perm.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Cho phép người dùng tải trọn bộ thư mục từ server về máy cục bộ, đồng thời **lọc theo quyền `READ`** trên từng mục con để không rò rỉ file `PRIVATE` bên trong một thư mục được chia sẻ .FR-4.3).
@@ -41,7 +41,7 @@ flowchart LR
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FOLDER_DOWNLOAD_REQ` | Thư mục nguồn & mục con | `User`, `Admin` | `READ` trên thư mục gốc; lọc `READ` trên từng mục con | Cấm đưa mục không có quyền `READ` vào manifest |
+| `FOLDER_DOWNLOAD_REQ` | Thư mục nguồn & mục con | `User` | `READ` trên thư mục gốc; lọc `READ` trên từng mục con | Cấm đưa mục không có quyền `READ` vào manifest |
 
 ---
 

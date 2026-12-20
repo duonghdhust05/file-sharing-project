@@ -388,7 +388,7 @@ void fsp_server_release_storage_lock(int lock_fd);
 ### 5.1 Người dùng
 * `users.json` (JSON-lines): `id`, `username`, `salt` (32 hex), `password_hash` (64 hex), `full_name`, `group_id`, `created_at`; ghi nguyên tử qua `.tmp` → `fsync` → `rename` dưới khóa `g_user_lock`.
 * Đăng ký: kiểm tra `username` `[A-Za-z0-9_]{3,32}`, `password` **6–128 byte** (không phải số ký tự UTF-8), `full_name` tùy chọn tối đa 100 byte. Trùng `username` xét **không phân biệt hoa/thường ASCII** → `409` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)); khi đăng nhập vẫn phân biệt hoa/thường.
-* Sinh salt 16 byte từ `/dev/urandom` → `hash = SHA256(salt_hex ‖ password)` → user đầu tiên có `id = 1` (Admin) → `group_id = id` (nhóm riêng).
+* Sinh salt 16 byte từ `/dev/urandom` → `hash = SHA256(salt_hex ‖ password)` → mọi tài khoản bình đẳng (`id >= 1`, không có vai trò Admin đặc quyền) → `group_id = id` (nhóm riêng); các thư mục khung hệ thống (`/`, `/home`, `/groups`, `/groups/group_<gid>`) mang `owner_id = 0` (`FSP_SYSTEM_OWNER_ID`).
 * Sau khi lưu user, handler gọi `fsp_vfs_prepare_home()` (M3 tạo `/home/<username>` và gọi `fsp_perm_register`). Nếu `fsp_vfs_prepare_home()` lỗi thì gọi `fsp_user_remove()` để gỡ bản ghi user; thư mục đã kịp tạo trên đĩa có thể còn lại.
 * Đăng nhập: so sánh hash thời gian hằng (`fsp_constant_time_memcmp`); sai 5 lần liên tiếp khóa 5 phút (`FSP_LOCKOUT_SECONDS = 300`), đo bằng `CLOCK_MONOTONIC`. Bảng `g_failures` tối đa 1000 mục, mục hết hạn tự bị dọn.
 
@@ -398,7 +398,8 @@ int  fsp_user_verify_login(const char *username, const char *password, fsp_user_
 bool fsp_user_is_locked_out(const char *username);
 int  fsp_user_find_by_id(uint32_t id, fsp_user_t *out_user);
 int  fsp_user_find_by_name(const char *username, fsp_user_t *out_user);
-int  fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id); /* Admin, COULD */
+int  fsp_user_set_group(uint32_t user_id, uint32_t group_id); /* Hàm nội bộ phía server, COULD */
+size_t fsp_user_group_member_count(uint32_t group_id);
 int  fsp_user_remove(uint32_t user_id);
 ```
 
@@ -422,19 +423,19 @@ int fsp_session_destroy(const char *token);
 * **Chú ý hai bảng mã khác nhau:**
   * `perm_bits` theo kiểu Linux: r = 4, w = 2, s = 1 (ví dụ `OWNER_READ = 0400`).
   * `mask` trong ACL và tham số `access` dùng `fsp_access_t`: `FSP_ACCESS_READ = 1`, `FSP_ACCESS_WRITE = 2`, `FSP_ACCESS_SHARE = 4`.
-* Thuật toán `fsp_can_access(user_id, path, access)` — đúng bảng bước 0–7 trong SRS FR-6 *(trong mã, việc user tồn tại được kiểm tra sau bước 1, 2 và 3; kết quả qua mạng không đổi vì handler đã trả `401` trước đó)*:
+* Thuật toán `fsp_can_access(user_id, path, access)` — đúng bảng 7 bước 0–6 trong SRS FR-6 (không có vai trò Admin bỏ qua quyền):
 ```
-0. không có bản ghi cho path, hoặc user không tồn tại    → DENY
-1. user_id == 1 (Admin)                                  → ALLOW
-2. user_id == owner: READ/SHARE → ALLOW; WRITE → bit OWNER_WRITE
-3. level == PRIVATE                                      → DENY
-4. user.group == meta.group và bit GROUP_<access> bật    → ALLOW
-5. level == PUBLIC và access == READ                     → ALLOW
-6. level == SHARED và acl[user_id] chứa access           → ALLOW
-7.                                                       → DENY
+0. không có bản ghi cho path, user_id == 0 (system), hoặc user không tồn tại → DENY
+1. user_id == owner: READ/SHARE → ALLOW; WRITE → bit OWNER_WRITE
+2. level == PRIVATE                                      → DENY
+3. meta.group != 0 && user.group == meta.group && bit GROUP_<access> bật → ALLOW
+4. level == PUBLIC và access == READ                     → ALLOW
+5. level == SHARED và acl[user_id] chứa access           → ALLOW
+6.                                                       → DENY
 ```
+* **Strict Owner Authority:** Chỉ chủ sở hữu (`owner_id == actor_id`) mới được đổi `perm_bits` và `sharing_level`; người không phải chủ sở hữu nhưng có `SHARE` chỉ được quản lý `share_list` (`grant`/`revoke`). `PERM_SET` chặn tự `grant` chính chủ sở hữu (`400`).
 * `PERM_SET` gọi `fsp_perm_update()`: một lần khóa `g_perm_lock`, một lần ghi đĩa, lỗi thì khôi phục toàn bộ trạng thái trong RAM. Thứ tự khóa: `g_perm_lock` → `g_user_lock`.
-* Đệ quy (`recursive=true`, FR-6.4): áp dụng thay đổi cho `path` và các bản ghi hậu duệ (`path + "/"`, `/a-b` **không** phải con của `/a`) mà người gọi có quyền `SHARE` (bỏ qua mục con không có quyền `SHARE`); danh sách chia sẻ (`acl`) của gốc thay thế danh sách của mục con.
+* Đệ quy (`recursive=true`, FR-6.4): áp dụng thay đổi cho `path` và các bản ghi hậu duệ (`path + "/"`, `/a-b` **không** phải con của `/a`) mà người gọi có quyền tương ứng (`is_owner` cho `perm_bits`/`level`, `SHARE` cho `grant`/`revoke`, giữ nguyên ACL riêng của con khi không `grant`/`revoke`).
 * `PERM_SET` nhận `grant_user` / `revoke_user` là **username**; server đổi sang `user_id` bằng `fsp_user_find_by_name` (không tồn tại → `404`). Trần `FSP_MAX_ACL_ENTRIES = 32` người mỗi đường dẫn: người thứ 33 → `413`; cập nhật người đã có vẫn trả `200`.
 
 ```c
@@ -445,7 +446,7 @@ bool fsp_can_access(uint32_t user_id, const char *path, fsp_access_t access);
 int  fsp_perm_get_meta(const char *path, fsp_path_meta_t *out_meta);
 int  fsp_perm_update(uint32_t actor_id, const char *path, const fsp_perm_update_req_t *req);
 int  fsp_perm_chmod(uint32_t actor_id, const char *path, uint16_t perm_bits);
-int  fsp_perm_chown(uint32_t actor_id, const char *path, uint32_t new_owner_id, uint32_t new_group_id);
+int  fsp_perm_chown(const char *path, uint32_t new_owner_id, uint32_t new_group_id);
 int  fsp_perm_set_level(uint32_t actor_id, const char *path, fsp_sharing_level_t level);
 int  fsp_perm_grant(uint32_t actor_id, const char *path, uint32_t target_user, uint8_t mask);
 int  fsp_perm_revoke(uint32_t actor_id, const char *path, uint32_t target_user);
@@ -575,7 +576,7 @@ void          client_net_event_free(client_net_event_t *ev);
 
 | Mức kiểm thử | Nội dung thực tế trên `HEAD` | Công cụ / Mục tiêu CTest |
 | :--- | :--- | :--- |
-| **Unit & Contract** | Hợp đồng 42B/88B, đóng/mở frame, JSON phẳng + `\u0000`, SHA-256, `can_access` 0–7, `fsp_perm_update`, `vfs_resolve`, parser TSV, Sans-IO GUI logic & `fsp_i18n` | `FSP_Protocol_Contract`, `FSP_Probe1_Packet`, `FSP_Json`, `FSP_Probe5_VFS`, `FSP_M4_GUI_Main` |
+| **Unit & Contract** | Hợp đồng 42B/88B, đóng/mở frame, JSON phẳng + `\u0000`, SHA-256, `can_access` 0–6, `fsp_perm_update`, `vfs_resolve`, parser TSV, Sans-IO GUI logic & `fsp_i18n` | `FSP_Protocol_Contract`, `FSP_Probe1_Packet`, `FSP_Json`, `FSP_Probe5_VFS`, `FSP_M4_GUI_Main` |
 | **Tích hợp Loopback** | Server thật trên cổng động (`port = 0`) + socket TCP thật, fault-injection `client_net` Mode 2/failover, `fork()` kiểm thử khóa `storage/.fsp_server.lock` | `FSP_M2_Auth_Permissions`, `FSP_Network_Core_Integration`, `FSP_M3_VFS_Commands`, `FSP_Probe4_Transfer`, `FSP_M3_Folder_Transfer`, `FSP_M3_Search`, `FSP_M4_Client_API`, `FSP_M4_Client_CLI`, `FSP_M4_Client_Net`, `FSP_M4_GUI_Login` |
 | **Đồng thời & File lớn** | ≥ 5 client tranh chấp đa luồng (`pthread_barrier_t`, `SIGPIPE` ignore) & truyền 500 MB giữ bộ nhớ O(1) | `FSP_M4_Concurrency_Probe6`, `FSP_M3_Transfer_Large` *(17/17 CTest trong `CMakeLists.txt`)* |
 | **Bộ nhớ, Race & Governance** | ASan + UBSan (`NFR-G1`), TSan (`NFR-C3`, bọc `setarch x86_64 -R` trên WSL2), `clang-format 18.1.3 --dry-run --Werror`, kiểm tra tài liệu & `@covers` | `.github/workflows/ci.yml` + `scripts/check_docs_governance.py` + `CHECK_NO_FD_LEAK` / `CHECK_NO_PART_FILES` |
@@ -586,7 +587,7 @@ void          client_net_event_free(client_net_event_t *ev);
 |:-:|:---|:---|
 | 1 | `FSP_Probe1_Packet` (`tests/test_packet.c`) & `FSP_Network_Core_Integration` | 2 frame dính trong 1 buffer tách đúng; 1 frame gửi từng mảnh ghép đúng (`NFR-A4`). |
 | 2 | `FSP_M2_Auth_Permissions` (`tests/test_auth_permissions.c`) | Không token, token giả, token hết TTL/đã logout, token đánh tráo giữa 2 socket (`ctx->token`) → `401`; vượt trần 8 phiên PA1 → `409` (`NFR-E2`). |
-| 3 | `FSP_M2_Auth_Permissions` & `FSP_M4_Client_API` | Đủ 8 bước `0–7` của `fsp_can_access()`; `PRIVATE` + `0666` vẫn `403`; đệ quy `SHARE` không chạm `/a-b` và không leo thang tệp của user khác; ACL thứ 33 trả `413`. |
+| 3 | `FSP_M2_Auth_Permissions` & `FSP_M4_Client_API` | Đủ 7 bước `0–6` của `fsp_can_access()`; `PRIVATE` + `0666` vẫn `403`; Strict Owner Authority; đệ quy `SHARE` không chạm `/a-b` và không leo thang tệp của user khác; ACL thứ 33 trả `413`. |
 | 4 | `FSP_Probe4_Transfer` (`tests/test_transfer.c`) & `FSP_M4_Client_API` | Lật 1 bit trong chunk 64 KB → bắt sai CRC32, hủy phiên truyền, `CHECK_NO_PART_FILES` xác nhận sạch `.part` (`NFR-A2`, `NFR-A3`). |
 | 5 | `FSP_Probe5_VFS` (`tests/test_vfs.c`), `FSP_M3_VFS_Commands`, `FSP_M2_Auth_Permissions` | `../../../../etc/passwd`, `cd ../../..`, symlink thoát `./storage/server_root`, traversal trong `PERM_*` & manifest `rel_path` → `403` (`NFR-E1`). |
 | 6 | `FSP_M4_Concurrency_Probe6` (`tests/test_concurrency.c`), `FSP_M3_Transfer_Large` + toàn bộ 17 suite dưới ASan+UBSan & TSan | ≥ 5 client đồng thời tranh chấp đăng ký/upload/`rm`/`mv`/quyền, 0 leak, 0 UB, 0 data race, 500 MB O(1) RSS (`NFR-C1`, `NFR-C3`, `NFR-G1`). |
@@ -599,7 +600,7 @@ Toàn bộ các vấn đề mở từ giai đoạn thiết kế đầu (v2.1) đ
 
 | # | Vấn đề mở ban đầu | Quyết định đã chốt & Hiện thực trên `HEAD` | Tài liệu căn cứ |
 |:-:|:---|:---|:---|
-| 1 | `FSP_DEFAULT_DIR_PERM = 0755` trong `FSPProtocol.h` bật bit `s` cho Nhóm | **Giữ nguyên `0755` để bảo toàn hợp đồng `FSPProtocol.h` bất biến**; an toàn thực tế được bảo vệ bởi 2 lớp: thư mục mới luôn có mức `PRIVATE` (Bước 3 bỏ qua mọi bit Nhóm) và mỗi user mặc định thuộc nhóm riêng `group_id = user_id` (chỉ Admin mới ghép nhóm chung). | `FSPProtocol.h`, `fsp_user.c`, `fsp_perm.c` |
+| 1 | `FSP_DEFAULT_DIR_PERM = 0755` trong `FSPProtocol.h` bật bit `s` cho Nhóm | **Giữ nguyên `0755` để bảo toàn hợp đồng `FSPProtocol.h` bất biến**; an toàn thực tế được bảo vệ bởi 3 lớp: thư mục mới mặc định `PRIVATE` (Bước 2 bỏ qua mọi bit Nhóm), mỗi user mặc định có nhóm riêng `group_id = user_id`, và Strict Owner Authority chỉ cho chính chủ đổi `perm_bits`/`level`. | `FSPProtocol.h`, `fsp_user.c`, `fsp_perm.c` |
 | 2 | Định dạng danh sách "JSON dòng đầu + TSV các dòng sau" (§3.3) | **Đã chốt và thống nhất 100%** cho `DIR_LIST`, `SEARCH_QUERY`, `FOLDER_UPLOAD_REQ`/`FOLDER_DOWNLOAD_REQ` Manifest và `PERM_GET` (`share_list`: `username\tmask`), kèm cột `owner` dạng `username` trên cả `DIR_LIST` lẫn `SEARCH_QUERY`. | `fsp_vfs.c`, `fsp_search.c`, `fsp_auth_handler.c`, `fsp_client_api.c` |
 | 3 | Dư thừa C++ / hằng `THREAD_POOL_SIZE` cũ trong `Config.h` | **Đã chuyển đổi hoàn toàn sang C11 thuần** (`CMAKE_C_STANDARD 11`, `CMAKE_C_EXTENSIONS OFF`), CRC32 nằm tại `src/common/fsp_crc32.c`, server dùng `1 thread / client` giới hạn `FSP_MAX_CLIENTS = 64`. | `CMakeLists.txt`, `include/common/Config.h`, `fsp_server.c` |
 | 4 | Một kết nối TCP tuần tự (§2.3) & độ chịu lỗi khi rớt mạng | **Giữ 1 kết nối TCP / client** và bổ sung `NFR-D4` (Heartbeat `PING`/`PONG` 10s, Auto-Reconnect Mode 2, Active-Standby `--backup` failover, `RTO ≤ 5s`, `RPO = 0`). | [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) |

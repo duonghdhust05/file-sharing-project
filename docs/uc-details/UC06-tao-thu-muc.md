@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `DIR_MKDIR` .`FSP_EV_DIR_MKDIR`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_mkdir`, `vfs_resolve`), `fsp_perm.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Cho phép người dùng tổ chức cây thư mục lưu trữ trên server và gắn ngay bản ghi phân quyền mặc định cho thư mục mới tạo.
@@ -35,7 +35,7 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `DIR_MKDIR` | Thư mục mới trong thư mục cha | `User`, `Admin` | `can_access.user, parent_path, FSP_ACCESS_WRITE)` | Cấm tạo ngoài sandbox; cấm ghi đè thư mục đã tồn tại .`409`) |
+| `DIR_MKDIR` | Thư mục mới trong thư mục cha | `User` | `can_access.user, parent_path, FSP_ACCESS_WRITE)` | Cấm tạo ngoài sandbox; cấm ghi đè thư mục đã tồn tại .`409`) |
 
 ---
 

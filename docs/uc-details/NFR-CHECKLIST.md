@@ -66,7 +66,7 @@
 | Chốt | Mã | Mức | Chỉ tiêu NFR chính thức | Cách đo / Kiểm chứng thực tế | Tích hợp vào UC |
 |:---:|:-:|:---:|:---|:---|:---|
 | [x] | **NFR-E1** | 🟢 MUST | **Cô lập Sandbox 100% (Chống Path Traversal):** Mọi đường dẫn chỉ giới hạn trong `./storage/server_root`, chặn `../`, symlink và kiểm tra `realpath()` trả `403`. | Probe 5: gửi `../../../../etc/passwd`, `cd ../../..` → trả `403` / kẹt ở `/`. | `UC04`–`UC13` |
-| [x] | **NFR-E2** | 🟢 MUST | **Kiểm soát truy cập Fail-Closed & Zero-Leak:** Thiếu/sai token trả `401`; sai quyền theo 8 bước `can_access` (0–7) trả `403`; tìm kiếm & tải thư mục không lộ tên/nội dung file `PRIVATE`. | Probe 2 + Probe 3 + test `SEARCH_QUERY` / `FOLDER_DOWNLOAD_REQ`. | `UC02`–`UC13` |
+| [x] | **NFR-E2** | 🟢 MUST | **Kiểm soát truy cập Fail-Closed & Zero-Leak:** Thiếu/sai token trả `401`; sai quyền theo 7 bước `can_access` (0–6) trả `403`; Strict Owner Authority; tìm kiếm & tải thư mục không lộ tên/nội dung file `PRIVATE`. | Probe 2 + Probe 3 + test `SEARCH_QUERY` / `FOLDER_DOWNLOAD_REQ`. | `UC02`–`UC13` |
 | [x] | **NFR-E3** | 🟢 MUST | **Lưu mật khẩu an toàn:** Không lưu plaintext; dùng SHA-256 + 16 byte salt ngẫu nhiên (`/dev/urandom`), so sánh constant-time. | Kiểm tra `users.json` chỉ lưu `salt_hex` và `password_hash`. | `UC01`, `UC02` |
 | [x] | **NFR-E4** | 🟡 SHOULD | **Chống Brute-Force, Hết hạn phiên & Lọc JSON an toàn:** Khóa 5 phút sau 5 lần sai mật khẩu; token TTL 30 phút; từ chối `\u0000`/control char trong JSON. | Chạy `test_auth_permissions` và `test_json`. | `UC01`, `UC02`, `UC12` |
 | [ ] | **NFR-E5** | 🔴 LOẠI | *(Loại bỏ)* Mã hóa đường truyền TLS/SSL hoặc mã hóa file AES trên đĩa. | SRS §5 ghi rõ giới hạn không TLS trên LAN. | — |
@@ -122,7 +122,7 @@
 | **UC10** | `A1–A4, B1, B2, C1, C2, D1, E1, E2, F1, F2, G1–G3, H1` | `A5, F4, H2` | Manifest 2 pha, bỏ symlink, chặn `..` trong `rel_path`, đủ perm cho mọi mục con |
 | **UC11** | `A1–A4, B1, B2, C1, C2, D1, E1, E2, F1, F2, G1–G3, H1` | `F4, H2` | Lọc từng mục con theo `can_access(READ)`, Zero-Leak file `PRIVATE`, báo `skipped` |
 | **UC12** | `A4, B2, C2, E1, E2, F1, F2, F3, G1–G3, H1` *(+ kế thừa UC09)* | `B3, D4, E4, F4, H2` | Zero-Leak tìm kiếm, giới hạn 100 kết quả, phản hồi ≤ 1s LAN, chạy nền không treo UI, read-only retry sau reconnect |
-| **UC13** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, C3, D4, F4, H2` | Đủ 8 bước `0–7`, `PRIVATE`+`0666` vẫn `403`, đệ quy an toàn, lưu bền vững `.tmp` (`RPO = 0` sau failover) |
+| **UC13** | `A4, C2, E1, E2, F1, F2, F3, G1–G3, H1` | `A5, B3, C3, D4, F4, H2` | Đủ 7 bước `0–6`, `PRIVATE`+`0666` vẫn `403`, Strict Owner Authority, đệ quy an toàn, lưu bền vững `.tmp` (`RPO = 0` sau failover) |
 
 ---
 
@@ -133,7 +133,7 @@ Bảng dưới đây ánh xạ các khái niệm kỹ thuật hệ thống phổ
 | Trụ cột khái niệm | Diễn giải cốt lõi | Hiện thực thực tế trong FSP C11 | Mã FR / NFR & Tiêu chuẩn (`A–F`) |
 | :--- | :--- | :--- | :--- |
 | **Authentication & Session** | Xác thực danh tính & vòng đời phiên | `AUTH_REGISTER`/`LOGIN`/`LOGOUT`, Salted SHA-256, token UUID v4 trong RAM (`fsp_user.c`, `fsp_session.c`) | `FR-1` · `NFR-E2/E3/E4` · `[A3, E2, E3]` |
-| **Authorization (RBAC vs DAC vs ACL)** | Ai được làm gì trên tài nguyên nào | **Mô hình Lai (Hybrid):** Minimal RBAC (`Guest`/`User`/`Admin id=1`) + Linux DAC 9-bit (`r/w/s`) + Sharing Level (`PRIVATE`/`SHARED`/`PUBLIC`) + Per-User ACL (`share_list`) qua 8 bước `fsp_can_access` | `FR-6` · `NFR-E2` · `[A3, E2]` |
+| **Authorization (RBAC vs DAC vs ACL)** | Ai được làm gì trên tài nguyên nào | **Mô hình Lai (Hybrid):** 2 tác nhân (`Guest`/`User`) + Linux DAC 9-bit (`r/w/s`, Strict Owner Authority) + Sharing Level (`PRIVATE`/`SHARED`/`PUBLIC`) + Per-User ACL (`share_list`) qua 7 bước `fsp_can_access` (0–6) | `FR-6` · `NFR-E2` · `[A3, E2]` |
 | **Concurrency** | Tránh data race, deadlock, non-reentrant, treo UI | `1 thread/client`, khóa `pthread_mutex_t` theo thứ tự cứng **`fsp_vfs_lock -> g_perm_lock -> g_user_lock`** (cấm giữ khóa khi chờ socket I/O), cấm hàm non-reentrant (`strtok`), GTK đẩy qua `g_idle_add()` | `NFR-C1..C3`, `NFR-F1` · `[C3]` |
 | **Database / Persistence Reliability & Perf** | Atomicity, Durability (`fsync`), Consistency/Rollback, tránh cắt cụt & ghi thừa | 3 tầng lưu trữ: `storage/users.json` & `storage/permissions.json` (JSON-lines `.tmp + rename`), RAM session table, POSIX VFS `./storage/server_root` (`.part + linkat`, rollback Disk ↔ Metadata) | `FR-6.5` · `NFR-A3/A5`, `NFR-B3` · `[B1–B4]` |
 | **Security (Defense in Depth)** | Sandbox, TOCTOU, bounds, timing, brute-force | `realpath()` + `O_NOFOLLOW` + `*at()`, chặn `payload_len > 128 KB`, constant-time compare, lockout 5 lần/5 phút, Zero-Leak `DIR_LIST`/`SEARCH_QUERY`/`FOLDER_DOWNLOAD_REQ` *(không TLS trên LAN — SRS §5.3)* | `NFR-E1..E4`, `NFR-B2` · `[E1–E4]` |

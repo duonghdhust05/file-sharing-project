@@ -868,8 +868,7 @@ static int test_nfr_g6_chunk_boundary_fuzz(void) {
 
 /* @covers: UC08, UC09, UC13, FR-6.7, NFR-E2 */
 static int test_group_workspace_upload_inheritance(void) {
-    CHECK(fsp_user_set_group(FSP_ADMIN_USER_ID, bob_id, alice_id) == 200,
-          "move bob into alice group");
+    CHECK(fsp_user_set_group(bob_id, alice_id) == 200, "move bob into alice group");
     char gpath[FSP_PATH_MAX] = {0};
     CHECK(fsp_vfs_prepare_group_workspace(alice_id, gpath) == 200 && gpath[0] != '\0',
           "prepare group workspace for alice/bob");
@@ -901,7 +900,7 @@ static int test_group_workspace_upload_inheritance(void) {
           "logout outsider");
     close_client(&outsider);
 
-    CHECK(fsp_user_set_group(FSP_ADMIN_USER_ID, bob_id, bob_id) == 200, "restore bob group");
+    CHECK(fsp_user_set_group(bob_id, bob_id) == 200, "restore bob group");
     unlink("gw_src.bin");
     unlink("gw_dst.bin");
     return 0;

@@ -257,8 +257,12 @@ static int handle_perm_get(client_ctx_t *ctx, const fsp_frame_t *req) {
     }
 
     fsp_user_t owner_u;
-    const char *owner_name =
-        (fsp_user_find_by_id(meta.owner_id, &owner_u) == 0) ? owner_u.username : "unknown";
+    const char *owner_name = "unknown";
+    if (meta.owner_id == FSP_SYSTEM_OWNER_ID) {
+        owner_name = "system";
+    } else if (fsp_user_find_by_id(meta.owner_id, &owner_u) == 0) {
+        owner_name = owner_u.username;
+    }
     char perm_octal[8];
     snprintf(perm_octal, sizeof(perm_octal), "%04o", (unsigned int)meta.perm_bits);
 
@@ -410,7 +414,7 @@ static int handle_perm_set(client_ctx_t *ctx, const fsp_frame_t *req) {
         const char *msg = "Loi luu thong tin phan quyen";
         if (rc == (int)FSP_STATUS_FORBIDDEN) {
             msg = (upd.set_perm_bits || upd.set_level)
-                      ? "Chi chu so huu hoac Admin moi duoc doi quyen r/w/s va muc chia se"
+                      ? "Chi chu so huu moi duoc doi quyen r/w/s va muc chia se"
                       : "Tu choi truy cap (Khong co quyen SHARE)";
         } else if (rc == (int)FSP_STATUS_BAD_REQUEST) {
             msg = (upd.has_grant && upd.grant_user_id == cur_meta.owner_id)

@@ -915,7 +915,7 @@ static int run_e2e_an_binh_chi_body(e2e_w1_ctx_t *e) {
     /* Pre-seed admin (id=1) so an/binh/chi are genuine non-admin users (id >= 2) */
     uint32_t admin_id = 0;
     CHECK(fsp_user_register("admin_seed", "pass1234", NULL, &admin_id) == FSP_STATUS_CREATED &&
-              admin_id == FSP_ADMIN_USER_ID,
+              admin_id == 1u,
           "seed admin id=1");
 
     CHECK(fsp_client_connect(&e->cli_an, "127.0.0.1", port) == 0, "connect an");
@@ -2332,7 +2332,7 @@ static int test_tier3_login_group_workspace_and_cd(void) {
         fsp_user_register("an_gw", "pass1234", NULL, &a_id) != 201 ||
         fsp_user_register("binh_gw", "pass1234", NULL, &b_id) != 201 ||
         fsp_user_register("solo_gw", "pass1234", NULL, &solo_id) != 201 ||
-        fsp_user_set_group(admin_id, b_id, a_id) != 200) {
+        fsp_user_set_group(b_id, a_id) != 200) {
         rc = 1;
         goto cleanup;
     }

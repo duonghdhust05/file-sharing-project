@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FS_DELETE` .`FSP_EV_FS_DELETE`), `FS_RENAME` .`FSP_EV_FS_RENAME`) |
 | **Mức ưu tiên** | `SHOULD` |
 | **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_delete`, `vfs_rename`), `fsp_perm.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Hoàn thiện bộ lệnh quản lý file cơ bản kiểu FTP cho phép dọn dẹp file/thư mục rỗng và đổi tên tài nguyên trong cùng thư mục.
@@ -33,8 +33,8 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FS_DELETE` | File / Thư mục rỗng | `User`, `Admin` | `can_access.user, path, FSP_ACCESS_WRITE)` | Cấm xóa thư mục không rỗng; cấm xóa ngoài sandbox |
-| `FS_RENAME` | File / Thư mục | `User`, `Admin` | `can_access.user, old_path, FSP_ACCESS_WRITE)` | Chỉ đổi tên trong cùng thư mục; cấm ghi đè tên đã tồn tại .`409`) |
+| `FS_DELETE` | File / Thư mục rỗng | `User` | `can_access.user, path, FSP_ACCESS_WRITE)` | Cấm xóa thư mục không rỗng; cấm xóa ngoài sandbox |
+| `FS_RENAME` | File / Thư mục | `User` | `can_access.user, old_path, FSP_ACCESS_WRITE)` | Chỉ đổi tên trong cùng thư mục; cấm ghi đè tên đã tồn tại .`409`) |
 
 ---
 

@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `DIR_CHANGE` .`FSP_EV_DIR_CHANGE`), `DIR_PWD` .`FSP_EV_DIR_PWD`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_resolve`), `fsp_session.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Duy trì và điều hướng vị trí thư mục làm việc hiện tại .`cwd`) của phiên trên server, hỗ trợ đường dẫn tuyệt đối, tương đối và `..` giống lệnh `CWD`/`PWD` của FTP.
@@ -35,8 +35,8 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `DIR_CHANGE` | Thư mục đích | `User`, `Admin` | `can_access.user, target_path, FSP_ACCESS_READ)` | Cấm thoát khỏi `/` ảo .`./storage/server_root`) |
-| `DIR_PWD` | Phiên hiện tại | `User`, `Admin` | `token` hợp lệ | Không tiết lộ đường dẫn thật trên hệ điều hành server |
+| `DIR_CHANGE` | Thư mục đích | `User` | `can_access.user, target_path, FSP_ACCESS_READ)` | Cấm thoát khỏi `/` ảo .`./storage/server_root`) |
+| `DIR_PWD` | Phiên hiện tại | `User` | `token` hợp lệ | Không tiết lộ đường dẫn thật trên hệ điều hành server |
 
 ---
 

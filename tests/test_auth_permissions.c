@@ -78,7 +78,7 @@ static int test_users(void) {
     CHECK(fsp_user_register("admin", "adminpass", "Administrator", &admin_id) ==
               (int)FSP_STATUS_CREATED,
           "Register admin");
-    CHECK(admin_id == FSP_ADMIN_USER_ID, "Admin ID phai la 1");
+    CHECK(admin_id == 1u, "User dau tien nhan ID = 1 (binh dang nhu moi user)");
 
     /* Đăng ký Bob */
     CHECK(fsp_user_register("bob_smith", "password123", "Bob", &bob_id) == (int)FSP_STATUS_CREATED,
@@ -175,11 +175,11 @@ static int test_permissions(void) {
               (int)FSP_STATUS_CREATED,
           "Register secret.zip");
 
-    /* Bước 1: Admin toàn quyền */
-    CHECK(fsp_can_access(admin_id, "/home/alice/secret.zip", FSP_ACCESS_READ) == true,
-          "Admin allowed READ (Step 1)");
-    CHECK(fsp_can_access(admin_id, "/home/alice/secret.zip", FSP_ACCESS_WRITE) == true,
-          "Admin allowed WRITE (Step 1)");
+    /* User id=1 không còn đặc quyền Admin: bị từ chối trên file PRIVATE của Alice */
+    CHECK(fsp_can_access(admin_id, "/home/alice/secret.zip", FSP_ACCESS_READ) == false,
+          "First user (id=1) has no Admin bypass on Alice's PRIVATE file");
+    CHECK(fsp_can_access(admin_id, "/home/alice/secret.zip", FSP_ACCESS_WRITE) == false,
+          "First user (id=1) denied WRITE on Alice's PRIVATE file");
 
     /* Bước 2: Chủ sở hữu Alice có quyền READ và SHARE */
     CHECK(fsp_can_access(alice_id, "/home/alice/secret.zip", FSP_ACCESS_READ) == true,
@@ -1452,10 +1452,10 @@ static int test_perm_atomic_update_recursive_share_guard_and_acl_limit(void) {
     FAIL_IF(fsp_user_db_init(user_db) != 0, "init user db");
     FAIL_IF(fsp_perm_db_init(perm_db) != 0, "init perm db");
 
-    uint32_t admin_id = 0, an_id = 0, binh_id = 0, chi_id = 0;
-    FAIL_IF(fsp_user_register("admin_s3", "pass1234", NULL, &admin_id) != (int)FSP_STATUS_CREATED ||
-                admin_id != FSP_ADMIN_USER_ID,
-            "register admin id=1");
+    uint32_t first_id = 0, an_id = 0, binh_id = 0, chi_id = 0;
+    FAIL_IF(fsp_user_register("first_s3", "pass1234", NULL, &first_id) != (int)FSP_STATUS_CREATED ||
+                first_id != 1u,
+            "register first user id=1");
     FAIL_IF(fsp_user_register("an_s3", "pass1234", NULL, &an_id) != (int)FSP_STATUS_CREATED,
             "register an_s3");
     FAIL_IF(fsp_user_register("binh_s3", "pass1234", NULL, &binh_id) != (int)FSP_STATUS_CREATED,
@@ -1463,8 +1463,9 @@ static int test_perm_atomic_update_recursive_share_guard_and_acl_limit(void) {
     FAIL_IF(fsp_user_register("chi_s3", "pass1234", NULL, &chi_id) != (int)FSP_STATUS_CREATED,
             "register chi_s3");
 
-    FAIL_IF(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
-            "register root /");
+    FAIL_IF(fsp_perm_register("/", FSP_SYSTEM_OWNER_ID, 0755, FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_CREATED,
+            "register system root /");
     FAIL_IF(fsp_perm_register("/home/an_s3/dir", an_id, 0750, FSP_LEVEL_SHARED) !=
                 (int)FSP_STATUS_CREATED,
             "register /home/an_s3/dir");
@@ -1532,13 +1533,13 @@ static int test_perm_atomic_update_recursive_share_guard_and_acl_limit(void) {
     FAIL_IF(fsp_can_access(an_id, "/home/an_s3/dir/binh_priv.txt", FSP_ACCESS_READ),
             "an_s3 cannot escalate read access to binh_priv.txt via recursive chmod");
 
-    /* Admin đệ quy trên "/" phải khớp mọi con (không tạo tiền tố lỗi "//") */
-    FAIL_IF(
-        fsp_perm_set_recursive(admin_id, "/", 0755, FSP_LEVEL_PUBLIC, true) != (int)FSP_STATUS_OK,
-        "admin recursive on '/' -> 200");
+    /* Không user nào (kể cả id=1) được đổi quyền hệ thống gốc "/" (owner = system 0) */
+    FAIL_IF(fsp_perm_set_recursive(first_id, "/", 0755, FSP_LEVEL_PUBLIC, true) !=
+                (int)FSP_STATUS_FORBIDDEN,
+            "regular user id=1 denied recursive PERM_SET on system root '/'");
     FAIL_IF(fsp_perm_get_meta("/home/an_s3/dir/binh_priv.txt", &m_binh) != 0 ||
-                m_binh.sharing_level != FSP_LEVEL_PUBLIC,
-            "admin recursive on '/' updates descendants properly");
+                m_binh.sharing_level != FSP_LEVEL_PRIVATE,
+            "binh_priv.txt remains PRIVATE");
 
     /* 3C. Trần 32 mục ACL -> mục thứ 33 phải trả 413 Payload Too Large */
     FAIL_IF(fsp_perm_register("/home/an_s3/acl_full.txt", an_id, 0640, FSP_LEVEL_SHARED) !=
@@ -1620,30 +1621,31 @@ static int test_group_member_count_and_parent_inheritance(void) {
     FAIL_IF(fsp_user_group_member_count(0) != 0, "group 0 has 0 members");
     FAIL_IF(fsp_user_group_member_count(9999) != 0, "unknown group has 0 members");
     FAIL_IF(fsp_user_group_member_count(an_id) != 1, "solo user has 1 member");
-    FAIL_IF(fsp_user_set_group(admin_id, binh_id, an_id) != (int)FSP_STATUS_OK,
-            "move binh to an group");
+    FAIL_IF(fsp_user_set_group(binh_id, an_id) != (int)FSP_STATUS_OK, "move binh to an group");
     FAIL_IF(fsp_user_group_member_count(an_id) != 2, "shared group now has 2 members");
     FAIL_IF(fsp_user_group_member_count(binh_id) != 0, "old binh group now has 0 members");
 
-    /* Dựng cây thư mục hệ thống + private + shared group + public */
-    FAIL_IF(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+    /* Dựng cây thư mục hệ thống (owner = system 0) + private + shared group + public */
+    FAIL_IF(fsp_perm_register("/", FSP_SYSTEM_OWNER_ID, 0755, FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_CREATED,
             "reg /");
-    FAIL_IF(fsp_perm_register("/home", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+    FAIL_IF(fsp_perm_register("/home", FSP_SYSTEM_OWNER_ID, 0755, FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_CREATED,
             "reg /home");
-    FAIL_IF(
-        fsp_perm_register("/groups", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
-        "reg /groups");
+    FAIL_IF(fsp_perm_register("/groups", FSP_SYSTEM_OWNER_ID, 0755, FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_CREATED,
+            "reg /groups");
     FAIL_IF(
         fsp_perm_register("/home/an_g", an_id, 0755, FSP_LEVEL_PRIVATE) != (int)FSP_STATUS_CREATED,
         "reg /home/an_g");
-    FAIL_IF(fsp_perm_register("/groups/group_2", admin_id, 0770, FSP_LEVEL_SHARED) !=
+    FAIL_IF(fsp_perm_register("/groups/group_2", FSP_SYSTEM_OWNER_ID, 0770, FSP_LEVEL_SHARED) !=
                 (int)FSP_STATUS_CREATED,
             "reg /groups/group_2");
-    FAIL_IF(fsp_perm_chown(admin_id, "/groups/group_2", admin_id, an_id) != (int)FSP_STATUS_OK,
+    FAIL_IF(fsp_perm_chown("/groups/group_2", FSP_SYSTEM_OWNER_ID, an_id) != (int)FSP_STATUS_OK,
             "chown group_2 to an_id group");
-    FAIL_IF(fsp_perm_grant(admin_id, "/groups/group_2", cuong_id, FSP_ACCESS_READ) !=
-                (int)FSP_STATUS_OK,
-            "grant cuong READ on group_2");
+    FAIL_IF(
+        fsp_perm_grant(an_id, "/groups/group_2", cuong_id, FSP_ACCESS_READ) != (int)FSP_STATUS_OK,
+        "group member an grants cuong READ on group_2");
     FAIL_IF(fsp_perm_register("/home/an_g/pub", an_id, 0755, FSP_LEVEL_PUBLIC) !=
                 (int)FSP_STATUS_CREATED,
             "reg /home/an_g/pub");
@@ -1753,12 +1755,15 @@ static int test_group_member_count_and_parent_inheritance(void) {
     FAIL_IF(fsp_perm_update(binh_id, "/groups/group_2/spec.txt", &self_req) !=
                 (int)FSP_STATUS_BAD_REQUEST,
             "owner self-grant via fsp_perm_update rejected 400");
-    /* Owner and Admin CAN chmod & set_level */
+    /* Only owner CAN chmod & set_level; user id=1 has no Admin override */
+    FAIL_IF(fsp_perm_set_level(admin_id, "/groups/group_2/spec.txt", FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_FORBIDDEN,
+            "user id=1 has no admin override on binh's file");
     FAIL_IF(fsp_perm_chmod(binh_id, "/groups/group_2/spec.txt", 0670) != (int)FSP_STATUS_OK,
             "owner can chmod");
-    FAIL_IF(fsp_perm_set_level(admin_id, "/groups/group_2/spec.txt", FSP_LEVEL_PUBLIC) !=
+    FAIL_IF(fsp_perm_set_level(binh_id, "/groups/group_2/spec.txt", FSP_LEVEL_PUBLIC) !=
                 (int)FSP_STATUS_OK,
-            "admin can set_level");
+            "owner can set_level");
 
     /* 7. Recursive chmod/set_level without grant/revoke MUST preserve child custom ACLs,
      * and recursive grant MUST NOT self-grant a child's own owner */
@@ -1778,16 +1783,16 @@ static int test_group_member_count_and_parent_inheritance(void) {
                 m.acl[0].user_id != cuong_id,
             "child custom ACL preserved across recursive chmod/set_level");
 
-    /* Recursive grant of binh_id on /groups/group_2 must skip self-granting spec.txt (owned by
-     * binh_id) */
+    /* Recursive grant of binh_id on /groups/group_2 by group member an_id must skip self-granting
+     * spec.txt (owned by binh_id) */
     fsp_perm_update_req_t rec_grant;
     memset(&rec_grant, 0, sizeof(rec_grant));
     rec_grant.has_grant = true;
     rec_grant.grant_user_id = binh_id;
     rec_grant.grant_mask = FSP_ACCESS_READ;
     rec_grant.recursive = true;
-    FAIL_IF(fsp_perm_update(admin_id, "/groups/group_2", &rec_grant) != (int)FSP_STATUS_OK,
-            "admin recursive grant binh on group_2");
+    FAIL_IF(fsp_perm_update(an_id, "/groups/group_2", &rec_grant) != (int)FSP_STATUS_OK,
+            "group member an recursive grant binh on group_2");
     FAIL_IF(fsp_perm_get_meta("/groups/group_2/spec.txt", &m) != 0, "meta spec.txt");
     for (size_t i = 0; i < m.acl_count; ++i) {
         FAIL_IF(m.acl[i].user_id == binh_id, "child owner binh must not be self-granted in ACL");

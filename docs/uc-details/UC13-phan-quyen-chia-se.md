@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `PERM_GET` (`FSP_EV_PERM_GET`), `PERM_SET` (`FSP_EV_PERM_SET`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C thực tế** | `fsp_auth_handler.c` (`handle_perm_get`, `handle_perm_set`), `fsp_perm.c` (`fsp_can_access`, `fsp_perm_get_meta`, `fsp_perm_update`), `fsp_vfs.c` (`fsp_vfs_normalize_virtual`), `gui_dialogs.c` |
-| **Tác nhân chính** | Người dùng (`User`: chủ sở hữu hoặc có quyền `SHARE`), Quản trị viên (`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`: chủ sở hữu hoặc có quyền `SHARE`) |
 
 ##### 1.1. Mục đích Thực chất
 - Kết hợp mô hình phân quyền 9 bit kiểu Linux (`r`/`w`/`s` cho Chủ / Nhóm / Người khác) với 3 mức chia sẻ (`PRIVATE`, `SHARED`, `PUBLIC`) và danh sách chia sẻ đích danh (`share_list`), cho phép chủ sở hữu kiểm soát chính xác ai được xem, sửa hoặc chia sẻ tiếp tài nguyên.
@@ -34,41 +34,38 @@
 
 #### 2. Tác nhân & Ma trận Quyền
 
-**Thuật toán kiểm tra quyền `fsp_can_access(user_id, path, access)` (8 bước, 0–7 trong SRS §4 FR-6):**
+**Thuật toán kiểm tra quyền `fsp_can_access(user_id, path, access)` (7 bước, 0–6 trong SRS §4 FR-6):**
 
 | Bước | Điều kiện | Kết quả |
 |:-:|:---|:---|
-| 0 | Đường dẫn chưa có bản ghi quyền, hoặc user không tồn tại | **Từ chối** |
-| 1 | Người dùng là Admin (`user_id == 1`) | **Cho phép** |
-| 2 | Người dùng là chủ sở hữu (`owner`) | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
-| 3 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm / Người khác) |
-| 4 | Cùng nhóm với chủ sở hữu **và** bit tương ứng của bộ **Nhóm** bật | **Cho phép** |
-| 5 | `level = PUBLIC` **và** `action = READ` | **Cho phép** |
-| 6 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | **Cho phép** |
-| 7 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
+| 0 | Đường dẫn chưa có bản ghi quyền, `user_id == 0` (`system`), hoặc user không tồn tại | **Từ chối** |
+| 1 | Người dùng là chủ sở hữu (`owner`) | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
+| 2 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm / Người khác) |
+| 3 | Cùng nhóm với chủ sở hữu (`group_id != 0`) **và** bit tương ứng của bộ **Nhóm** bật | **Cho phép** |
+| 4 | `level = PUBLIC` **và** `action = READ` | **Cho phép** |
+| 5 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | **Cho phép** |
+| 6 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
 
-> **Lưu ý:** Bộ bit **Người khác** không được dùng để cấp quyền; người ngoài nhóm chỉ truy cập qua `PUBLIC` (chỉ đọc) hoặc qua `share_list`.
+> **Lưu ý:** Bộ bit **Người khác** không được dùng để cấp quyền; người ngoài nhóm chỉ truy cập qua `PUBLIC` (chỉ đọc) hoặc qua `share_list`. **Strict Owner Authority:** chỉ chủ sở hữu (`owner`) mới được đổi `perm_bits` và `sharing_level`; người có quyền `SHARE` qua Group/ACL chỉ được quản lý `share_list`.
 >
-> **Thứ tự trong mã:** `fsp_can_access` kiểm tra bản ghi đường dẫn trước tiên, còn việc user có tồn tại chỉ được kiểm tra sau bước 1, 2 và 3. Kết quả không đổi với yêu cầu qua mạng, vì các handler đã từ chối user không tồn tại bằng `401` trước đó.
+> **Thứ tự trong mã:** `fsp_can_access` kiểm tra bản ghi đường dẫn và `user_id != 0` trước tiên, còn việc user có tồn tại được kiểm tra sau bước 1 và 2. Kết quả không đổi với yêu cầu qua mạng, vì các handler đã từ chối user không tồn tại bằng `401` trước đó.
 
 ```mermaid
 flowchart TD
-    S0["Bước 0: Có bản ghi path & user tồn tại?"] -- "Không" --> DENY["Từ chối (403)"]
-    S0 -- "Có" --> S1{"Bước 1: user là Admin (id == 1)?"}
-    S1 -- "Có" --> ALLOW["Cho phép"]
-    S1 -- "Không" --> S2{"Bước 2: user là owner?"}
-    S2 -- "Có" --> S2A{"READ/SHARE hoặc (WRITE & bit 0200)?"}
-    S2A -- "Đúng" --> ALLOW
-    S2A -- "Sai" --> DENY
-    S2 -- "Không" --> S3{"Bước 3: level == PRIVATE?"}
-    S3 -- "Có (bỏ qua 0666)" --> DENY
-    S3 -- "Không" --> S4{"Bước 4: Cùng group & bit Nhóm bật?"}
+    S0["Bước 0: Có bản ghi path & user hợp lệ?"] -- "Không" --> DENY["Từ chối (403)"]
+    S0 -- "Có" --> S1{"Bước 1: user là owner?"}
+    S1 -- "Có" --> S1A{"READ/SHARE hoặc (WRITE & bit 0200)?"}
+    S1A -- "Đúng" --> ALLOW["Cho phép"]
+    S1A -- "Sai" --> DENY
+    S1 -- "Không" --> S2{"Bước 2: level == PRIVATE?"}
+    S2 -- "Có (bỏ qua 0666)" --> DENY
+    S2 -- "Không" --> S3{"Bước 3: Cùng group & bit Nhóm bật?"}
+    S3 -- "Có" --> ALLOW
+    S3 -- "Không" --> S4{"Bước 4: level == PUBLIC & action == READ?"}
     S4 -- "Có" --> ALLOW
-    S4 -- "Không" --> S5{"Bước 5: level == PUBLIC & action == READ?"}
+    S4 -- "Không" --> S5{"Bước 5: level == SHARED & có trong share_list?"}
     S5 -- "Có" --> ALLOW
-    S5 -- "Không" --> S6{"Bước 6: level == SHARED & có trong share_list?"}
-    S6 -- "Có" --> ALLOW
-    S6 -- "Không (Bước 7)" --> DENY
+    S5 -- "Không (Bước 6)" --> DENY
 ```
 
 ---
@@ -153,7 +150,7 @@ sequenceDiagram
 ---
 
 #### 7. Các Luồng Thay thế Hợp lệ (Alternative Flows — AF)
-- **`AF-UC13-01` (Đổi chủ sở hữu và đổi nhóm user — COULD FR-6.6):** Chỉ Admin (`user_id == 1`), qua hàm nội bộ `fsp_perm_chown` và `fsp_user_set_group`. Hai thao tác này không có trường tương ứng trong `PERM_SET`.
+- **`AF-UC13-01` (Đổi chủ sở hữu và đổi nhóm user — COULD FR-6.6):** Chỉ hỗ trợ qua hàm nội bộ phía server (`fsp_perm_chown` và `fsp_user_set_group`), không phơi qua giao thức `PERM_SET`.
 - **`AF-UC13-02` (Đường dẫn tương đối):** `doc.txt`, `./doc.txt`, `BaoCao/` được chuẩn hóa theo `cwd` của phiên trước khi tra quyền.
 - **`AF-UC13-03` (Cập nhật người đã có khi danh sách đầy):** Đổi `grant_mask` của người đã có trong 32 mục vẫn trả `200`.
 
@@ -189,7 +186,7 @@ sequenceDiagram
 | Mã NFR | Mức | Hiện thực & Mục tiêu cụ thể trong UC13 | Cách kiểm chứng |
 |:---|:-:|:---|:---|
 | `NFR-A4`, `NFR-C2` | 🟢 MUST | Frame `PERM_GET`/`PERM_SET` 42B; cập nhật quyền đơn lẻ hoặc đệ quy (`recursive=true`) bảo vệ bởi `g_perm_lock`, hoàn tác nếu lỗi. | `test_perm_atomic_update_recursive_share_guard_and_acl_limit`, `test_recursive_perms` |
-| `NFR-E1`, `NFR-E2` | 🟢 MUST | `fsp_vfs_normalize_virtual` chặn đường dẫn vượt gốc ảo; thực thi đầy đủ **8 bước `0–7`** của `fsp_can_access`; bắt buộc `SHARE` khi sửa; `PRIVATE` bit `0666` vẫn từ chối `403`. | Probe 3: `test_permissions`, `test_case_insensitive_username_and_perm_virtual_paths` |
+| `NFR-E1`, `NFR-E2` | 🟢 MUST | `fsp_vfs_normalize_virtual` chặn đường dẫn vượt gốc ảo; thực thi đầy đủ **7 bước `0–6`** của `fsp_can_access` (Strict Owner Authority); bắt buộc `SHARE` khi sửa; `PRIVATE` bit `0666` vẫn từ chối `403`. | Probe 3: `test_permissions`, `test_case_insensitive_username_and_perm_virtual_paths` |
 | `NFR-F1`–`F3` | 🟢 MUST | Giao tiếp `PERM_GET`/`PERM_SET` chạy trên `pthread` + `g_idle_add()`; khóa nút Lưu/Thêm/Xóa khi đang chờ; báo lỗi rõ khi `403`/`404`/`413`. | `test_perm_dialog_bit_mapping_and_level`, thử tay trên GTK |
 | `NFR-G1`–`G3`, `NFR-H1` | 🟢 MUST | C11 POSIX thuần, 0 memory leak dưới ASan + UBSan. | `ctest` Debug ASan/UBSan |
 | `NFR-A5`, `NFR-B3`, `NFR-C3`, `NFR-F4`, `NFR-H2` | 🟡 SHOULD | Lưu `permissions.json` nguyên tử qua `.tmp` + `fsync` + `rename()` (còn nguyên sau restart); phản hồi ≤ 1s; sạch dưới TSan; ghi nhật ký; hỗ trợ CLI `chmod`, `share`, `unshare`, `getperm`. | Restart server → kiểm tra quyền còn nguyên; TSan |
@@ -281,8 +278,8 @@ erDiagram
 ---
 
 #### 14. Thiết kế Kịch bản Kiểm thử Đối kháng (Adversarial Test Probes)
-- **`PROBE-UC13-01` (Probe 3 — các bước 0–7 của `fsp_can_access`):** Bằng chứng: `test_permissions`, `test_tier3_perm_share_list_and_probe3` (SRS §9, AGENTS.md).
-- **`PROBE-UC13-02` (Probe 3 — `PRIVATE` với `0666`):** Đặt file của An có `perm = 0666` nhưng `level = PRIVATE` → user khác (không phải Admin) gọi `READ`/`WRITE`/`SHARE` đều phải bị từ chối `403` ở Bước 3.
+- **`PROBE-UC13-01` (Probe 3 — các bước 0–6 của `fsp_can_access`):** Bằng chứng: `test_permissions`, `test_tier3_perm_share_list_and_probe3` (SRS §9, AGENTS.md).
+- **`PROBE-UC13-02` (Probe 3 — `PRIVATE` với `0666`):** Đặt file của An có `perm = 0666` nhưng `level = PRIVATE` → mọi user khác (kể cả user `id = 1`) gọi `READ`/`WRITE`/`SHARE` đều phải bị từ chối `403` ở Bước 2.
 - **`PROBE-UC13-03` (Non-existent Share Target):** Gửi `PERM_SET` với `grant_user = "ghost_user"`, `grant_mask = 1` → trả `404`, `permissions.json` không bị thay đổi. Bằng chứng: `test_tier3_perm_share_list_and_probe3`.
 - **`PROBE-UC13-04` (Cập nhật nguyên tử, đệ quy, trần 32):** Chặn ghi `permissions.json.tmp` → `500` và rollback; đệ quy không đụng file của user khác; mục thứ 33 → `413`. Bằng chứng: `test_perm_atomic_update_recursive_share_guard_and_acl_limit`.
 - **`PROBE-UC13-05` (Đường dẫn ảo):** `doc.txt`, `./doc.txt` → `200`; rỗng → `400`; `../../../../etc/passwd`, `/..` → `403`. Bằng chứng: `test_case_insensitive_username_and_perm_virtual_paths`.

@@ -39,7 +39,7 @@ Mỗi tính năng trong dự án phải được bao phủ bởi **6 Probe** sau
 | :---: | :--- | :--- | :--- | :---: |
 | **PROBE-1** | **Dính gói & Tách gói** | Gửi 2 frame liên tiếp trong 1 buffer; hoặc xé 1 frame thành nhiều lần `recv()` rời rạc | `fsp_parse_frames` / `fsp_recv_frame` tách và ghép đúng từng frame 42B + payload + CRC32 (`tests/test_packet.c`) | **M1** |
 | **PROBE-2** | **Cô lập Phiên & Token** | Không token, token giả, token đã logout (hoặc hết hạn 30 phút / khóa 5 lần sai — COULD) | Server từ chối ngay với `401 Unauthorized` (`tests/test_auth_permissions.c`) | **M2** |
-| **PROBE-3** | **Phân quyền Linux + Sharing Level** | Kiểm tra đủ **bước 0–7** của `fsp_can_access`; file `PRIVATE` bật bit `0666` vẫn từ chối người ngoài | `fsp_can_access()` trả `false`, server trả `403 Forbidden` (`tests/test_auth_permissions.c`) | **M2** |
+| **PROBE-3** | **Phân quyền Linux + Sharing Level** | Kiểm tra đủ **bước 0–6** của `fsp_can_access`; file `PRIVATE` bật bit `0666` vẫn từ chối người ngoài | `fsp_can_access()` trả `false`, server trả `403 Forbidden` (`tests/test_auth_permissions.c`) | **M2** |
 | **PROBE-4** | **Chunk hỏng & CRC32** | Lật 1 bit bất kỳ trong khối `64 KB` (`FILE_CHUNK`) đang upload | Phát hiện `chunk_crc` không khớp, hủy phiên truyền và xóa sạch file `.part` | **M3** |
 | **PROBE-5** | **Vượt Sandbox (Path Traversal)** | Gửi `../../../../etc/passwd`, `cd ../../..`, hoặc symlink thoát khỏi `./storage/server_root` | `vfs_resolve` (`realpath()`) chặn đứng tại biên gốc và trả `403 Forbidden` | **M3** |
 | **PROBE-6** | **Đồng thời & An toàn bộ nhớ** | Ít nhất **5 client** `pthread` đồng thời đăng ký, đăng nhập, phân quyền, truyền file | 0 data race, 0 memory leak / UB dưới `ctest` với `-fsanitize=address,undefined` | **Cả nhóm** |
