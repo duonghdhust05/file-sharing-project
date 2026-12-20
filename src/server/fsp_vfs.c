@@ -246,6 +246,16 @@ static const char* status_message(fsp_status_t status) {
     }
 }
 
+static bool is_protected_vfs_path(const char* vpath) {
+    if (strcmp(vpath, "/") == 0 || strcmp(vpath, "/home") == 0 || strcmp(vpath, "/groups") == 0)
+        return true;
+    if (strncmp(vpath, "/home/", 6) == 0 && strchr(vpath + 6, '/') == NULL)
+        return true;
+    if (strncmp(vpath, "/groups/", 8) == 0 && strchr(vpath + 8, '/') == NULL)
+        return true;
+    return false;
+}
+
 static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
     char token[65], input[FSP_PATH_MAX], vpath[FSP_PATH_MAX], real[PATH_MAX];
     char leaf[FSP_PATH_MAX], new_name[FSP_PATH_MAX], destination[FSP_PATH_MAX];
@@ -293,7 +303,9 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
     if (status != FSP_STATUS_OK)
         goto unlock;
     bool root = strcmp(vpath, "/") == 0;
-    if ((!pwd && !change && !list && root) || temporary_name(vpath)) {
+    if ((!pwd && !change && !list && root) ||
+        (!pwd && !change && !list && !create && is_protected_vfs_path(vpath)) ||
+        temporary_name(vpath)) {
         status = FSP_STATUS_FORBIDDEN;
         goto unlock;
     }
@@ -334,8 +346,8 @@ static int handle_vfs(client_ctx_t* ctx, const fsp_frame_t* req) {
             status = fs_error(errno);
             goto unlock;
         }
-        status = (fsp_status_t)fsp_perm_register(vpath, session.user_id, FSP_DEFAULT_DIR_PERM,
-                                                 FSP_LEVEL_PRIVATE);
+        status =
+            (fsp_status_t)fsp_perm_register_inherit(vpath, session.user_id, FSP_DEFAULT_DIR_PERM);
         if (status != FSP_STATUS_CREATED && unlinkat(parent, leaf, AT_REMOVEDIR) != 0)
             status = FSP_STATUS_INTERNAL_SERVER_ERROR;
         goto unlock;
@@ -593,6 +605,75 @@ done:
         close(personal);
     if (home >= 0)
         close(home);
+    if (root >= 0)
+        close(root);
+    pthread_mutex_unlock(&vfs_lock);
+    return status;
+}
+
+fsp_status_t fsp_vfs_prepare_group_workspace(uint32_t user_id, char out_group[FSP_PATH_MAX]) {
+    fsp_user_t user;
+    fsp_path_meta_t meta;
+    if (!out_group || fsp_user_find_by_id(user_id, &user) != 0)
+        return FSP_STATUS_BAD_REQUEST;
+    out_group[0] = '\0';
+
+    if (user.group_id == user.id && fsp_user_group_member_count(user.group_id) < 2u)
+        return FSP_STATUS_OK;
+
+    char leaf[64];
+    int ln = snprintf(leaf, sizeof(leaf), "group_%u", user.group_id);
+    char path[FSP_PATH_MAX];
+    int pn = snprintf(path, sizeof(path), "/groups/group_%u", user.group_id);
+    if (ln < 0 || (size_t)ln >= sizeof(leaf) || pn < 0 || (size_t)pn >= sizeof(path))
+        return FSP_STATUS_INTERNAL_SERVER_ERROR;
+
+    int root = -1, groups = -1, ws = -1;
+    fsp_status_t status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+    pthread_mutex_lock(&vfs_lock);
+    if (ensure_storage_root(FSP_DEFAULT_SERVER_STORAGE) != 0)
+        goto done;
+    root = open(FSP_DEFAULT_SERVER_STORAGE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (root < 0)
+        goto done;
+    if (mkdirat(root, "groups", 0755) != 0 && errno != EEXIST)
+        goto done;
+    groups = openat(root, "groups", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (groups < 0)
+        goto done;
+    if (mkdirat(groups, leaf, 0755) != 0 && errno != EEXIST)
+        goto done;
+    ws = openat(groups, leaf, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (ws < 0)
+        goto done;
+
+    const char* containers[] = {"/", "/groups"};
+    for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); ++i) {
+        if (fsp_perm_get_meta(containers[i], &meta) != 0 &&
+            fsp_perm_register(containers[i], FSP_ADMIN_USER_ID, FSP_DEFAULT_DIR_PERM,
+                              FSP_LEVEL_PUBLIC) != FSP_STATUS_CREATED)
+            goto done;
+    }
+
+    if (fsp_perm_get_meta(path, &meta) != 0) {
+        if (fsp_perm_register(path, FSP_ADMIN_USER_ID, 0770u, FSP_LEVEL_SHARED) !=
+            FSP_STATUS_CREATED)
+            goto done;
+        if (user.group_id != FSP_ADMIN_USER_ID &&
+            fsp_perm_chown(FSP_ADMIN_USER_ID, path, FSP_ADMIN_USER_ID, user.group_id) !=
+                FSP_STATUS_OK) {
+            (void)fsp_perm_remove(path);
+            goto done;
+        }
+    }
+
+    memcpy(out_group, path, (size_t)pn + 1);
+    status = FSP_STATUS_OK;
+done:
+    if (ws >= 0)
+        close(ws);
+    if (groups >= 0)
+        close(groups);
     if (root >= 0)
         close(root);
     pthread_mutex_unlock(&vfs_lock);

@@ -10,6 +10,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -65,6 +66,9 @@ int fsp_user_find_by_name(const char *username, fsp_user_t *out_user);
 
 /** Đổi group_id của user (chỉ Admin actor_id == 1 mới có quyền) */
 int fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id);
+
+/** Đếm số tài khoản hiện thuộc cùng group_id (trả 0 nếu group_id == 0 hoặc không có ai) */
+size_t fsp_user_group_member_count(uint32_t group_id);
 
 /**
  * Xóa tài khoản theo user_id (dùng để rollback khi chuẩn bị home thất bại).

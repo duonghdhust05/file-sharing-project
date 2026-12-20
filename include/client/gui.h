@@ -74,6 +74,8 @@ typedef struct fsp_gui_app {
     GtkWidget *lbl_remote;
     GtkWidget *entry_remote_path;
     GtkWidget *btn_remote_up;
+    GtkWidget *btn_remote_home;
+    GtkWidget *btn_remote_group;
     GtkWidget *tree_remote;
     GtkTreeViewColumn *remote_col_name;
     GtkTreeViewColumn *remote_col_size;
@@ -113,6 +115,7 @@ typedef struct fsp_gui_app {
     GtkWidget *perm_rb_public;
     GtkWidget *perm_chk_recursive;
     GtkWidget *perm_btn_save;
+    GtkWidget *perm_share_box;
     GtkWidget *perm_share_tree;
     GtkListStore *perm_share_store;
     GtkWidget *perm_entry_user;
@@ -123,6 +126,11 @@ typedef struct fsp_gui_app {
     GtkWidget *perm_btn_remove;
     char perm_pending_user[64];
     uint8_t perm_pending_mask;
+    bool perm_target_is_dir;
+    bool perm_can_edit_owner;
+    bool perm_can_share;
+    bool perm_orig_ow_s;
+    fsp_sharing_level_t perm_initial_level;
     char perm_target_path[GUI_PATH_MAX];
     uint64_t perm_get_req_id;
     uint64_t perm_set_req_id;
@@ -143,6 +151,7 @@ typedef struct fsp_gui_app {
     char connected_host[GUI_HOST_MAX];
     uint16_t connected_port;
     char current_user[GUI_USER_MAX];
+    uint32_t current_user_id;
 } fsp_gui_app_t;
 
 /** Khởi tạo cửa sổ Đăng nhập / Đăng ký (M4.3). */
@@ -164,8 +173,9 @@ void gui_login_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev);
 void gui_main_create(fsp_gui_app_t *app);
 
 /** Cập nhật thông tin phiên, nạp Local/Remote và hiển thị cửa sổ chính khi đăng nhập thành công. */
-void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char *host,
-                           uint16_t port, const char *cwd);
+void gui_main_show_session(fsp_gui_app_t *app, uint32_t user_id, const char *username,
+                           const char *host, uint16_t port, const char *cwd,
+                           const char *group_workspace);
 
 /** Xử lý sự kiện mạng từ worker trên main thread GTK cho cửa sổ chính. */
 void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev);

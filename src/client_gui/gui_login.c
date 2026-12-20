@@ -271,8 +271,9 @@ void gui_login_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
             gui_login_set_busy(app, false);
             gtk_entry_set_text(GTK_ENTRY(app->entry_pass), "");
             gtk_widget_hide(app->login_window);
-            gui_main_show_session(app, app->login_state.username, app->login_state.host,
-                                  app->login_state.port, ev->path[0] ? ev->path : "/");
+            gui_main_show_session(app, ev->user_id, app->login_state.username,
+                                  app->login_state.host, app->login_state.port,
+                                  ev->path[0] ? ev->path : "/", ev->group_workspace);
             return;
 
         case GUI_LOGIN_OUTCOME_ERROR:

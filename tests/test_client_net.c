@@ -1799,6 +1799,71 @@ static int test_nfr_d4_f4_2_explicit_401_scrubs_creds_no_silent_reauth(void) {
     return 0;
 }
 
+/* @covers: UC01, UC02, NFR-D1 */
+static int test_connect_reuses_live_unauth_socket_on_repeated_register(void) {
+    int fds_before = fsp_test_count_open_fds();
+    char tmp_dir[] = "/tmp/fsp_net_reuse_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "mkdtemp");
+    char users_path[256], perm_path[256];
+    snprintf(users_path, sizeof(users_path), "%s/users.json", tmp_dir);
+    snprintf(perm_path, sizeof(perm_path), "%s/permissions.json", tmp_dir);
+
+    CHECK(fsp_user_db_init(users_path) == 0 && fsp_session_init() == 0 &&
+              fsp_perm_db_init(perm_path) == 0,
+          "init dbs");
+    uint32_t uid = 0;
+    CHECK(fsp_user_register("dupuser", "pass1234", NULL, &uid) == 201, "seed dupuser");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    fsp_server_t *srv = fsp_server_create(0, 8);
+    CHECK(srv != NULL, "create server");
+    fsp_server_set_verbose(srv, 0);
+    uint16_t port = fsp_server_port(srv);
+    pthread_t srv_th;
+    CHECK(pthread_create(&srv_th, NULL, run_real_server, srv) == 0, "start server");
+
+    ev_collector_t col;
+    collector_init(&col);
+    client_net_t *net = client_net_start(collect_cb, &col);
+    CHECK(net != NULL, "create client_net");
+
+    /* Repeated CMD_CONNECT + CMD_REGISTER (409) to the same endpoint should reuse 1 TCP socket */
+    for (int i = 0; i < 4; ++i) {
+        client_cmd_t cmd;
+        memset(&cmd, 0, sizeof(cmd));
+        cmd.type = CMD_CONNECT;
+        snprintf(cmd.arg1, sizeof(cmd.arg1), "127.0.0.1");
+        cmd.port = port;
+        uint64_t id_c = client_net_post(net, &cmd);
+        client_net_event_t ev;
+        CHECK(collector_wait_result(&col, id_c, &ev) == 0 && ev.status == 0, "CMD_CONNECT -> 0");
+
+        memset(&cmd, 0, sizeof(cmd));
+        cmd.type = CMD_REGISTER;
+        snprintf(cmd.arg1, sizeof(cmd.arg1), "dupuser");
+        snprintf(cmd.arg2, sizeof(cmd.arg2), "pass1234");
+        uint64_t id_r = client_net_post(net, &cmd);
+        CHECK(collector_wait_result(&col, id_r, &ev) == 0 && ev.status == 409,
+              "repeated duplicate register returns 409 on reused socket");
+    }
+
+    client_net_stop(net);
+    collector_destroy(&col);
+    fsp_server_request_stop(srv);
+    pthread_join(srv_th, NULL);
+    fsp_server_destroy(srv);
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    unlink(users_path);
+    unlink(perm_path);
+    rmdir(tmp_dir);
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -1813,6 +1878,7 @@ int main(void) {
     RUN_TEST(test_nfr_d4_security_guards_401_exhausted_and_upload_fail_closed, passed);
     RUN_TEST(test_nfr_d4_f4_1_half_open_blackhole_timeout_and_failover, passed);
     RUN_TEST(test_nfr_d4_f4_2_explicit_401_scrubs_creds_no_silent_reauth, passed);
+    RUN_TEST(test_connect_reuses_live_unauth_socket_on_repeated_register, passed);
 
     printf("\n=== ALL %d CLIENT NET TESTS PASSED ===\n", passed);
     return 0;

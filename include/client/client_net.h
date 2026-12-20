@@ -91,8 +91,10 @@ typedef struct {
     client_cmd_type_t cmd_type;
     uint64_t req_id;
     int status;
+    uint32_t user_id;
     char message[256];
     char path[512];
+    char group_workspace[512];
     fsp_dir_entry_t *dir_entries;
     size_t dir_count;
     fsp_search_entry_t *search_entries;

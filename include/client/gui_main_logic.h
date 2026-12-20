@@ -61,6 +61,8 @@ typedef struct {
     uint64_t op_req_id;
     char local_cwd[GUI_PATH_MAX];
     char remote_cwd[GUI_PATH_MAX];
+    char remote_home[GUI_PATH_MAX];
+    char remote_group[GUI_PATH_MAX];
 } gui_main_state_t;
 
 typedef enum {
@@ -78,6 +80,13 @@ typedef enum {
 
 /** Khởi tạo trạng thái màn hình chính (không bận, local_cwd & remote_cwd hợp lệ). */
 void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char *remote_cwd);
+
+/** Lưu đường dẫn thư mục cá nhân (Home) và không gian nhóm (Group Workspace, rỗng nếu không có). */
+void gui_main_state_set_workspaces(gui_main_state_t *st, const char *home_dir,
+                                   const char *group_dir);
+
+/** Kiểm tra tài khoản hiện tại có không gian làm việc chung của nhóm hay không. */
+bool gui_main_has_group_workspace(const gui_main_state_t *st);
 
 /**
  * Xóa toàn bộ yêu cầu đang chờ (nav_busy/op_busy và list/cd/op req_id) khi đăng xuất hoặc

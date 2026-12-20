@@ -1587,6 +1587,225 @@ cleanup:
     return rc;
 }
 
+/* @covers: UC13, FR-6.2, FR-6.7, NFR-E2, NFR-G1 */
+static int test_group_member_count_and_parent_inheritance(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char tmp_dir[] = "/tmp/fsp_m2_grp_XXXXXX";
+    if (!mkdtemp(tmp_dir))
+        return -1;
+
+    char user_db[256] = {0};
+    char perm_db[256] = {0};
+    snprintf(user_db, sizeof(user_db), "%s/users.json", tmp_dir);
+    snprintf(perm_db, sizeof(perm_db), "%s/perms.json", tmp_dir);
+
+    FAIL_IF(fsp_user_db_init(user_db) != 0, "init user db");
+    FAIL_IF(fsp_perm_db_init(perm_db) != 0, "init perm db");
+
+    uint32_t admin_id = 0, an_id = 0, binh_id = 0, cuong_id = 0, outsider_id = 0;
+    FAIL_IF(fsp_user_register("admin", "adminpass1", NULL, &admin_id) != (int)FSP_STATUS_CREATED,
+            "register admin");
+    FAIL_IF(fsp_user_register("an_g", "pass1234", NULL, &an_id) != (int)FSP_STATUS_CREATED,
+            "register an");
+    FAIL_IF(fsp_user_register("binh_g", "pass1234", NULL, &binh_id) != (int)FSP_STATUS_CREATED,
+            "register binh");
+    FAIL_IF(fsp_user_register("cuong_g", "pass1234", NULL, &cuong_id) != (int)FSP_STATUS_CREATED,
+            "register cuong");
+    FAIL_IF(
+        fsp_user_register("outsider_g", "pass1234", NULL, &outsider_id) != (int)FSP_STATUS_CREATED,
+        "register outsider");
+
+    /* Đếm thành viên nhóm trước và sau khi Admin ghép nhóm */
+    FAIL_IF(fsp_user_group_member_count(0) != 0, "group 0 has 0 members");
+    FAIL_IF(fsp_user_group_member_count(9999) != 0, "unknown group has 0 members");
+    FAIL_IF(fsp_user_group_member_count(an_id) != 1, "solo user has 1 member");
+    FAIL_IF(fsp_user_set_group(admin_id, binh_id, an_id) != (int)FSP_STATUS_OK,
+            "move binh to an group");
+    FAIL_IF(fsp_user_group_member_count(an_id) != 2, "shared group now has 2 members");
+    FAIL_IF(fsp_user_group_member_count(binh_id) != 0, "old binh group now has 0 members");
+
+    /* Dựng cây thư mục hệ thống + private + shared group + public */
+    FAIL_IF(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+            "reg /");
+    FAIL_IF(fsp_perm_register("/home", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+            "reg /home");
+    FAIL_IF(
+        fsp_perm_register("/groups", admin_id, 0755, FSP_LEVEL_PUBLIC) != (int)FSP_STATUS_CREATED,
+        "reg /groups");
+    FAIL_IF(
+        fsp_perm_register("/home/an_g", an_id, 0755, FSP_LEVEL_PRIVATE) != (int)FSP_STATUS_CREATED,
+        "reg /home/an_g");
+    FAIL_IF(fsp_perm_register("/groups/group_2", admin_id, 0770, FSP_LEVEL_SHARED) !=
+                (int)FSP_STATUS_CREATED,
+            "reg /groups/group_2");
+    FAIL_IF(fsp_perm_chown(admin_id, "/groups/group_2", admin_id, an_id) != (int)FSP_STATUS_OK,
+            "chown group_2 to an_id group");
+    FAIL_IF(fsp_perm_grant(admin_id, "/groups/group_2", cuong_id, FSP_ACCESS_READ) !=
+                (int)FSP_STATUS_OK,
+            "grant cuong READ on group_2");
+    FAIL_IF(fsp_perm_register("/home/an_g/pub", an_id, 0755, FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_CREATED,
+            "reg /home/an_g/pub");
+
+    /* 1. Tạo trong thư mục PRIVATE -> giữ PRIVATE, không thừa hưởng */
+    FAIL_IF(fsp_perm_register_inherit("/home/an_g/secret.txt", an_id, FSP_DEFAULT_FILE_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "inherit under PRIVATE");
+    fsp_path_meta_t m;
+    FAIL_IF(fsp_perm_get_meta("/home/an_g/secret.txt", &m) != 0 ||
+                m.sharing_level != FSP_LEVEL_PRIVATE || m.perm_bits != FSP_DEFAULT_FILE_PERM ||
+                m.acl_count != 0,
+            "child of PRIVATE stays PRIVATE 0644");
+    FAIL_IF(fsp_can_access(binh_id, "/home/an_g/secret.txt", FSP_ACCESS_READ),
+            "binh denied on PRIVATE child");
+
+    /* 2. Tạo trong Group Workspace (SHARED, 0770, ACL cuong:R) -> thừa hưởng group_id, level, ACL,
+     * bit nhóm 0070 */
+    FAIL_IF(fsp_perm_register_inherit("/groups/group_2/spec.txt", binh_id, FSP_DEFAULT_FILE_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "inherit under SHARED group workspace");
+    FAIL_IF(fsp_perm_get_meta("/groups/group_2/spec.txt", &m) != 0 || m.owner_id != binh_id ||
+                m.group_id != an_id || m.sharing_level != FSP_LEVEL_SHARED || m.perm_bits != 0674 ||
+                m.acl_count != 1 || m.acl[0].user_id != cuong_id ||
+                m.acl[0].mask != FSP_ACCESS_READ,
+            "child inherits group_id, SHARED, group bits 0070, and ACL");
+    FAIL_IF(!fsp_can_access(an_id, "/groups/group_2/spec.txt", FSP_ACCESS_READ) ||
+                !fsp_can_access(an_id, "/groups/group_2/spec.txt", FSP_ACCESS_WRITE) ||
+                !fsp_can_access(an_id, "/groups/group_2/spec.txt", FSP_ACCESS_SHARE),
+            "group member an has R/W/S on binh's file in workspace");
+    FAIL_IF(!fsp_can_access(cuong_id, "/groups/group_2/spec.txt", FSP_ACCESS_READ) ||
+                fsp_can_access(cuong_id, "/groups/group_2/spec.txt", FSP_ACCESS_WRITE),
+            "ACL user cuong inherits READ only");
+    FAIL_IF(fsp_can_access(outsider_id, "/groups/group_2/spec.txt", FSP_ACCESS_READ),
+            "outsider denied on workspace child");
+
+    /* 3. Tạo trong thư mục PUBLIC thường -> thừa hưởng PUBLIC */
+    FAIL_IF(fsp_perm_register_inherit("/home/an_g/pub/readme.txt", an_id, FSP_DEFAULT_FILE_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "inherit under PUBLIC dir");
+    FAIL_IF(fsp_perm_get_meta("/home/an_g/pub/readme.txt", &m) != 0 ||
+                m.sharing_level != FSP_LEVEL_PUBLIC ||
+                !fsp_can_access(outsider_id, "/home/an_g/pub/readme.txt", FSP_ACCESS_READ) ||
+                fsp_can_access(outsider_id, "/home/an_g/pub/readme.txt", FSP_ACCESS_WRITE),
+            "child of PUBLIC dir inherits PUBLIC READ-only for outsiders");
+
+    /* 4. Tạo trực tiếp dưới system containers ("/", "/home", "/groups") -> KHÔNG thừa hưởng PUBLIC
+     */
+    FAIL_IF(fsp_perm_register_inherit("/top_admin_dir", admin_id, FSP_DEFAULT_DIR_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "under /");
+    FAIL_IF(fsp_perm_get_meta("/top_admin_dir", &m) != 0 || m.sharing_level != FSP_LEVEL_PRIVATE,
+            "child of / stays PRIVATE");
+    FAIL_IF(fsp_perm_register_inherit("/home/custom_dir", admin_id, FSP_DEFAULT_DIR_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "under /home");
+    FAIL_IF(fsp_perm_get_meta("/home/custom_dir", &m) != 0 || m.sharing_level != FSP_LEVEL_PRIVATE,
+            "child of /home stays PRIVATE");
+    FAIL_IF(fsp_perm_register_inherit("/groups/custom_dir", admin_id, FSP_DEFAULT_DIR_PERM) !=
+                (int)FSP_STATUS_CREATED,
+            "under /groups");
+    FAIL_IF(
+        fsp_perm_get_meta("/groups/custom_dir", &m) != 0 || m.sharing_level != FSP_LEVEL_PRIVATE,
+        "child of /groups stays PRIVATE");
+
+    /* 5. Edge cases & persistence */
+    FAIL_IF(fsp_perm_register_inherit(NULL, an_id, 0644) != (int)FSP_STATUS_BAD_REQUEST,
+            "NULL path -> 400");
+    FAIL_IF(fsp_perm_register_inherit("/groups/group_2/spec.txt", binh_id, 0644) !=
+                (int)FSP_STATUS_CONFLICT,
+            "duplicate path -> 409");
+    FAIL_IF(fsp_perm_register_inherit("/groups/group_2/bad_perm.txt", binh_id, 01000) !=
+                (int)FSP_STATUS_BAD_REQUEST,
+            "perm > 0777 -> 400");
+
+    /* Reload from disk to verify persistence */
+    fsp_perm_db_destroy();
+    FAIL_IF(fsp_perm_db_init(perm_db) != 0, "reload perm db");
+    FAIL_IF(fsp_perm_get_meta("/groups/group_2/spec.txt", &m) != 0 || m.group_id != an_id ||
+                m.sharing_level != FSP_LEVEL_SHARED || m.perm_bits != 0674 || m.acl_count != 1,
+            "inherited metadata persisted cleanly across reload");
+
+    /* 6. Strict Owner Authority: non-owner with SHARE cannot chmod/set_level; cannot self-grant
+     * owner */
+    FAIL_IF(fsp_perm_chmod(an_id, "/groups/group_2/spec.txt", 0444) != (int)FSP_STATUS_FORBIDDEN,
+            "non-owner with group SHARE denied chmod 403");
+    FAIL_IF(fsp_perm_set_level(an_id, "/groups/group_2/spec.txt", FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_FORBIDDEN,
+            "non-owner with group SHARE denied set_level 403");
+    fsp_perm_update_req_t strict_req;
+    memset(&strict_req, 0, sizeof(strict_req));
+    strict_req.set_perm_bits = true;
+    strict_req.perm_bits = 0400;
+    FAIL_IF(fsp_perm_update(an_id, "/groups/group_2/spec.txt", &strict_req) !=
+                (int)FSP_STATUS_FORBIDDEN,
+            "non-owner with SHARE denied perm_update bits 403");
+    /* Non-owner with SHARE CAN still grant another user into share_list */
+    FAIL_IF(fsp_perm_grant(an_id, "/groups/group_2/spec.txt", outsider_id, FSP_ACCESS_READ) !=
+                (int)FSP_STATUS_OK,
+            "non-owner with SHARE can still grant ACL");
+    /* Owner cannot self-grant via PERM_SET (fsp_perm_update) */
+    fsp_perm_update_req_t self_req;
+    memset(&self_req, 0, sizeof(self_req));
+    self_req.has_grant = true;
+    self_req.grant_user_id = binh_id;
+    self_req.grant_mask = FSP_ACCESS_READ;
+    FAIL_IF(fsp_perm_update(binh_id, "/groups/group_2/spec.txt", &self_req) !=
+                (int)FSP_STATUS_BAD_REQUEST,
+            "owner self-grant via fsp_perm_update rejected 400");
+    /* Owner and Admin CAN chmod & set_level */
+    FAIL_IF(fsp_perm_chmod(binh_id, "/groups/group_2/spec.txt", 0670) != (int)FSP_STATUS_OK,
+            "owner can chmod");
+    FAIL_IF(fsp_perm_set_level(admin_id, "/groups/group_2/spec.txt", FSP_LEVEL_PUBLIC) !=
+                (int)FSP_STATUS_OK,
+            "admin can set_level");
+
+    /* 7. Recursive chmod/set_level without grant/revoke MUST preserve child custom ACLs,
+     * and recursive grant MUST NOT self-grant a child's own owner */
+    FAIL_IF(fsp_perm_register("/home/an_g/box", an_id, 0750, FSP_LEVEL_PRIVATE) !=
+                (int)FSP_STATUS_CREATED,
+            "reg /home/an_g/box");
+    FAIL_IF(fsp_perm_register("/home/an_g/box/readme.md", an_id, 0640, FSP_LEVEL_SHARED) !=
+                (int)FSP_STATUS_CREATED,
+            "reg /home/an_g/box/readme.md");
+    FAIL_IF(fsp_perm_grant(an_id, "/home/an_g/box/readme.md", cuong_id, FSP_ACCESS_READ) !=
+                (int)FSP_STATUS_OK,
+            "grant cuong on readme.md");
+    FAIL_IF(fsp_perm_set_recursive(an_id, "/home/an_g/box", 0755, FSP_LEVEL_SHARED, true) !=
+                (int)FSP_STATUS_OK,
+            "recursive set_perm on box without grant/revoke");
+    FAIL_IF(fsp_perm_get_meta("/home/an_g/box/readme.md", &m) != 0 || m.acl_count != 1 ||
+                m.acl[0].user_id != cuong_id,
+            "child custom ACL preserved across recursive chmod/set_level");
+
+    /* Recursive grant of binh_id on /groups/group_2 must skip self-granting spec.txt (owned by
+     * binh_id) */
+    fsp_perm_update_req_t rec_grant;
+    memset(&rec_grant, 0, sizeof(rec_grant));
+    rec_grant.has_grant = true;
+    rec_grant.grant_user_id = binh_id;
+    rec_grant.grant_mask = FSP_ACCESS_READ;
+    rec_grant.recursive = true;
+    FAIL_IF(fsp_perm_update(admin_id, "/groups/group_2", &rec_grant) != (int)FSP_STATUS_OK,
+            "admin recursive grant binh on group_2");
+    FAIL_IF(fsp_perm_get_meta("/groups/group_2/spec.txt", &m) != 0, "meta spec.txt");
+    for (size_t i = 0; i < m.acl_count; ++i) {
+        FAIL_IF(m.acl[i].user_id == binh_id, "child owner binh must not be self-granted in ACL");
+    }
+
+cleanup:
+    fsp_perm_db_destroy();
+    fsp_user_db_destroy();
+    if (perm_db[0])
+        unlink(perm_db);
+    if (user_db[0])
+        unlink(user_db);
+    rmdir(tmp_dir);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     printf("====================================================\n");
@@ -1608,9 +1827,10 @@ int main(void) {
     RUN_TEST(test_session_cap_pa1_and_ctx_token_binding, g_checks);
     RUN_TEST(test_case_insensitive_username_and_perm_virtual_paths, g_checks);
     RUN_TEST(test_perm_atomic_update_recursive_share_guard_and_acl_limit, g_checks);
+    RUN_TEST(test_group_member_count_and_parent_inheritance, g_checks);
 
     printf("====================================================\n");
-    printf("  ALL M2 UNIT TESTS PASSED SUCCESSFULLY! (%d/15)  \n", g_checks);
+    printf("  ALL M2 UNIT TESTS PASSED SUCCESSFULLY! (%d/16)  \n", g_checks);
     printf("====================================================\n");
     return 0;
 }

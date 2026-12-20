@@ -572,6 +572,105 @@ static int test_large_listing(void) {
     return 0;
 }
 
+/* @covers: UC02, UC04, UC06, UC13, FR-6.1, FR-6.7, NFR-E2 */
+static int test_group_workspace_and_inheritance(void) {
+    uint32_t charlie_id = 0;
+    CHECK(fsp_user_register("charlie_gw", "charliepass", NULL, &charlie_id) == 201,
+          "register solo charlie");
+    char charlie_home[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_home(charlie_id, charlie_home) == 200, "prepare charlie home");
+
+    /* Solo user gets empty group workspace */
+    char gpath[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_group_workspace(charlie_id, gpath) == 200 && gpath[0] == '\0',
+          "solo user has no group workspace");
+
+    /* Move bob into alice's group */
+    CHECK(fsp_user_set_group(admin_id, bob_id, alice_id) == 200, "move bob into alice group");
+
+    char expected[FSP_PATH_MAX] = {0};
+    snprintf(expected, sizeof(expected), "/groups/group_%u", alice_id);
+    CHECK(fsp_vfs_prepare_group_workspace(alice_id, gpath) == 200 && strcmp(gpath, expected) == 0,
+          "alice prepares shared group workspace");
+    CHECK(fsp_vfs_prepare_group_workspace(bob_id, gpath) == 200 && strcmp(gpath, expected) == 0,
+          "bob resolves same shared group workspace");
+
+    /* Login as bob and verify AUTH_LOGIN returns group_workspace */
+    int bob2_fd = fsp_connect("127.0.0.1", fsp_server_port(server));
+    CHECK(bob2_fd >= 0, "connect bob2");
+    char login_resp[1024] = {0};
+    const char* login_req = "{\"username\":\"bob\",\"password\":\"password123\"}";
+    CHECK(fsp_send_frame(bob2_fd, FSP_MSG_EVENT_REQ, FSP_EV_AUTH_LOGIN, login_req,
+                         (uint32_t)strlen(login_req)) == 0,
+          "send bob login");
+    fsp_frame_t frame;
+    CHECK(fsp_recv_frame(bob2_fd, &frame) == 0 && frame.payload != NULL, "recv bob login");
+    long long st = 0;
+    char gw_field[FSP_PATH_MAX] = {0};
+    char bob2_tok[65] = {0};
+    CHECK(
+        fsp_json_get_int((const char*)frame.payload, "status", &st) == 0 && st == 200 &&
+            fsp_json_get_str((const char*)frame.payload, "group_workspace", gw_field,
+                             sizeof(gw_field)) == 0 &&
+            strcmp(gw_field, expected) == 0 &&
+            fsp_json_get_str((const char*)frame.payload, "token", bob2_tok, sizeof(bob2_tok)) == 0,
+        "AUTH_LOGIN returns group_workspace for group member");
+    fsp_frame_free(&frame);
+
+    /* Alice creates subfolder inside group workspace -> bob inherits access immediately (FR-6.7) */
+    char sprint_dir[FSP_PATH_MAX] = {0};
+    char sub_dir[FSP_PATH_MAX] = {0};
+    snprintf(sprint_dir, sizeof(sprint_dir), "/groups/group_%u/sprint1", alice_id);
+    snprintf(sub_dir, sizeof(sub_dir), "/groups/group_%u/sprint1/sub", alice_id);
+    CHECK(command(alice_fd, alice_token, FSP_EV_DIR_MKDIR, sprint_dir, NULL, 201, NULL, 0) == 0,
+          "alice mkdir inside group workspace");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_DIR_LIST, sprint_dir, NULL, 200, login_resp,
+                  sizeof(login_resp)) == 0,
+          "bob lists alice's newly created workspace dir via FR-6.7 inheritance");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_DIR_MKDIR, sub_dir, NULL, 201, NULL, 0) == 0,
+          "bob mkdir inside alice's workspace dir via FR-6.7 inheritance");
+
+    /* Protected system roots (/home/<user>, /groups/group_<gid>) cannot be renamed or deleted */
+    CHECK(
+        command(bob2_fd, bob2_tok, FSP_EV_FS_RENAME, expected, "hijacked_group", 403, NULL, 0) == 0,
+        "group member denied 403 renaming /groups/group_<gid>");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_FS_DELETE, expected, NULL, 403, NULL, 0) == 0,
+          "group member denied 403 deleting /groups/group_<gid>");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_RENAME, "/home/alice", "alice_moved", 403, NULL,
+                  0) == 0,
+          "owner denied 403 renaming /home/<user>");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_DELETE, "/home/alice", NULL, 403, NULL, 0) == 0,
+          "owner denied 403 deleting /home/<user>");
+
+    /* Outsider charlie is denied 403 on workspace and inherited subfolder */
+    int charlie_fd = fsp_connect("127.0.0.1", fsp_server_port(server));
+    CHECK(charlie_fd >= 0, "connect charlie");
+    char charlie_tok[65] = {0};
+    const char* c_login = "{\"username\":\"charlie_gw\",\"password\":\"charliepass\"}";
+    CHECK(fsp_send_frame(charlie_fd, FSP_MSG_EVENT_REQ, FSP_EV_AUTH_LOGIN, c_login,
+                         (uint32_t)strlen(c_login)) == 0 &&
+              fsp_recv_frame(charlie_fd, &frame) == 0 && frame.payload != NULL,
+          "charlie login");
+    CHECK(fsp_json_get_str((const char*)frame.payload, "token", charlie_tok, sizeof(charlie_tok)) ==
+              0,
+          "extract charlie token");
+    fsp_frame_free(&frame);
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_DIR_LIST, expected, NULL, 403, NULL, 0) == 0,
+          "outsider denied 403 on group workspace");
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_DIR_LIST, sprint_dir, NULL, 403, NULL, 0) == 0,
+          "outsider denied 403 on inherited workspace subfolder");
+
+    /* Cleanup connections & restore bob's original group_id */
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
+          "charlie logout");
+    fsp_close(charlie_fd);
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
+          "bob2 logout");
+    fsp_close(bob2_fd);
+    CHECK(fsp_user_set_group(admin_id, bob_id, bob_id) == 200, "restore bob group_id");
+    return 0;
+}
+
 static int run_tests(void) {
     int count = 0;
     RUN_TEST(test_navigation_and_listing, count);
@@ -582,6 +681,7 @@ static int run_tests(void) {
     RUN_TEST(test_registration_and_malformed_requests, count);
     RUN_TEST(test_rename_path_length, count);
     RUN_TEST(test_five_clients, count);
+    RUN_TEST(test_group_workspace_and_inheritance, count);
     RUN_TEST(test_logout, count);
     RUN_TEST(test_large_listing, count);
     printf("M3.2: %d integration test groups passed\n", count);

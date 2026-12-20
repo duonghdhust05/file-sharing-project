@@ -474,6 +474,20 @@ int fsp_user_set_group(uint32_t actor_id, uint32_t user_id, uint32_t group_id) {
     return (int)FSP_STATUS_NOT_FOUND;
 }
 
+size_t fsp_user_group_member_count(uint32_t group_id) {
+    if (group_id == 0)
+        return 0;
+
+    size_t count = 0;
+    pthread_mutex_lock(&g_user_lock);
+    for (size_t i = 0; i < g_user_count; ++i) {
+        if (g_users[i].group_id == group_id)
+            ++count;
+    }
+    pthread_mutex_unlock(&g_user_lock);
+    return count;
+}
+
 int fsp_user_remove(uint32_t user_id) {
     if (user_id == 0)
         return -1;

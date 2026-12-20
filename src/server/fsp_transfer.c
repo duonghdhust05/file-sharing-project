@@ -324,8 +324,7 @@ static int upload_finish(client_ctx_t* ctx, const fsp_frame_t* req) {
     u->fp = NULL;
     if (closed != 0)
         goto done;
-    status = (fsp_status_t)fsp_perm_register(u->path, u->owner, FSP_DEFAULT_FILE_PERM,
-                                             FSP_LEVEL_PRIVATE);
+    status = (fsp_status_t)fsp_perm_register_inherit(u->path, u->owner, FSP_DEFAULT_FILE_PERM);
     if (status != FSP_STATUS_CREATED)
         goto done;
     /* POSIX no-clobber publication: link the completed inode under its final
@@ -659,8 +658,7 @@ fsp_status_t manifest_apply(uint32_t user_id, const char* cwd, const char* desti
             goto cleanup;
         }
         snprintf(created[made++], FSP_PATH_MAX, "%s", path);
-        status =
-            (fsp_status_t)fsp_perm_register(path, user_id, FSP_DEFAULT_DIR_PERM, FSP_LEVEL_PRIVATE);
+        status = (fsp_status_t)fsp_perm_register_inherit(path, user_id, FSP_DEFAULT_DIR_PERM);
         if (status != FSP_STATUS_CREATED)
             goto cleanup;
     }

@@ -181,6 +181,11 @@ static void sync_buttons_sensitivity(fsp_gui_app_t *app) {
         gtk_widget_set_sensitive(app->btn_refresh, nav_en);
     if (app->btn_remote_up)
         gtk_widget_set_sensitive(app->btn_remote_up, nav_en);
+    if (app->btn_remote_home)
+        gtk_widget_set_sensitive(app->btn_remote_home, nav_en);
+    if (app->btn_remote_group)
+        gtk_widget_set_sensitive(app->btn_remote_group,
+                                 nav_en && gui_main_has_group_workspace(&app->main_state));
     if (app->entry_remote_path)
         gtk_widget_set_sensitive(app->entry_remote_path, nav_en);
 
@@ -562,6 +567,22 @@ static void on_remote_up_clicked(GtkButton *button, gpointer user_data) {
     request_remote_cd(app, parent);
 }
 
+static void on_remote_home_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->main_state.remote_home[0] == '\0')
+        return;
+    request_remote_cd(app, app->main_state.remote_home);
+}
+
+static void on_remote_group_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || !gui_main_has_group_workspace(&app->main_state))
+        return;
+    request_remote_cd(app, app->main_state.remote_group);
+}
+
 static void on_remote_row_activated(GtkTreeView *tree, GtkTreePath *path, GtkTreeViewColumn *col,
                                     gpointer user_data) {
     (void)col;
@@ -738,6 +759,7 @@ static void on_perm_clicked(GtkButton *button, gpointer user_data) {
     uint64_t id = client_net_post(app->net, &cmd);
     if (id != 0) {
         app->perm_get_req_id = id;
+        app->perm_target_is_dir = is_dir;
         snprintf(app->perm_target_path, sizeof(app->perm_target_path), "%s", target);
         sync_buttons_sensitivity(app);
     } else {
@@ -819,6 +841,10 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(addr), app->entry_remote_path, TRUE, TRUE, 0);
     app->btn_remote_up = gtk_button_new_with_label("↑");
     gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_up, FALSE, FALSE, 0);
+    app->btn_remote_home = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_HOME));
+    gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_home, FALSE, FALSE, 0);
+    app->btn_remote_group = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_GROUP));
+    gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_group, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), addr, FALSE, FALSE, 0);
 
     app->store_remote =
@@ -870,6 +896,8 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
 
     g_signal_connect(app->entry_remote_path, "activate", G_CALLBACK(on_remote_path_activate), app);
     g_signal_connect(app->btn_remote_up, "clicked", G_CALLBACK(on_remote_up_clicked), app);
+    g_signal_connect(app->btn_remote_home, "clicked", G_CALLBACK(on_remote_home_clicked), app);
+    g_signal_connect(app->btn_remote_group, "clicked", G_CALLBACK(on_remote_group_clicked), app);
     g_signal_connect(app->tree_remote, "row-activated", G_CALLBACK(on_remote_row_activated), app);
     g_signal_connect(app->btn_download, "clicked", G_CALLBACK(on_download_clicked), app);
     g_signal_connect(app->btn_mkdir, "clicked", G_CALLBACK(on_mkdir_clicked), app);
@@ -1062,6 +1090,11 @@ void gui_apply_language(fsp_gui_app_t *app, fsp_lang_t lang) {
 
     if (app->lbl_remote)
         gtk_label_set_text(GTK_LABEL(app->lbl_remote), fsp_i18n_tr(lang, FSP_MSG_LBL_REMOTE));
+    if (app->btn_remote_home)
+        gtk_button_set_label(GTK_BUTTON(app->btn_remote_home), fsp_i18n_tr(lang, FSP_MSG_BTN_HOME));
+    if (app->btn_remote_group)
+        gtk_button_set_label(GTK_BUTTON(app->btn_remote_group),
+                             fsp_i18n_tr(lang, FSP_MSG_BTN_GROUP));
     if (app->remote_col_name)
         gtk_tree_view_column_set_title(app->remote_col_name, fsp_i18n_tr(lang, FSP_MSG_COL_NAME));
     if (app->remote_col_size)
@@ -1100,12 +1133,14 @@ void gui_apply_language(fsp_gui_app_t *app, fsp_lang_t lang) {
     app->syncing_lang_ui = false;
 }
 
-void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char *host,
-                           uint16_t port, const char *cwd) {
+void gui_main_show_session(fsp_gui_app_t *app, uint32_t user_id, const char *username,
+                           const char *host, uint16_t port, const char *cwd,
+                           const char *group_workspace) {
     if (!app || !app->main_window)
         return;
 
     gui_dialogs_close_all(app);
+    app->current_user_id = user_id;
     snprintf(app->current_user, sizeof(app->current_user), "%s", username ? username : "");
     snprintf(app->connected_host, sizeof(app->connected_host), "%s", host ? host : "");
     app->connected_port = port;
@@ -1115,7 +1150,9 @@ void gui_main_show_session(fsp_gui_app_t *app, const char *username, const char 
     if (!getcwd(initial_local, sizeof(initial_local))) {
         snprintf(initial_local, sizeof(initial_local), "/");
     }
-    gui_main_state_init(&app->main_state, initial_local, (cwd && cwd[0]) ? cwd : "/");
+    const char *home_dir = (cwd && cwd[0]) ? cwd : "/";
+    gui_main_state_init(&app->main_state, initial_local, home_dir);
+    gui_main_state_set_workspaces(&app->main_state, home_dir, group_workspace);
 
     update_header_label(app);
     gtk_widget_set_sensitive(app->btn_logout, TRUE);

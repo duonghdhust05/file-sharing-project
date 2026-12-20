@@ -146,6 +146,11 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
     if (rc != FSP_STATUS_OK)
         return fsp_send_error(ctx->fd, req->event, rc, "Khong the chuan bi thu muc home");
 
+    char group_path[FSP_PATH_MAX] = {0};
+    rc = fsp_vfs_prepare_group_workspace(user.id, group_path);
+    if (rc != FSP_STATUS_OK)
+        return fsp_send_error(ctx->fd, req->event, rc, "Khong the chuan bi khong gian nhom");
+
     char token[65];
     int src = fsp_session_create(user.id, user.username, token, sizeof(token));
     if (src == FSP_SESSION_ERR_LIMIT && ctx->token[0] != '\0' && ctx->user_id == user.id) {
@@ -176,8 +181,11 @@ static int handle_auth_login(client_ctx_t *ctx, const fsp_frame_t *req) {
     char fields[FSP_PATH_MAX * 6 + 128];
     fsp_json_fields_t jf;
     fsp_jf_init(&jf, fields, sizeof(fields));
+    fsp_jf_int(&jf, "user_id", user.id);
     fsp_jf_str(&jf, "token", token);
     fsp_jf_str(&jf, "home", home_path);
+    if (group_path[0] != '\0')
+        fsp_jf_str(&jf, "group_workspace", group_path);
     if (jf.overflow) {
         fsp_session_destroy(token);
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
@@ -241,8 +249,9 @@ static int handle_perm_get(client_ctx_t *ctx, const fsp_frame_t *req) {
                               "Khong tim thay duong dan");
     }
 
-    if (!fsp_can_access(sess.user_id, path, FSP_ACCESS_READ) &&
-        !fsp_can_access(sess.user_id, path, FSP_ACCESS_SHARE)) {
+    bool can_read = fsp_can_access(sess.user_id, path, FSP_ACCESS_READ);
+    bool can_share = fsp_can_access(sess.user_id, path, FSP_ACCESS_SHARE);
+    if (!can_read && !can_share) {
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_FORBIDDEN,
                               "Tu choi truy cap (Khong co quyen xem)");
     }
@@ -262,6 +271,7 @@ static int handle_perm_get(client_ctx_t *ctx, const fsp_frame_t *req) {
     fsp_jf_int(&jf, "perm_bits", meta.perm_bits);
     fsp_jf_str(&jf, "perm", perm_octal);
     fsp_jf_int(&jf, "sharing_level", meta.sharing_level);
+    fsp_jf_bool(&jf, "can_share", can_share);
     if (jf.overflow) {
         return fsp_send_error(ctx->fd, req->event, (int)FSP_STATUS_INTERNAL_SERVER_ERROR,
                               "Loi dong goi JSON phan hoi");
@@ -398,9 +408,15 @@ static int handle_perm_set(client_ctx_t *ctx, const fsp_frame_t *req) {
     int rc = fsp_perm_update(sess.user_id, path, &upd);
     if (rc != (int)FSP_STATUS_OK) {
         const char *msg = "Loi luu thong tin phan quyen";
-        if (rc == (int)FSP_STATUS_FORBIDDEN)
-            msg = "Tu choi truy cap (Khong co quyen SHARE)";
-        else if (rc == (int)FSP_STATUS_NOT_FOUND)
+        if (rc == (int)FSP_STATUS_FORBIDDEN) {
+            msg = (upd.set_perm_bits || upd.set_level)
+                      ? "Chi chu so huu hoac Admin moi duoc doi quyen r/w/s va muc chia se"
+                      : "Tu choi truy cap (Khong co quyen SHARE)";
+        } else if (rc == (int)FSP_STATUS_BAD_REQUEST) {
+            msg = (upd.has_grant && upd.grant_user_id == cur_meta.owner_id)
+                      ? "Khong the tu chia se cho chinh chu so huu"
+                      : "Yeu cau phan quyen khong hop le";
+        } else if (rc == (int)FSP_STATUS_NOT_FOUND)
             msg = "Khong tim thay duong dan";
         else if (rc == (int)FSP_STATUS_PAYLOAD_TOO_LARGE)
             msg = "Danh sach chia se da dat gioi han toi da (32 nguoi dung)";

@@ -14,13 +14,24 @@ static void perm_format_mask(uint8_t mask, char *out, size_t out_size) {
 static void perm_set_busy(fsp_gui_app_t *app, bool busy) {
     if (!app)
         return;
-    gboolean sens = busy ? FALSE : TRUE;
+    gboolean owner_sens = (!busy && app->perm_can_edit_owner) ? TRUE : FALSE;
+    gboolean share_sens = (!busy && app->perm_can_share) ? TRUE : FALSE;
     if (app->perm_btn_save)
-        gtk_widget_set_sensitive(app->perm_btn_save, sens);
+        gtk_widget_set_sensitive(app->perm_btn_save, owner_sens);
     if (app->perm_btn_add)
-        gtk_widget_set_sensitive(app->perm_btn_add, sens);
+        gtk_widget_set_sensitive(app->perm_btn_add, share_sens);
     if (app->perm_btn_remove)
-        gtk_widget_set_sensitive(app->perm_btn_remove, sens);
+        gtk_widget_set_sensitive(app->perm_btn_remove, share_sens);
+    if (app->perm_entry_user)
+        gtk_widget_set_sensitive(app->perm_entry_user, share_sens);
+    if (app->perm_chk_share_r)
+        gtk_widget_set_sensitive(app->perm_chk_share_r, share_sens);
+    if (app->perm_chk_share_w)
+        gtk_widget_set_sensitive(app->perm_chk_share_w, share_sens);
+    if (app->perm_chk_share_s)
+        gtk_widget_set_sensitive(app->perm_chk_share_s, share_sens);
+    if (app->perm_chk_recursive)
+        gtk_widget_set_sensitive(app->perm_chk_recursive, share_sens);
 }
 
 void gui_dialog_show_error(GtkWindow *parent, const char *title, const char *msg) {
@@ -66,8 +77,7 @@ static void on_perm_save_clicked(GtkButton *btn, gpointer user_data) {
 
     uint16_t bits = gui_perm_bits_from_flags(
         gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_r)),
-        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_w)),
-        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_s)),
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_w)), app->perm_orig_ow_s,
         gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_r)),
         gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_w)),
         gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_s)),
@@ -82,7 +92,8 @@ static void on_perm_save_clicked(GtkButton *btn, gpointer user_data) {
         level = FSP_LEVEL_PUBLIC;
     }
 
-    bool recursive = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
+    bool recursive = app->perm_target_is_dir &&
+                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
 
     client_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
@@ -148,12 +159,15 @@ static void on_perm_share_add_clicked(GtkButton *btn, gpointer user_data) {
         return;
     }
 
-    bool recursive = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
+    bool recursive = app->perm_target_is_dir &&
+                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
     client_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_PERM_GRANT;
     snprintf(cmd.arg1, sizeof(cmd.arg1), "%s", app->perm_target_path);
     snprintf(cmd.arg2, sizeof(cmd.arg2), "%s", clean_user);
+    if (app->perm_can_edit_owner && app->perm_initial_level != FSP_LEVEL_SHARED)
+        snprintf(cmd.arg3, sizeof(cmd.arg3), "SHARED");
     cmd.perm_mask = mask;
     cmd.recursive = recursive;
 
@@ -192,7 +206,8 @@ static void on_perm_share_remove_clicked(GtkButton *btn, gpointer user_data) {
     if (!target_user)
         return;
 
-    bool recursive = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
+    bool recursive = app->perm_target_is_dir &&
+                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive));
     client_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_PERM_REVOKE;
@@ -238,6 +253,47 @@ static gboolean on_perm_delete_event(GtkWidget *w, GdkEvent *e, gpointer user_da
         app->perm_set_req_id = 0;
     }
     return FALSE;
+}
+
+static bool perm_actor_is_owner_or_admin(const fsp_gui_app_t *app, const fsp_perm_info_t *info) {
+    if (!app || !info)
+        return false;
+    if (app->current_user_id != 0u)
+        return app->current_user_id == 1u || app->current_user_id == info->owner_id;
+    return info->owner[0] != '\0' && strcmp(app->current_user, info->owner) == 0;
+}
+
+static void sync_perm_level_ui(fsp_gui_app_t *app) {
+    if (!app || !app->perm_dialog)
+        return;
+    bool is_private = app->perm_rb_private &&
+                      gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_rb_private));
+    bool is_shared =
+        app->perm_rb_shared && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->perm_rb_shared));
+
+    if (app->perm_share_box)
+        gtk_widget_set_visible(app->perm_share_box, is_shared);
+    if (app->perm_chk_recursive)
+        gtk_widget_set_visible(app->perm_chk_recursive, app->perm_target_is_dir);
+
+    bool group_en = app->perm_can_edit_owner && !is_private;
+    if (app->perm_chk_gr_r)
+        gtk_widget_set_sensitive(app->perm_chk_gr_r, group_en);
+    if (app->perm_chk_gr_w)
+        gtk_widget_set_sensitive(app->perm_chk_gr_w, group_en);
+    if (app->perm_chk_gr_s)
+        gtk_widget_set_sensitive(app->perm_chk_gr_s, group_en);
+}
+
+static void on_perm_level_toggled(GtkToggleButton *btn, gpointer user_data) {
+    if (!gtk_toggle_button_get_active(btn))
+        return;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (app && app->perm_target_is_dir && app->perm_initial_level != FSP_LEVEL_PRIVATE &&
+        GTK_WIDGET(btn) == app->perm_rb_private && app->perm_chk_recursive) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_recursive), TRUE);
+    }
+    sync_perm_level_ui(app);
 }
 
 void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
@@ -326,15 +382,37 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     bool ow_r, ow_w, ow_s, gr_r, gr_w, gr_s, ot_r, ot_w, ot_s;
     gui_perm_flags_from_bits(info->perm_bits, &ow_r, &ow_w, &ow_s, &gr_r, &gr_w, &gr_s, &ot_r,
                              &ot_w, &ot_s);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_r), ow_r);
+    /* Owner always has Read & Share (SRS FR-6 Step 2); lock those two checkboxes */
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_r), TRUE);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_w), ow_w);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_s), ow_s);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ow_s), TRUE);
+    gtk_widget_set_sensitive(app->perm_chk_ow_r, FALSE);
+    gtk_widget_set_sensitive(app->perm_chk_ow_s, FALSE);
+
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_r), gr_r);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_w), gr_w);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_gr_s), gr_s);
+
+    /* Others bits are not used by can_access (SRS FR-6); keep read-only with hint */
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ot_r), ot_r);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ot_w), ot_w);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_chk_ot_s), ot_s);
+    gtk_widget_set_sensitive(app->perm_chk_ot_r, FALSE);
+    gtk_widget_set_sensitive(app->perm_chk_ot_w, FALSE);
+    gtk_widget_set_sensitive(app->perm_chk_ot_s, FALSE);
+
+    gtk_widget_set_tooltip_text(lbl_ow, fsp_i18n_tr(app->lang, FSP_MSG_PERM_HINT_OWNER));
+    gtk_widget_set_tooltip_text(lbl_gr, fsp_i18n_tr(app->lang, FSP_MSG_PERM_HINT_GROUP));
+    gtk_widget_set_tooltip_text(lbl_ot, fsp_i18n_tr(app->lang, FSP_MSG_PERM_HINT_OTHERS));
+
+    char hint_buf[512];
+    snprintf(hint_buf, sizeof(hint_buf), "• %s\n• %s",
+             fsp_i18n_tr(app->lang, FSP_MSG_PERM_HINT_GROUP),
+             fsp_i18n_tr(app->lang, FSP_MSG_PERM_HINT_OTHERS));
+    GtkWidget *lbl_hint = gtk_label_new(hint_buf);
+    gtk_label_set_line_wrap(GTK_LABEL(lbl_hint), TRUE);
+    gtk_widget_set_halign(lbl_hint, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(vbox), lbl_hint, FALSE, FALSE, 0);
 
     GtkWidget *level_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_box_pack_start(GTK_BOX(level_box),
@@ -359,9 +437,12 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->perm_rb_private), TRUE);
     }
 
+    app->perm_share_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_box_pack_start(GTK_BOX(vbox), app->perm_share_box, TRUE, TRUE, 0);
+
     GtkWidget *lbl_share = gtk_label_new(fsp_i18n_tr(app->lang, FSP_MSG_PERM_LBL_SHARE_LIST));
     gtk_widget_set_halign(lbl_share, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(vbox), lbl_share, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(app->perm_share_box), lbl_share, FALSE, FALSE, 0);
 
     app->perm_share_store = gtk_list_store_new(SHARE_NUM_COLS, G_TYPE_STRING, G_TYPE_STRING);
     app->perm_share_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(app->perm_share_store));
@@ -392,7 +473,7 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
                                    GTK_POLICY_AUTOMATIC);
     gtk_widget_set_size_request(share_scroll, -1, 100);
     gtk_container_add(GTK_CONTAINER(share_scroll), app->perm_share_tree);
-    gtk_box_pack_start(GTK_BOX(vbox), share_scroll, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(app->perm_share_box), share_scroll, TRUE, TRUE, 0);
 
     GtkWidget *share_ctrl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     app->perm_entry_user = gtk_entry_new();
@@ -410,7 +491,7 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_chk_share_s, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_btn_add, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(share_ctrl), app->perm_btn_remove, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(vbox), share_ctrl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(app->perm_share_box), share_ctrl, FALSE, FALSE, 0);
 
     app->perm_chk_recursive =
         gtk_check_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_PERM_CHK_RECURSIVE));
@@ -425,6 +506,9 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     gtk_box_pack_start(GTK_BOX(btn_box), btn_cancel, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(vbox), btn_box, FALSE, FALSE, 0);
 
+    g_signal_connect(app->perm_rb_private, "toggled", G_CALLBACK(on_perm_level_toggled), app);
+    g_signal_connect(app->perm_rb_shared, "toggled", G_CALLBACK(on_perm_level_toggled), app);
+    g_signal_connect(app->perm_rb_public, "toggled", G_CALLBACK(on_perm_level_toggled), app);
     g_signal_connect(app->perm_btn_add, "clicked", G_CALLBACK(on_perm_share_add_clicked), app);
     g_signal_connect(app->perm_btn_remove, "clicked", G_CALLBACK(on_perm_share_remove_clicked),
                      app);
@@ -432,7 +516,19 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path,
     g_signal_connect(btn_cancel, "clicked", G_CALLBACK(on_perm_cancel_clicked), app);
     g_signal_connect(app->perm_dialog, "delete-event", G_CALLBACK(on_perm_delete_event), app);
 
+    app->perm_orig_ow_s = ow_s;
+    app->perm_initial_level = info->sharing_level;
+    app->perm_can_edit_owner = perm_actor_is_owner_or_admin(app, info);
+    app->perm_can_share = info->can_share || app->perm_can_edit_owner;
+
+    gtk_widget_set_sensitive(app->perm_chk_ow_w, app->perm_can_edit_owner);
+    gtk_widget_set_sensitive(app->perm_rb_private, app->perm_can_edit_owner);
+    gtk_widget_set_sensitive(app->perm_rb_shared, app->perm_can_edit_owner);
+    gtk_widget_set_sensitive(app->perm_rb_public, app->perm_can_edit_owner);
+    perm_set_busy(app, false);
+
     gtk_widget_show_all(app->perm_dialog);
+    sync_perm_level_ui(app);
 }
 
 void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev) {
@@ -473,6 +569,8 @@ void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev)
             }
             if (app->perm_entry_user)
                 gtk_entry_set_text(GTK_ENTRY(app->perm_entry_user), "");
+            if (app->perm_can_edit_owner)
+                app->perm_initial_level = FSP_LEVEL_SHARED;
         } else if (ev->cmd_type == CMD_PERM_REVOKE && app->perm_share_store) {
             GtkTreeIter iter;
             gboolean valid =

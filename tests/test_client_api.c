@@ -2302,6 +2302,153 @@ cleanup:
     return 0;
 }
 
+/* @covers: UC02, UC04, FR-6.7, NFR-E2 */
+static int test_tier3_login_group_workspace_and_cd(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    char saved_cwd[512] = {0};
+    char tmp_dir[] = "/tmp/fsp_m4_gw_XXXXXX";
+    fsp_server_t *srv = NULL;
+    pthread_t srv_th;
+    int srv_running = 0;
+    fsp_client_t cli_a, cli_b, cli_solo;
+    fsp_client_init(&cli_a);
+    fsp_client_init(&cli_b);
+    fsp_client_init(&cli_solo);
+
+    if (getcwd(saved_cwd, sizeof(saved_cwd)) == NULL || mkdtemp(tmp_dir) == NULL ||
+        chdir(tmp_dir) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (mkdir("storage", 0700) != 0 || mkdir("storage/server_root", 0755) != 0 ||
+        fsp_user_db_init("storage/users.json") != 0 || fsp_session_init() != 0 ||
+        fsp_perm_db_init("storage/permissions.json") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    uint32_t admin_id = 0, a_id = 0, b_id = 0, solo_id = 0;
+    if (fsp_user_register("admin_gw", "adminpass1", NULL, &admin_id) != 201 ||
+        fsp_user_register("an_gw", "pass1234", NULL, &a_id) != 201 ||
+        fsp_user_register("binh_gw", "pass1234", NULL, &b_id) != 201 ||
+        fsp_user_register("solo_gw", "pass1234", NULL, &solo_id) != 201 ||
+        fsp_user_set_group(admin_id, b_id, a_id) != 200) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    if (fsp_vfs_register_handlers() != 0 || fsp_transfer_register_handlers() != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv = fsp_server_create(0, 8);
+    if (!srv) {
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_server_set_verbose(srv, 0);
+    if (pthread_create(&srv_th, NULL, run_real_server, srv) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    srv_running = 1;
+    uint16_t port = fsp_server_port(srv);
+
+    /* Solo user gets empty group_dir */
+    if (fsp_client_connect(&cli_solo, "127.0.0.1", port) != 0 ||
+        fsp_client_login(&cli_solo, "solo_gw", "pass1234") != 200 ||
+        strcmp(cli_solo.home_dir, "/home/solo_gw") != 0 || cli_solo.group_dir[0] != '\0') {
+        fprintf(stderr, "[FAIL] solo user login workspace mismatch (home=%s group=%s)\n",
+                cli_solo.home_dir, cli_solo.group_dir);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Group members an_gw & binh_gw receive /groups/group_<a_id> */
+    char expected_gw[64];
+    snprintf(expected_gw, sizeof(expected_gw), "/groups/group_%u", a_id);
+    if (fsp_client_connect(&cli_a, "127.0.0.1", port) != 0 ||
+        fsp_client_login(&cli_a, "an_gw", "pass1234") != 200 ||
+        strcmp(cli_a.group_dir, expected_gw) != 0) {
+        fprintf(stderr, "[FAIL] an_gw group_dir mismatch (%s vs %s)\n", cli_a.group_dir,
+                expected_gw);
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_connect(&cli_b, "127.0.0.1", port) != 0 ||
+        fsp_client_login(&cli_b, "binh_gw", "pass1234") != 200 ||
+        strcmp(cli_b.group_dir, expected_gw) != 0) {
+        fprintf(stderr, "[FAIL] binh_gw group_dir mismatch (%s vs %s)\n", cli_b.group_dir,
+                expected_gw);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Switch into group workspace, mkdir by an_gw, list by binh_gw, 403 for solo_gw */
+    char sub[128];
+    snprintf(sub, sizeof(sub), "%s/team_docs", expected_gw);
+    if (cli_a.user_id != a_id || cli_b.user_id != b_id || cli_solo.user_id != solo_id ||
+        fsp_client_cd(&cli_a, cli_a.group_dir) != 200 || fsp_client_mkdir(&cli_a, sub) != 201 ||
+        fsp_client_cd(&cli_b, sub) != 200 || fsp_client_cd(&cli_solo, expected_gw) != 403) {
+        fprintf(stderr, "[FAIL] group workspace user_id/cd/mkdir/403 check failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Atomic grant_perm_with_level on PRIVATE dir -> immediately SHARED & solo_gw sees
+     * can_share=false while an_gw sees can_share=true */
+    if (fsp_client_mkdir(&cli_a, "/home/an_gw/priv_share") != 201 ||
+        fsp_client_grant_perm_with_level(&cli_a, "/home/an_gw/priv_share", "solo_gw",
+                                         FSP_ACCESS_READ, "SHARED", false) != 200) {
+        fprintf(stderr, "[FAIL] atomic grant_perm_with_level SHARED failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_perm_info_t pi_owner, pi_reader;
+    if (fsp_client_get_perm(&cli_a, "/home/an_gw/priv_share", &pi_owner) != 200 ||
+        !pi_owner.can_share || pi_owner.sharing_level != FSP_LEVEL_SHARED ||
+        fsp_client_get_perm(&cli_solo, "/home/an_gw/priv_share", &pi_reader) != 200 ||
+        pi_reader.can_share) {
+        fprintf(stderr, "[FAIL] PERM_GET can_share/level mismatch\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Logout clears user_id, group_dir and home_dir */
+    if (fsp_client_logout(&cli_a) != 0 || cli_a.user_id != 0 || cli_a.group_dir[0] != '\0' ||
+        cli_a.home_dir[0] != '\0') {
+        fprintf(stderr, "[FAIL] logout did not clear workspace fields\n");
+        rc = 1;
+        goto cleanup;
+    }
+    (void)fsp_client_logout(&cli_b);
+    (void)fsp_client_logout(&cli_solo);
+
+cleanup:
+    fsp_client_disconnect(&cli_a);
+    fsp_client_disconnect(&cli_b);
+    fsp_client_disconnect(&cli_solo);
+    if (srv) {
+        fsp_server_request_stop(srv);
+        if (srv_running)
+            pthread_join(srv_th, NULL);
+        fsp_server_destroy(srv);
+    }
+    dispatcher_reset();
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+    if (saved_cwd[0] != '\0' && chdir(saved_cwd) != 0)
+        rc = 1;
+    rm_rf_dir(tmp_dir);
+    if (rc != 0)
+        return rc;
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -2322,6 +2469,7 @@ int main(void) {
     RUN_TEST(test_m4_slice1_logout_broken_socket_disconnects, passed);
     RUN_TEST(test_m4_probe5_download_folder_rejects_malicious_manifest, passed);
     RUN_TEST(test_m4_f4_upload_folder_rejects_oversized_rel_path, passed);
+    RUN_TEST(test_tier3_login_group_workspace_and_cd, passed);
 
     printf("\n=== ALL %d CLIENT API TESTS PASSED ===\n", passed);
     return 0;

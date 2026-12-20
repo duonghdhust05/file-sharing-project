@@ -64,6 +64,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_FRAME_LOG] = {"COMMAND LOG", "NHẬT KÝ LỆNH"},
     [FSP_MSG_LBL_LOCAL] = {"LOCAL:", "CỤC BỘ:"},
     [FSP_MSG_LBL_REMOTE] = {"REMOTE:", "MÁY CHỦ:"},
+    [FSP_MSG_BTN_HOME] = {"Home", "Cá nhân"},
+    [FSP_MSG_BTN_GROUP] = {"Group", "Nhóm"},
     [FSP_MSG_COL_NAME] = {"Name", "Tên"},
     [FSP_MSG_COL_SIZE] = {"Size", "Kích thước"},
     [FSP_MSG_COL_PERM] = {"Permissions", "Quyền"},
@@ -162,6 +164,15 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_PERM_BTN_REMOVE] = {"Remove", "Xóa"},
     [FSP_MSG_PERM_CHK_RECURSIVE] = {"Apply recursively to all contents inside folder",
                                     "Áp dụng cho toàn bộ bên trong thư mục"},
+    [FSP_MSG_PERM_HINT_OWNER] = {"Owner always has Read & Share; toggle Write for read-only.",
+                                 "Chủ sở hữu luôn có Đọc & Chia sẻ; tắt Ghi để đặt chỉ đọc."},
+    [FSP_MSG_PERM_HINT_GROUP] =
+        {"Group bits apply to same-group members when Shared or Public.",
+         "Quyền Nhóm áp dụng cho thành viên cùng nhóm khi chọn Chia sẻ / Công khai."},
+    [FSP_MSG_PERM_HINT_OTHERS] =
+        {"Others access is controlled by Sharing Level (Public = read-only) or Share list.",
+         "Người ngoài được điều khiển qua Mức chia sẻ (Công khai = chỉ đọc) hoặc Danh sách chia "
+         "sẻ."},
     [FSP_MSG_PERM_BTN_SAVE] = {"Save", "Lưu"},
     [FSP_MSG_PERM_BTN_CANCEL] = {"Cancel", "Hủy"},
     [FSP_MSG_PERM_ERR_TITLE] = {"Permission Error", "Lỗi phân quyền"},

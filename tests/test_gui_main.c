@@ -624,6 +624,27 @@ static int test_m4_slice3_reset_pending_blocks_stale_responses(void) {
     return 0;
 }
 
+/* @covers: UC02, UC04, FR-6.7, NFR-F2 */
+static int test_gui_main_workspace_shortcuts(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+    CHECK(strcmp(st.remote_home, "/home/an") == 0, "default remote_home mirrors initial cwd");
+    CHECK(!gui_main_has_group_workspace(&st), "solo user has no group workspace initially");
+
+    gui_main_state_set_workspaces(&st, "/home/an", "/groups/group_2");
+    CHECK(gui_main_has_group_workspace(&st), "group workspace detected when non-empty");
+    CHECK(strcmp(st.remote_group, "/groups/group_2") == 0, "group workspace path stored");
+
+    gui_main_state_set_workspaces(&st, "/home/an", "");
+    CHECK(!gui_main_has_group_workspace(&st), "empty group clears group workspace");
+
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_HOME), "Home") == 0, "EN Home label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_GROUP), "Group") == 0, "EN Group label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_HOME), "Cá nhân") == 0, "VI Home label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_GROUP), "Nhóm") == 0, "VI Group label");
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -638,6 +659,7 @@ int main(void) {
     RUN_TEST(test_i18n_english_errors_log_and_queue, passed);
     RUN_TEST(test_nfr_d4_conn_state_events_and_i18n, passed);
     RUN_TEST(test_m4_slice3_reset_pending_blocks_stale_responses, passed);
+    RUN_TEST(test_gui_main_workspace_shortcuts, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

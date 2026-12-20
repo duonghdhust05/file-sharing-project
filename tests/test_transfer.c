@@ -866,6 +866,47 @@ static int test_nfr_g6_chunk_boundary_fuzz(void) {
     return 0;
 }
 
+/* @covers: UC08, UC09, UC13, FR-6.7, NFR-E2 */
+static int test_group_workspace_upload_inheritance(void) {
+    CHECK(fsp_user_set_group(FSP_ADMIN_USER_ID, bob_id, alice_id) == 200,
+          "move bob into alice group");
+    char gpath[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_group_workspace(alice_id, gpath) == 200 && gpath[0] != '\0',
+          "prepare group workspace for alice/bob");
+
+    char remote_file[FSP_PATH_MAX] = {0};
+    snprintf(remote_file, sizeof(remote_file), "/groups/group_%u/team_doc.bin", alice_id);
+    CHECK(create_source("gw_src.bin", 4096) == 0, "create source for group upload");
+    CHECK(upload_source(&alice, remote_file, "gw_src.bin", 4096) == 0,
+          "alice uploads into group workspace");
+
+    fsp_path_meta_t meta;
+    CHECK(fsp_perm_get_meta(remote_file, &meta) == 0 && meta.group_id == alice_id &&
+              meta.sharing_level == FSP_LEVEL_SHARED && (meta.perm_bits & 0070u) == 0070u,
+          "uploaded file inherits group workspace group_id, SHARED, and group bits");
+
+    CHECK(download_to(&bob, remote_file, "gw_dst.bin", 4096) == 0 &&
+              compare_files("gw_src.bin", "gw_dst.bin") == 0,
+          "bob immediately downloads alice's uploaded file in group workspace");
+
+    /* Outsider is denied 403 */
+    uint32_t outsider_id = 0;
+    CHECK(fsp_user_register("outsider_gw", "password123", NULL, &outsider_id) == 201,
+          "register outsider");
+    test_client outsider = {.fd = -1};
+    CHECK(connect_client(&outsider, "outsider_gw") == 0, "login outsider");
+    CHECK(request(&outsider, FSP_EV_FILE_DOWNLOAD_REQ, remote_file, NULL, 0, 403, NULL, 0) == 0,
+          "outsider denied 403 downloading from group workspace");
+    CHECK(request(&outsider, FSP_EV_AUTH_LOGOUT, NULL, NULL, 0, 200, NULL, 0) == 0,
+          "logout outsider");
+    close_client(&outsider);
+
+    CHECK(fsp_user_set_group(FSP_ADMIN_USER_ID, bob_id, bob_id) == 200, "restore bob group");
+    unlink("gw_src.bin");
+    unlink("gw_dst.bin");
+    return 0;
+}
+
 static int run_tests(int large) {
     if (large) {
         struct rusage before, after;
@@ -894,6 +935,7 @@ static int run_tests(int large) {
     RUN_TEST(test_concurrent_transfers, count);
     RUN_TEST(test_adversarial_multichunk_and_download_edges, count);
     RUN_TEST(test_nfr_g6_chunk_boundary_fuzz, count);
+    RUN_TEST(test_group_workspace_upload_inheritance, count);
     CHECK_NO_PART_FILES("storage/server_root/home/alice");
     printf("M3.3: %d integration test groups passed\n", count);
     return 0;

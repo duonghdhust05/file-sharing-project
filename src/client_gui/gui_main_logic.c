@@ -38,6 +38,24 @@ void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char
              (local_cwd && local_cwd[0] != '\0') ? local_cwd : "/");
     snprintf(st->remote_cwd, sizeof(st->remote_cwd), "%s",
              (remote_cwd && remote_cwd[0] != '\0') ? remote_cwd : "/");
+    snprintf(st->remote_home, sizeof(st->remote_home), "%s", st->remote_cwd);
+    st->remote_group[0] = '\0';
+}
+
+void gui_main_state_set_workspaces(gui_main_state_t *st, const char *home_dir,
+                                   const char *group_dir) {
+    if (!st)
+        return;
+    if (home_dir && home_dir[0] != '\0')
+        snprintf(st->remote_home, sizeof(st->remote_home), "%s", home_dir);
+    if (group_dir && group_dir[0] != '\0')
+        snprintf(st->remote_group, sizeof(st->remote_group), "%s", group_dir);
+    else
+        st->remote_group[0] = '\0';
+}
+
+bool gui_main_has_group_workspace(const gui_main_state_t *st) {
+    return st != NULL && st->remote_group[0] != '\0';
 }
 
 void gui_main_state_reset_pending(gui_main_state_t *st) {

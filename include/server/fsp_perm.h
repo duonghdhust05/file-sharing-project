@@ -53,6 +53,14 @@ bool fsp_can_access(uint32_t user_id, const char *path, fsp_access_t access);
 int fsp_perm_register(const char *path, uint32_t owner_id, uint16_t perm_bits,
                       fsp_sharing_level_t level);
 
+/**
+ * Đăng ký quyền cho đường dẫn mới có thừa hưởng từ thư mục cha (SRS FR-6.7):
+ * Nếu thư mục cha không phải system container ("/", "/home", "/groups") và có
+ * sharing_level != PRIVATE, mục mới tự thừa hưởng group_id, sharing_level, acl
+ * và bộ bit Nhóm (0070) của cha; ngược lại dùng default_perm_bits + PRIVATE.
+ */
+int fsp_perm_register_inherit(const char *path, uint32_t owner_id, uint16_t default_perm_bits);
+
 /** Xóa thông tin phân quyền của đường dẫn */
 int fsp_perm_remove(const char *path);
 

@@ -26,9 +26,12 @@ typedef struct {
     int fd;
     bool is_connected;
     bool is_logged_in;
+    uint32_t user_id;
     char token[65];
     char username[64];
     char current_dir[512];
+    char home_dir[512];
+    char group_dir[512];
     char last_error[256];
 } fsp_client_t;
 
@@ -64,6 +67,7 @@ typedef struct {
     uint32_t group_id;
     uint16_t perm_bits;
     fsp_sharing_level_t sharing_level;
+    bool can_share;
     char owner[64];
     fsp_share_entry_t share_list[FSP_CLIENT_MAX_SHARES];
     size_t share_count;
@@ -193,6 +197,10 @@ int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, c
 /** Cấp quyền chia sẻ đích danh cho một user (mask = FSP_ACCESS_READ | WRITE | SHARE) */
 int fsp_client_grant_perm(fsp_client_t *cli, const char *path, const char *username, uint8_t mask,
                           bool recursive);
+
+/** Cấp quyền chia sẻ đích danh kèm tùy chọn đổi level nguyên tử (VD level="SHARED", hoặc NULL) */
+int fsp_client_grant_perm_with_level(fsp_client_t *cli, const char *path, const char *username,
+                                     uint8_t mask, const char *level, bool recursive);
 
 /** Thu hồi quyền chia sẻ đích danh của một user */
 int fsp_client_revoke_perm(fsp_client_t *cli, const char *path, const char *username,

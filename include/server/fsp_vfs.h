@@ -44,6 +44,13 @@ int fsp_vfs_register_handlers(void);
  * user_id must identify a real user; out_home must have FSP_PATH_MAX bytes. */
 fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]);
 
+/* Group Workspace integration (FR-6.7): if user belongs to a shared group
+ * (group_id != user_id or >= 2 members share group_id), ensure /groups and
+ * /groups/group_<gid> (owner=Admin, group_id=gid, 0770, SHARED) exist and
+ * write its virtual path to out_group. For solo users, out_group is set to ""
+ * and FSP_STATUS_OK is returned. */
+fsp_status_t fsp_vfs_prepare_group_workspace(uint32_t user_id, char out_group[FSP_PATH_MAX]);
+
 /* Shared M3 filesystem critical section: VFS -> permission DB -> user DB.
  * Do not hold while waiting for socket I/O. */
 void fsp_vfs_lock(void);

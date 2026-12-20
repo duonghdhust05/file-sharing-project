@@ -37,6 +37,8 @@ struct client_net {
 
     /* Trạng thái phiên & thông tin đăng nhập Mode 2 (chỉ worker thread truy cập) */
     fsp_client_t cli;
+    char connected_host[256];
+    uint16_t connected_port;
     size_t active_ep_idx;
     bool has_session_creds;
     char saved_user[64];
@@ -376,6 +378,18 @@ static void on_net_progress(size_t done, size_t total, void *userdata) {
     pctx->net->dispatch_fn(ev, pctx->net->ui_ctx);
 }
 
+static bool socket_is_alive(int fd) {
+    if (fd < 0)
+        return false;
+    char probe;
+    ssize_t r = recv(fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (r == 0)
+        return false;
+    if (r < 0)
+        return errno == EAGAIN || errno == EWOULDBLOCK;
+    return true;
+}
+
 static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, client_net_event_t *ev) {
     fsp_client_t *cli = &net->cli;
     cli->last_error[0] = '\0';
@@ -385,19 +399,32 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
     switch (cmd->type) {
         case CMD_CONNECT: {
             clear_session_creds(net);
+            if (cli->is_connected && !cli->is_logged_in && net->connected_port == cmd->port &&
+                strcmp(net->connected_host, cmd->arg1) == 0 && socket_is_alive(cli->fd)) {
+                ev->status = 0;
+                record_connected_endpoint(net, cmd->arg1, cmd->port);
+                break;
+            }
             ev->status = fsp_client_connect(cli, cmd->arg1, cmd->port);
             if (ev->status == 0) {
+                copy_str_trunc(net->connected_host, sizeof(net->connected_host), cmd->arg1);
+                net->connected_port = cmd->port;
                 pthread_mutex_lock(&net->mu);
                 uint32_t io_to = net->resilience.io_timeout_ms;
                 pthread_mutex_unlock(&net->mu);
                 apply_client_io_timeout(cli->fd, io_to);
                 record_connected_endpoint(net, cmd->arg1, cmd->port);
+            } else {
+                net->connected_host[0] = '\0';
+                net->connected_port = 0;
             }
             break;
         }
         case CMD_DISCONNECT:
             clear_session_creds(net);
             fsp_client_disconnect(cli);
+            net->connected_host[0] = '\0';
+            net->connected_port = 0;
             ev->status = 0;
             break;
         case CMD_PING:
@@ -410,7 +437,9 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             clear_session_creds(net);
             ev->status = fsp_client_login(cli, cmd->arg1, cmd->arg2);
             if (ev->status == (int)FSP_STATUS_OK) {
+                ev->user_id = cli->user_id;
                 snprintf(ev->path, sizeof(ev->path), "%s", cli->current_dir);
+                snprintf(ev->group_workspace, sizeof(ev->group_workspace), "%s", cli->group_dir);
                 save_session_creds(net, cmd->arg1, cmd->arg2, cli->current_dir);
             }
             break;
@@ -504,7 +533,8 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
             break;
         case CMD_PERM_GRANT:
             ev->status =
-                fsp_client_grant_perm(cli, cmd->arg1, cmd->arg2, cmd->perm_mask, cmd->recursive);
+                fsp_client_grant_perm_with_level(cli, cmd->arg1, cmd->arg2, cmd->perm_mask,
+                                                 cmd->arg3[0] ? cmd->arg3 : NULL, cmd->recursive);
             break;
         case CMD_PERM_REVOKE:
             ev->status = fsp_client_revoke_perm(cli, cmd->arg1, cmd->arg2, cmd->recursive);
