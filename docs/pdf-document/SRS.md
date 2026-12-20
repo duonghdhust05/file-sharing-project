@@ -194,14 +194,14 @@ sequenceDiagram
 ### FR-2 Lệnh quản lý file kiểu FTP (R2)
 | Mã | Sự kiện FSP | Tương đương FTP | Yêu cầu | Ưu tiên |
 |:---|:---|:---|:---|:-:|
-| FR-2.1 | `DIR_LIST` | `LIST` | Trả về tên, loại (file/thư mục), kích thước, thời gian sửa, chủ sở hữu, quyền, mức chia sẻ. Cần quyền `READ` trên thư mục. | MUST |
-| FR-2.2 | `DIR_CHANGE` | `CWD` | Đổi thư mục hiện tại của phiên; hỗ trợ đường dẫn tuyệt đối, tương đối, `..`. | MUST |
-| FR-2.3 | `DIR_PWD` | `PWD` | Trả về đường dẫn ảo hiện tại (ví dụ `/home/an/BaoCao`). | MUST |
-| FR-2.4 | `DIR_MKDIR` | `MKD` | Tạo thư mục mới, cần quyền `WRITE` trên thư mục cha. | MUST |
-| FR-2.5 | `FS_DELETE` | `DELE` / `RMD` | Xóa file hoặc thư mục rỗng, cần quyền `WRITE`. | SHOULD |
-| FR-2.6 | `FS_RENAME` | `RNFR`+`RNTO` | Đổi tên trong cùng thư mục, cần quyền `WRITE`. | SHOULD |
+| FR-2.1 | `DIR_LIST` | `LIST` | Trả tên, loại, kích thước, mtime, owner dạng username, quyền octal và mức chia sẻ. Cần READ thư mục; từng mục con chỉ xuất khi có READ và metadata (Zero-Leak); bỏ symlink/`.part`. Wire JSON `status,path,count` + TSV 7 cột; owner fallback ID số nếu không tra được user. | MUST |
+| FR-2.2 | `DIR_CHANGE` | `CWD` | Đổi cwd riêng của phiên tới thư mục có READ; hỗ trợ path tuyệt đối/tương đối, `..` trong biên gốc; vượt gốc trả `403`, cwd giữ nguyên. | MUST |
+| FR-2.3 | `DIR_PWD` | `PWD` | Trả đường dẫn ảo hiện tại trong trường `path`; kiểm tra cwd còn tồn tại và có READ, trả `404` nếu cwd bị xóa. | MUST |
+| FR-2.4 | `DIR_MKDIR` | `MKD` | Tạo thư mục mới, cần WRITE cha; metadata `0755 PRIVATE`, thành công `201`. Lỗi lưu metadata thì hoàn tác thư mục vừa tạo. | MUST |
+| FR-2.5 | `FS_DELETE` | `DELE` / `RMD` | Xóa file hoặc thư mục rỗng, cần WRITE đối tượng; không rỗng/busy upload trả `409` khi tới nhánh kiểm tra. Xóa metadata trước unlink; lỗi đĩa khôi phục metadata. | SHOULD |
+| FR-2.6 | `FS_RENAME` | `RNFR`+`RNTO` | Đổi tên cùng cha bằng `path,new_name`; cần WRITE, không ghi đè, chặn đụng upload (`409`). Đổi metadata cả cây trước rename đĩa; lỗi đĩa hoàn tác metadata. | SHOULD |
 
-**Quy tắc chung:** client chỉ thấy **đường dẫn ảo** bắt đầu bằng `/`. Server ánh xạ `/` → `./storage/server_root`. Mọi đường dẫn sau khi chuẩn hóa nằm ngoài thư mục này đều bị từ chối (`403`).
+**Quy tắc chung:** client chỉ thấy **đường dẫn ảo** bắt đầu bằng `/`. Server ánh xạ `/` → `./storage/server_root`. `fsp_vfs_normalize_virtual()` chuẩn hóa từ vựng, `vfs_resolve()` kiểm tra realpath, thao tác đĩa dùng FD nofollow + `*at()`; vượt gốc trả `403`. Khóa lồng `fsp_vfs_lock → g_perm_lock → g_user_lock`, nhả VFS trước socket. Các rollback là xử lý lỗi trong tiến trình; rollback thất bại trả `500`, không cam kết giao dịch chống mất điện.
 
 ### FR-3 Upload/Download file (R3)
 | Mã | Yêu cầu | Ưu tiên |
@@ -209,26 +209,28 @@ sequenceDiagram
 | FR-3.1 | File được gửi thành các khối tối đa **64 KB** (`FILE_CHUNK`), mỗi khối có `FileChunkHeader` 88 byte kèm CRC32. | MUST |
 | FR-3.2 | Bên gửi và bên nhận chỉ dùng **bộ đệm cố định**, không đọc cả file vào RAM. | MUST |
 | FR-3.3 | Bên nhận kiểm tra CRC32 từng khối; sai → hủy phiên truyền, xóa file tạm, báo lỗi. | MUST |
-| FR-3.4 | Upload ghi vào file `.part`, chỉ đổi tên thành file thật khi nhận đủ và hợp lệ. | MUST |
-| FR-3.5 | Upload trùng tên → `409` (không ghi đè). | MUST |
+| FR-3.4 | Upload ghi `.part`, chỉ publish file thật khi đủ và hợp lệ: server đăng ký metadata `0644 PRIVATE`, `linkat` không ghi đè rồi unlink `.part`; lỗi publish hoàn tác metadata mới. Đây là cơ chế hiện thực tính nguyên tử, không dùng rename có thể đè đích. | MUST |
+| FR-3.5 | Upload trùng tên/đích đã được reservation → `409`, không ghi đè; một upload hoạt động/socket. Re-check phiên và WRITE cha từng chunk/finish, READ từng chunk download. | MUST |
 | FR-3.6 | Kiểm tra thêm SHA-256 toàn file khi kết thúc. | COULD |
 
 ### FR-4 Upload/Download thư mục (R4)
 | Mã | Yêu cầu | Ưu tiên |
 |:---|:---|:-:|
-| FR-4.1 | Bên gửi duyệt đệ quy thư mục (`opendir`/`readdir`), tạo **danh sách (manifest)** gồm đường dẫn tương đối của từng thư mục con và file. | MUST |
-| FR-4.2 | Bên nhận tạo trước toàn bộ thư mục con theo manifest, sau đó lần lượt nhận từng file bằng cơ chế FR-3. | MUST |
-| FR-4.3 | Download thư mục: server chỉ đưa vào manifest những mục người dùng có quyền `READ`; mục bị bỏ qua được báo lại cho client. | MUST |
-| FR-4.4 | Kết quả: cấu trúc thư mục và nội dung file ở đích giống hệt nguồn. | MUST |
+| FR-4.1 | Bên gửi duyệt đệ quy, bỏ symlink, tạo manifest cha trước con: JSON dòng đầu `token,path` + TSV `d⇥rel`/`f⇥rel⇥size`, tối đa 1024 mục trong frame 128 KB; không thành phần `.`/`..`/`.part`, không trùng. | MUST |
+| FR-4.2 | Upload: server tạo root đích mới và các dir/metadata, trả `201,dirs` gồm root; chưa tạo placeholder file. Lỗi pha manifest rollback ngược các dir/metadata vừa tạo; sau đó client upload mỗi file bằng FR-3, không rollback toàn batch nếu file lỗi. | MUST |
+| FR-4.3 | Download: READ root và từng mục; trả JSON `status,count,skipped` + TSV chỉ mục có READ. `skipped` là số đếm, không tên bị chặn; dir bị chặn tính 1 và không duyệt con; symlink/`.part` không tính vào skipped. | MUST |
+| FR-4.4 | Khi mọi file hoàn tất: cấu trúc/byte các mục được hỗ trợ và được phép đọc khớp nguồn (bỏ symlink). Lỗi file dọn `.part` của file đó; giữ các mục đã hoàn tất. | MUST |
 
 ### FR-5 Tìm kiếm (R5)
 | Mã | Yêu cầu | Ưu tiên |
 |:---|:---|:-:|
-| FR-5.1 | Tìm theo **chuỗi con trong tên file**, không phân biệt hoa thường. | MUST |
-| FR-5.2 | Lọc thêm theo đuôi file (ví dụ `.pdf`). | SHOULD |
-| FR-5.3 | Chỉ trả về file người dùng có quyền `READ`. | MUST |
-| FR-5.4 | Kết quả có đường dẫn ảo đầy đủ để client gọi download trực tiếp. | MUST |
+| FR-5.1 | Tìm substring trong basename regular file, không phân biệt ASCII hoa/thường; UTF-8 ngoài ASCII so byte, không Unicode case-fold. Keyword không rỗng, không ký tự điều khiển. | MUST |
+| FR-5.2 | Lọc thêm suffix đuôi file, ví dụ `pdf`/`.pdf` hoặc `.tar.gz`, không phân biệt ASCII hoa/thường. | SHOULD |
+| FR-5.3 | Chỉ trả regular file có READ và metadata; PRIVATE + 0666 của user khác vẫn bị lọc. Bỏ symlink/`.part`, duyệt qua cha PRIVATE để tìm file con đã chia sẻ; giới hạn 100 sau lọc. | MUST |
+| FR-5.4 | JSON `status,count` + TSV `path⇥size⇥owner` (owner username, fallback ID số nếu không tra được user); không khớp thì count 0, TSV rỗng. Download theo path ảo đầy đủ kiểm tra lại quyền. | MUST |
 | FR-5.5 | Tìm bằng biểu thức chính quy. | WON'T |
+
+> **Đối chiếu As-Built M3:** [SDD §6](SDD.md#6-m3--hệ-thống-file-ảo-truyền-dữ-liệu--tìm-kiếm-vũ-nhật-minh-dương) và UC04–07/10–12; baseline `48b1af8`. Phiên bản toàn SRS/SDD do M4 hợp nhất ở GATE 1.
 
 ### FR-6 Phân quyền kiểu Linux (R6)
 

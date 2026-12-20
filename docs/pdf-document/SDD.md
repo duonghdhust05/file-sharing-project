@@ -415,62 +415,76 @@ int  fsp_perm_set_recursive(uint32_t actor_id, const char *path, uint16_t perm_b
 
 ## 6. M3 — HỆ THỐNG FILE ẢO, TRUYỀN DỮ LIỆU & TÌM KIẾM (Vũ Nhật Minh Dương)
 
-### 6.1 Chuẩn hóa đường dẫn & chặn path traversal (`vfs_resolve`)
-```
-vfs_resolve(cwd, input, must_exist, out_vpath, out_realpath):
-    1. Nếu input bắt đầu bằng "/" thì p = input, ngược lại p = cwd + "/" + input
-    2. Chuẩn hóa từ vựng: tách theo "/", bỏ "" và ".", ".." thì bỏ phần tử trước.
-       Nếu ".." vượt lên trên "/"                → trả 403 (cố ý thoát gốc)
-       → out_vpath (luôn bắt đầu "/")
-    3. real = realpath(SERVER_ROOT) + out_vpath
-    4. Nếu must_exist: r = realpath(real)  (404 nếu không tồn tại)
-       Ngược lại (tạo mới): r = realpath(dirname(real)) + "/" + basename(real)
-    5. r phải bằng root hoặc bắt đầu bằng root + "/"  → nếu không: 403 (thoát qua symlink)
-```
-* Kết quả: `cd ../../..` từ `/home/an` → `403`, `cwd` giữ nguyên; `../../etc/passwd` → `403`.
-* Tên file từ client không được chứa `/` (với `new_name`, tên trong manifest phải là đường dẫn tương đối không có `..`).
+> Đồng bộ As-Built trên baseline `48b1af8`. Phạm vi M3: FR-2..FR-5; 7 UC thuộc M3 đạt `v1.5 As-Built — 28 NFR`. M4 hợp nhất phiên bản toàn tài liệu ở GATE 1; mục này không xác nhận GATE 1 hoặc kết quả CI toàn nhóm.
 
-### 6.2 Lệnh kiểu FTP
-| Lệnh | Hiện thực | Quyền cần |
-|:---|:---|:---|
-| `DIR_LIST` | `opendir/readdir/stat`, bỏ `.`/`..` và file `*.part`; mỗi mục lấy metadata quyền từ M2 | `READ` trên thư mục |
-| `DIR_CHANGE` | `vfs_resolve(must_exist)`, phải là thư mục | `READ` trên thư mục đích |
-| `DIR_MKDIR` | `mkdir(real, 0755)` + `perm_register` | `WRITE` trên thư mục cha |
-| `FS_DELETE` | `unlink` hoặc `rmdir` (chỉ thư mục rỗng) + `perm_unregister` | `WRITE` trên mục bị xóa |
-| `FS_RENAME` | `rename` trong cùng thư mục + `perm_rename` | `WRITE` trên mục bị đổi tên |
+### 6.1 Chuẩn hóa đường dẫn & thao tác FD trong sandbox
+
+- [fsp_vfs.c](../../src/server/fsp_vfs.c), [fsp_vfs.h](../../include/server/fsp_vfs.h): `fsp_vfs_normalize_virtual(cwd,input,out_vpath)` chỉ chuẩn hóa **từ vựng**, không truy cập đĩa. Path tuyệt đối bắt đầu lại từ `/`; tương đối ghép với cwd; bỏ `.` và dấu `/` lặp; `..` vượt gốc trả `403`. Rỗng, quá dài (không chứa được trong `FSP_PATH_MAX=512`), ký tự điều khiển trả `400`.
+- `vfs_resolve(cwd,input,must_exist,out_vpath,vpath_size,out_realpath,realpath_size)` gọi hàm trên; `realpath()` root, cha và đích để kiểm tra bằng root hoặc bắt đầu root + `/`. Tạo mới cho phép leaf chưa tồn tại, nhưng cha phải tồn tại trong sandbox; root cấu hình sai trả `500`.
+- `fsp_vfs_open_parent(vpath,leaf)` đi từ FD root qua từng thành phần bằng `openat(O_DIRECTORY | O_NOFOLLOW)`. Handler dùng `fstatat(AT_SYMLINK_NOFOLLOW)` kiểm tra leaf, từ chối symlink/file đặc biệt và mở đích bằng `O_NOFOLLOW`. Không coi realpath một lần là đủ chống thay symlink.
+- Ví dụ: `cd ../../..` từ `/home/an` → `403`, cwd không đổi. `/home/an/../../evil` lại là `/evil` **trong** sandbox, xử lý theo quyền tại đó.
+- Thứ tự khóa khi lồng: **`fsp_vfs_lock → g_perm_lock → g_user_lock`**. Metadata/user tự khóa trong API M2. Không giữ VFS khi gửi/nhận socket; FD và buffer được đóng/giải phóng ở mọi nhánh cleanup.
+
+### 6.2 Lệnh kiểu FTP, Zero-Leak & rollback Disk ↔ Metadata
+
+[UC04](../uc-details/UC04-liet-ke-thu-muc.md)–[UC07](../uc-details/UC07-xoa-doi-ten.md) dùng `handle_vfs()`. Token phải hợp lệ và khớp `ctx->token` nếu socket đã gắn token; thiếu/sai trả `401`. Đối tượng/path được resolve trước kiểm tra quyền nên không hứa che sự tồn tại qua mọi mã `403/404`.
+
+| Sự kiện | Hiện thực / wire | Quyền |
+| :--- | :--- | :--- |
+| `DIR_LIST` | `fdopendir/readdir/fstatat`; bỏ symlink, `.part`, tên có ký tự điều khiển và loại đặc biệt; JSON `status,path,count` + TSV `name,type,size,mtime,owner,perm,level` | READ thư mục và **từng mục con**, thiếu metadata thì bỏ mục |
+| `DIR_CHANGE` | Resolve, mở dir nofollow, `fsp_session_set_cwd()`; response `status,path` | READ đích |
+| `DIR_PWD` | Resolve/kiểm tra cwd của phiên; response `status,path` (không phải `cwd`) | READ cwd |
+| `DIR_MKDIR` | `mkdirat(0755)` rồi `fsp_perm_register(PRIVATE)`; thành công `201` | WRITE cha |
+| `FS_DELETE` | Chỉ file thường hoặc dir rỗng; `fsp_perm_remove` trước `unlinkat`; thành công `200` | WRITE đối tượng |
+| `FS_RENAME` | Request `token,path,new_name`; basename cùng cha, không ghi đè; `fsp_perm_rename` trước `renameat` | WRITE đối tượng; M2 cập nhật path metadata cây con |
+
+- `DIR_LIST` chỉ xuất mục có READ (PRIVATE + 0666 của user khác vẫn bị lọc). `owner` trên TSV là **username** qua `fsp_user_find_by_id()`, fallback chuỗi ID số nếu không tìm thấy user hoặc username không an toàn; `perm` octal, `level=0/1/2` là PRIVATE/SHARED/PUBLIC. Tràn danh sách trả `413`, không publish một phần.
+- `DIR_MKDIR` lưu metadata lỗi thì `unlinkat(AT_REMOVEDIR)` bỏ thư mục vừa tạo; cleanup lỗi trả `500`.
+- `FS_DELETE` kiểm tra dir rỗng trước, sao lưu metadata; lỗi DB không xóa đĩa. Unlink lỗi thì `restore_meta()` khôi phục owner/group/ACL/mode/level; rollback lỗi trả `500`.
+- `FS_RENAME` đổi metadata cả cây theo ranh giới path; DB lỗi chưa đổi tên đĩa. `renameat()` lỗi thì rename metadata ngược; rollback lỗi trả `500`. Không cập nhật cwd của phiên khác khi rename/delete.
+- `fsp_transfer_path_busy()` dùng danh sách reservation dưới khóa VFS để cấm rm/mv tổ tiên của upload đang hoạt động (`409`); kiểm tra cả destination rename. Path upload cuối chưa tồn tại có thể trả `404` ở resolve trước busy.
+- Metadata M2 lưu `.tmp → fflush → fsync → fclose → rename`; các hoàn tác trên xử lý lỗi được báo trong tiến trình, không phải giao dịch chống mọi lỗi đĩa/mất điện.
 
 ### 6.3 Truyền file
-```c
-typedef struct {
-    bool     active;
-    char     transfer_id[65];
-    char     vpath[FSP_PATH_MAX];
-    char     part_path[PATH_MAX];
-    FILE    *fp;
-    uint64_t size, total_chunks, next_index, received;
-} fsp_upload_t;
-```
-* Upload: theo §3.5. Kiểm tra `chunk_index == next_index` (TCP giữ thứ tự nên lệch là lỗi phía client) và `chunk_size ≤ 65536`.
-* Download: `fopen(r)` → lặp `fread(buf, 1, 65536)` → tính CRC32 → `fsp_send_frame(FILE_CHUNK)`; bộ đệm `uint8_t buf[65536]` cấp phát **một lần** cho mỗi phiên truyền.
-* Bộ nhớ không phụ thuộc kích thước file (NFR-2).
-* `transfer_id`: 16 byte ngẫu nhiên dạng hex (dùng lại hàm random của M2).
+
+[fsp_transfer.c](../../src/server/fsp_transfer.c) duy trì `fsp_upload_t` cho mỗi kết nối: `id`, token, path, cha, leaf, tên `.part`, owner, size/total/index/received, `parent_fd`, `FILE*` và liên kết reservation. Không dùng struct minh họa khác với nguồn.
+
+- `FILE_UPLOAD_BEGIN`: xác thực, WRITE cha, size không âm; giữ VFS khi resolve/no-overwrite/reserve; `openat(O_CREAT | O_EXCL | O_NOFOLLOW)` tạo `<leaf>.part`. Trả `200` với `transfer_id,chunk_size,total_chunks`. Một upload hoạt động/socket.
+- `FILE_CHUNK`: re-check phiên và WRITE cha, kiểm tra ID, index tuần tự, total, size dự kiến ≤ 65536, đúng chiều dài payload và CRC32. Sai → hủy, dọn `.part`, không ACK từng chunk.
+- `FILE_UPLOAD_FINISH`: đủ byte/chunk, đúng ID/phiên; re-check WRITE dưới VFS, đóng file, đăng ký metadata `0644 PRIVATE`, **`linkat(.part,leaf)`** publish không ghi đè. Link lỗi → xóa metadata mới; cleanup đóng FD, unlink `.part` và bỏ reservation. Thành công `201,path`; lỗi cleanup báo `500`.
+- `FILE_DOWNLOAD_REQ`: resolve/READ, `openat(O_NOFOLLOW | O_NONBLOCK)` và `fstat` chỉ regular file; nhả VFS rồi gửi `200,transfer_id,size,total_chunks`. Trước mỗi chunk re-check phiên/READ, đọc ≤64 KB, tính CRC32, gửi header chunk 88B + dữ liệu; không có frame finish riêng.
+- Transfer ID: `fsp_random_hex(16,...)`, hex ASCII zero-padded trong trường protocol. File rỗng có 0 chunk. RAM cho byte file không tăng theo kích thước file; manifest/results có giới hạn riêng. Số đo 500 MB do M1 đồng bộ UC08–09, không suy ra benchmark từ cấu trúc buffer.
+- Disconnect/logout/relogin gọi abort để dọn upload. Lỗi cleanup được báo, không hứa luôn dọn thành công khi OS từ chối unlink.
 
 ### 6.4 Truyền thư mục
-* **Phía gửi** (client khi upload, server khi download) — `manifest_build(root)`: duyệt đệ quy `opendir/readdir`, dùng `lstat` để **bỏ qua symlink**, ghi danh sách `d⇥rel` / `f⇥rel⇥size` theo thứ tự cha trước con.
-* **Upload thư mục:** server nhận manifest → kiểm tra `WRITE` trên thư mục đích → `mkdir` lần lượt + `perm_register` → client upload từng file như §3.5.
-* **Download thư mục:** server chỉ đưa vào manifest mục có `READ` (FR-4.3), đếm `skipped` → client `mkdir -p` theo manifest → tải từng file.
+
+[UC10](../uc-details/UC10-upload-thu-muc.md)–[UC11](../uc-details/UC11-download-thu-muc.md), [fsp_transfer.h](../../include/server/fsp_transfer.h):
+
+- Wire: JSON phẳng dòng đầu `token,path`; manifest TSV `d⇥rel` / `f⇥rel⇥size`, **không** mảng JSON dirs/files. Path root không có dòng TSV riêng. Tối đa 1024 mục; payload FSP ≤128 KB.
+- Upload: client `fsp_client_upload_folder()`/`walk_local_dir()` dùng lstat, bỏ symlink; server `manifest_parse()` kiểm tra path tương đối duy nhất, cha trước con, không `.`/`..`/thành phần `.part`, size hợp lệ. `manifest_apply()` resolve root mới, WRITE cha và từng cha thư mục, preflight path/metadata/busy, `mkdirat` + register `0755 PRIVATE`. Lỗi hoàn tác ngược **chỉ** dir/metadata vừa tạo. Thành công `201,dirs` (gồm root); chưa tạo placeholder/metadata file.
+- Client sau đó upload từng file qua §6.3. Lỗi pha file chỉ dọn file dở, không rollback các file/dir đã thành công; không reservation toàn batch sau pha manifest.
+- Download: `manifest_build()`/`walk_manifest()` duyệt FD nofollow, READ root rồi từng mục. Chỉ xuất mục READ, bỏ symlink/part/loại đặc biệt. Dir bị chặn tăng `skipped` một lần, không duyệt con; các symlink/part bị bỏ không tăng `skipped`.
+- Response download: JSON `{"status":200,"count":N,"skipped":K}` + TSV; `skipped` là **số**, không tên/path bị chặn (Zero-Leak). Tràn 1024 mục hoặc vùng TSV `FSP_BUFFER_SIZE-256` → `413`, không gửi một phần. Client tạo dir rồi tải từng UC09; quyền được kiểm tra lại khi tải.
 
 ### 6.5 Tìm kiếm
-```
-search_by_name(user, keyword, ext, results, max=100):
-    duyệt đệ quy từ "/" (bỏ symlink, bỏ *.part)
-    với mỗi file:
-        tên (chữ thường) chứa keyword (chữ thường)?   → không thì bỏ
-        ext cho trước và tên không kết thúc bằng ext? → bỏ
-        perm_can_access(user, vpath, READ)?           → không thì bỏ (không để lộ tên)
-        thêm (vpath, size, owner) vào kết quả; đủ max thì dừng
-```
-Duyệt toàn bộ kho mỗi lần tìm là chấp nhận được với quy mô vài nghìn file của đồ án.
+
+[UC12](../uc-details/UC12-tim-kiem-file.md), [fsp_search.c](../../src/server/fsp_search.c):
+
+- `handle_search()` nhận JSON `token,keyword,ext`; kiểm tra JSON một dòng và binding token/socket. `search_by_name(user_id,keyword,ext,results,limit,out_count)` giữ VFS khi duyệt từ `/`.
+- Khớp substring trong **basename**, fold ASCII A–Z, không Unicode case-fold/regex. `keyword` rỗng/ký tự điều khiển → `400`; ext tùy chọn, `pdf`/`.pdf`/`.tar.gz` so suffix đúng ranh giới dấu chấm.
+- `fstatat(AT_SYMLINK_NOFOLLOW)` + `openat(O_NOFOLLOW)` bỏ symlink, `.part`, loại đặc biệt và tên có control. Duyệt qua cả cha PRIVATE để phát hiện file con được chia sẻ, không kế thừa/kiểm tra chuỗi cha.
+- Chỉ regular file có READ và metadata mới được thêm, tối đa 100 kết quả **sau lọc quyền**. Không đọc nội dung file.
+- Nhả VFS trước serialize username và gửi response: JSON `status,count` + TSV `path⇥size⇥owner`. Owner username, fallback ID số nếu không tra được user. Không khớp/không có READ → `count:0` với TSV rỗng; không mảng `results`. Download từ kết quả kiểm tra lại quyền.
+
+### 6.6 Bằng chứng kiểm thử M3
+
+Các liên kết là truy vết test thật hiện có, không thay cho CI trên bản hợp nhất:
+
+- [test_vfs.c](../../tests/test_vfs.c), [test_vfs_commands.c](../../tests/test_vfs_commands.c): chuẩn hóa/control/path boundary, token/READ/WRITE, listing và lỗi DB/đĩa khôi phục metadata.
+- [test_transfer.c](../../tests/test_transfer.c): CRC bit-flip, index/length/finish, no-overwrite, busy rm/mv, revoke quyền, cleanup và đồng thời.
+- [test_folder_transfer.c](../../tests/test_folder_transfer.c): cây 3 cấp/20 file, manifest TSV/giới hạn, rollback phase-one, `skipped`/Zero-Leak/symlink và 5 client.
+- [test_search.c](../../tests/test_search.c): substring/ext, PRIVATE+0666, username wire, giới hạn100, token/framing và 5 client.
+- `NFR-C3` là SHOULD: kiểm chứng TSan theo CI; không nâng mức ưu tiên khi đồng bộ tài liệu.
 
 ---
 

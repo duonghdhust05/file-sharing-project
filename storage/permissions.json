@@ -1,0 +1,7 @@
+{"path":"/","owner_id":1,"group_id":1,"perm_bits":493,"sharing_level":2,"acl":""}
+{"path":"/home","owner_id":1,"group_id":1,"perm_bits":493,"sharing_level":2,"acl":""}
+{"path":"/home/alice","owner_id":1,"group_id":1,"perm_bits":493,"sharing_level":0,"acl":""}
+{"path":"/home/bob","owner_id":2,"group_id":2,"perm_bits":493,"sharing_level":0,"acl":""}
+{"path":"/home/bob/duong","owner_id":1,"group_id":1,"perm_bits":493,"sharing_level":0,"acl":""}
+{"path":"/home/bad","owner_id":1,"group_id":1,"perm_bits":493,"sharing_level":0,"acl":""}
+{"path":"/home/bob/docs","owner_id":2,"group_id":2,"perm_bits":493,"sharing_level":0,"acl":""}

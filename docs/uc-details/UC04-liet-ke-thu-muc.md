@@ -1,9 +1,12 @@
-### [UC04] Liệt kê nội dung thư mục .`ls`)
+### [UC04] Liệt kê nội dung thư mục (`ls`)
 
-> **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
-> **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu .VFS & Transfer)`  
-> **Yêu cầu gốc:** `R2 .File Management Commands — similar to FTP LIST)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-2.1, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
+> **Trạng thái:** `v1.5 As-Built — 28 NFR`
+>
+> **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu (VFS & Transfer)`
+>
+> **Yêu cầu gốc:** `R2 (File Management Commands — similar to FTP LIST)` · **Ưu tiên:** `MUST`
+>
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) (FR-2.1, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -11,174 +14,176 @@
 
 | Thuộc tính | Giá trị |
 | :--- | :--- |
-| **Mã UC & Tên chuẩn** | `UC04`: **Liệt kê nội dung thư mục .`ls`)** |
-| **Sự kiện FSP** | `DIR_LIST` .`FSP_EV_DIR_LIST`) |
+| **Mã UC & Tên chuẩn** | `UC04`: **Liệt kê nội dung thư mục (`ls`)** |
+| **Sự kiện FSP** | `DIR_LIST` (`FSP_EV_DIR_LIST`) |
 | **Mức ưu tiên** | `MUST` |
-| **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_resolve`, `vfs_list`), `fsp_perm.c` .`perm_can_access`), `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Module / File C hiện thực** | `fsp_vfs.c` (handle_vfs, list_directory, vfs_resolve); `fsp_perm.c`; client: `src/client_api/`, `src/client_gui/` |
+| **Tác nhân chính** | Người dùng (`User`), Quản trị viên (`Admin`) |
 
 ##### 1.1. Mục đích Thực chất
-- Hiển thị danh sách file và thư mục con trên server .ngăn Remote) kèm đầy đủ metadata về quyền kiểu Linux và mức chia sẻ để người dùng thao tác tương tự FileZilla.
+
+- Hiển thị danh sách file và thư mục con trên server (ngăn Remote) kèm đầy đủ metadata về quyền kiểu Linux và mức chia sẻ để người dùng thao tác tương tự FileZilla.
 
 ##### 1.2. Tính năng Cốt lõi
-- Trả về tên, loại .file/thư mục), kích thước, thời gian sửa, chủ sở hữu .`owner`), quyền .`perm`), mức chia sẻ .`level`).
-- Kiểm tra an toàn đường dẫn .`vfs_resolve`) và quyền `READ` trên thư mục đích .`can_access`).
+
+- Trả về tên, loại (file/thư mục), kích thước, thời gian sửa, chủ sở hữu (`owner`), quyền (`perm`), mức chia sẻ (`level`).
+- Kiểm tra an toàn đường dẫn (`vfs_resolve`) và quyền `READ` trên thư mục đích (`fsp_can_access`).
 
 ##### 1.3. Ma trận Tác động Chéo & Hiệu ứng Dây chuyền
-- **Upstream:** Phiên đăng nhập hợp lệ .`UC02`).
+
+- **Upstream:** Phiên đăng nhập hợp lệ (`UC02`).
 - **Downstream:** Được gọi tự động để làm mới ngăn Remote sau `UC02`, `UC05`, `UC06`, `UC07`, `UC08`, `UC10`, `UC13`.
 
 ---
 
 #### 2. Tác nhân & Ma trận Quyền
 
-| Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
+| Hành động | Đối tượng | Ai được phép | Điều kiện (`fsp_can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `DIR_LIST` | Thư mục trên server | `User`, `Admin` | Vượt qua `can_access.user, path, FSP_ACCESS_READ)` | Cấm liệt kê ngoài `./storage/server_root`; từ chối `403` nếu không có quyền `READ` |
+| `DIR_LIST` | Thư mục trên server | `User`, `Admin` | Vượt qua `fsp_can_access(user, path, FSP_ACCESS_READ)` | Cấm liệt kê ngoài `./storage/server_root`; từ chối `403` nếu không có quyền `READ` |
 
 ---
 
 #### 3. Điều kiện Tiên quyết & Sự kiện Kích hoạt
-- **Preconditions:** Đã đăng nhập .`token` hợp lệ); thư mục đích tồn tại và người dùng có quyền `READ`.
-- **Trigger:** Mở Màn hình chính, nhấp đúp thư mục ở ngăn Remote, đổi thư mục .`UC05`) hoặc làm mới danh sách.
+
+- **Preconditions:** Đã đăng nhập (`token` hợp lệ); thư mục đích tồn tại và người dùng có quyền `READ`.
+- **Trigger:** Mở Màn hình chính, nhấp đúp thư mục ở ngăn Remote, đổi thư mục (`UC05`) hoặc làm mới danh sách.
 
 ---
 
 #### 4. Điều kiện Hậu nghiệm
-- **Success Guarantees:** Client nhận danh sách mục và cập nhật bảng ngăn Remote .Tên, Kích thước, Quyền dạng `rwsr-s`, Mức `PRV`/`SHR`/`PUB`).
+
+- **Success Guarantees:** Client nhận danh sách mục và cập nhật bảng ngăn Remote (Tên, Kích thước, Quyền dạng `rwxr-xr-x`, Mức `PRV`/`SHR`/`PUB`).
 - **Failure Guarantees:** Không tiết lộ nội dung thư mục không có quyền đọc hoặc nằm ngoài sandbox.
 
 ---
 
 #### 5. Chuyển đổi Trạng thái & Kiểm soát Đồng thời
 
+- Khóa lồng theo thứ tự `fsp_vfs_lock → g_perm_lock → g_user_lock`; không giữ khóa VFS khi gửi response. M2 tự khóa bảng quyền/user trong API.
+- `vfs_resolve()` dùng `fsp_vfs_normalize_virtual()`, sau đó kiểm tra `realpath()` theo ranh giới root hoặc root + `/`. `fsp_vfs_open_parent()` mở từng thành phần với `O_NOFOLLOW`.
+- Danh sách được dựng dưới khóa VFS; kiểm tra READ của thư mục và từng mục con. Nhả khóa trước I/O socket.
+
 ```mermaid
 stateDiagram-v2
-    [*] --> AUTH_CHECK: Nhận DIR_LIST
-    AUTH_CHECK --> REJECT_401: Token không hợp lệ
-    AUTH_CHECK --> VFS_RESOLVE: Token hợp lệ
-    VFS_RESOLVE --> REJECT_403_SANDBOX: Ngoài ./storage/server_root
-    VFS_RESOLVE --> PERM_CHECK: Đường dẫn hợp lệ
-    PERM_CHECK --> REJECT_403_PERM: Thiếu quyền READ
-    PERM_CHECK --> READING_DIR: can_access = ALLOW
-    READING_DIR --> [*]: Trả 200 OK + danh sách mục
+    [*] --> AUTH: DIR_LIST
+    AUTH --> ERROR: Token sai 401
+    AUTH --> RESOLVE: Token hợp lệ
+    RESOLVE --> ERROR: Path lỗi hoặc thiếu READ
+    RESOLVE --> FILTER: Mở FD thư mục an toàn
+    FILTER --> REPLY: Lọc từng mục và ghép metadata
+    REPLY --> [*]: Nhả khóa rồi gửi JSON + TSV
 ```
 
 ---
 
-#### 6. Luồng Sự kiện Chính .Happy Path)
-- **Bước 1 .Client):** Gửi frame `FSP_MSG_EVENT_REQ` sự kiện `DIR_LIST` kèm `token` và `path` .nếu rỗng dùng `cwd` hiện tại của phiên).
-- **Bước 2 .Server Session):** Xác thực `token` để lấy `user` và `cwd`.
-- **Bước 3 .Server VFS):** Gọi `vfs_resolve` chuẩn hóa đường dẫn ảo, kiểm tra `realpath.)` nằm trong tiền tố `./storage/server_root`.
-- **Bước 4 .Server Perm):** Gọi `perm_can_access.user, target_path, FSP_ACCESS_READ)`.
-- **Bước 5 .Server Read):** Duyệt thư mục bằng `opendir`/`readdir`, ghép metadata file .`stat`) với metadata quyền .`owner`, `perm`, `level` từ `permissions.json`).
-- **Bước 6 .Server Response):** Trả `200 OK` với mảng JSON các mục.
-- **Bước 7 .Client UI):** Cập nhật bảng ngăn Remote và ghi nhật ký .`> DIR_LIST ... 200 OK`).
+#### 6. Luồng Sự kiện Chính (Happy Path)
 
-```mermaid
-flowchart TD
-    A["Nhận DIR_LIST.token, path)"] --> B{"fsp_session_validate.token)"}
-    B -- "Không hợp lệ" --> E401["Trả 401 Unauthorized"]
-    B -- "Hợp lệ" --> C["vfs_resolve.cwd, path) + realpath.)"]
-    C -- "Ngoài ./storage/server_root" --> E403S["Trả 403 Forbidden .Sandbox)"]
-    C -- "Không tồn tại / không là dir" --> E404["Trả 404 Not Found"]
-    C -- "Thư mục hợp lệ" --> D{"fsp_can_access.user, path, READ)"}
-    D -- "Từ chối" --> E403P["Trả 403 Forbidden .Permission)"]
-    D -- "Cho phép" --> E["opendir/readdir .ẩn *.part) + ghép perm/level từ M2"]
-    E --> OK["Trả 200 OK + danh sách entries"]
-```
+1. Client gửi `DIR_LIST {token,path}`; thiếu trường `path` thì dùng `session.cwd`. Chuỗi path rỗng trả `400`.
+2. `handle_vfs()` xác thực phiên, user và token phải khớp `ctx->token` nếu socket đã được gắn token; lấy khóa VFS, resolve rồi kiểm tra READ thư mục.
+3. Mở thư mục bằng `openat(O_DIRECTORY | O_NOFOLLOW)`; `list_directory()` dùng `fdopendir/readdir/fstatat(AT_SYMLINK_NOFOLLOW)`.
+4. Bỏ `.`/`..`, tên kết thúc `.part`, tên có ký tự điều khiển, symlink và loại file đặc biệt. Mỗi mục còn lại phải vượt `fsp_can_access(user_id,child,READ)` và có metadata.
+5. Owner được đổi sang username qua `fsp_user_find_by_id()`; nếu thiếu bản ghi user hoặc username không an toàn thì fallback chuỗi ID số. Đây là lọc Zero-Leak cho các mục không có READ, không phải cam kết che mọi mã lỗi tồn tại ở mọi API.
+6. Đóng FD, nhả khóa rồi trả `200` với JSON dòng đầu và TSV 7 cột. Tràn vùng chứa danh sách trả `413`, không gửi kết quả một phần.
 
 ```mermaid
 sequenceDiagram
-    participant UI as GTK UI .Remote Pane)
-    participant NET as Client Net .pthread)
-    participant SRV as Server Dispatcher
-    participant VFS as VFS .M3)
-    participant PERM as Permission .M2)
-
-    UI->>NET: Yêu cầu làm mới thư mục .path)
-    NET->>SRV: Frame [DIR_LIST] {token, path}
-    SRV->>PERM: session_validate.token)
-    SRV->>VFS: vfs_resolve.cwd, path)
-    SRV->>PERM: fsp_can_access.user_id, vpath, READ)
-    alt Được phép
-        VFS->>VFS: opendir/readdir + stat + ẩn *.part
-        VFS-->>SRV: Danh sách entries + metadata
-        SRV-->>NET: EVENT_RESP 200 {entries}
-        NET-->>UI: g_idle_add.) cập nhật bảng Remote & Nhật ký
-    else Thiếu quyền hoặc traversal
-        SRV-->>NET: ERROR_RESP 403
-        NET-->>UI: g_idle_add.) hiện hộp thoại lỗi
-    end
+    participant C as Client
+    participant V as handle_vfs / list_directory
+    participant P as M2 Permission / User
+    C->>V: DIR_LIST {token,path}
+    V->>V: Xác thực, khóa VFS, resolve và mở FD
+    V->>P: READ thư mục và từng mục, metadata/username
+    P-->>V: Các mục được phép
+    V->>V: Đóng FD, nhả khóa
+    V-->>C: EVENT_RESP 200 JSON + TSV
 ```
 
 ---
 
-#### 7. Các Luồng Thay thế Hợp lệ .Alternative Flows — AF)
-- **`AF-UC04-01` .Thư mục rỗng):**
-  - *Xử lý:* Server trả `200 OK` với danh sách rỗng `[]`. Ngăn Remote hiển thị trống.
+#### 7. Các Luồng Thay thế Hợp lệ (Alternative Flows — AF)
+
+- **`AF-UC04-01` (Thư mục rỗng hoặc mọi mục con đều bị lọc):** Trả `{"status":200,"path":"...","count":0}` và phần TSV rỗng; không có mảng `[]` trên wire.
 
 ---
 
-#### 8. Luồng Ngoại lệ & Kịch bản Đối kháng Cốt lõi .Adversarial / Error Flows — EF)
-- **`EF-UC04-01` .Path Traversal — Probe 5):**
+#### 8. Luồng Ngoại lệ & Kịch bản Đối kháng Cốt lõi (Adversarial / Error Flows — EF)
+
+- **`EF-UC04-01` (Path Traversal — Probe 5):**
   - *Kịch bản:* Client gửi `path = "../../../../etc"`.
-  - *Xử lý:* `vfs_resolve` phát hiện vượt biên `./storage/server_root` → trả `403` .`FSP_STATUS_FORBIDDEN`).
-- **`EF-UC04-02` .Không có quyền `READ` — 403):**
-  - *Kịch bản:* User B gửi `DIR_LIST` tới `/home/an` .`PRIVATE`).
-  - *Xử lý:* `can_access` trả từ chối ở bước 3 → trả `403`.
-- **`EF-UC04-03` .Thư mục không tồn tại — 404):**
-  - *Xử lý:* Trả `404` .`FSP_STATUS_NOT_FOUND`).
+  - *Xử lý:* `vfs_resolve` phát hiện vượt biên `./storage/server_root` → trả `403` (`FSP_STATUS_FORBIDDEN`).
+- **`EF-UC04-02` (Không có quyền `READ` — 403):**
+  - *Kịch bản:* User B gửi `DIR_LIST` tới `/home/an` (`PRIVATE`).
+  - *Xử lý:* `fsp_can_access` trả từ chối ở bước 3 → trả `403`.
+- **`EF-UC04-03` (Thư mục không tồn tại — 404):**
+  - *Xử lý:* Trả `404` (`FSP_STATUS_NOT_FOUND`).
 
 ---
 
-#### 9. Quy tắc Nghiệp vụ & Ranh giới Cấu hình .Business Rules — BR)
+#### 9. Quy tắc Nghiệp vụ & Ranh giới Cấu hình (Business Rules — BR)
 
 | Mã Quy tắc | Nội dung Quy tắc Chi tiết | Ranh giới Kỹ thuật |
 | :--- | :--- | :--- |
 | `BR-UC04-01` | Client chỉ thấy đường dẫn ảo bắt đầu bằng `/`; server ánh xạ `/` → `./storage/server_root`. | **Hardcoded** |
-| `BR-UC04-02` | Bắt buộc kiểm tra `can_access...., READ)` trước khi đọc nội dung thư mục .FR-6.1). | **Hardcoded** |
+| `BR-UC04-02` | Bắt buộc kiểm tra `fsp_can_access(..., READ)` trước khi đọc nội dung thư mục (FR-6.1). | **Hardcoded** |
 
-##### 9.2. Ràng buộc Phi chức năng áp dụng .NFR Integration)
-| Mã NFR | Mức | Hiện thực & Mục tiêu cụ thể trong UC04 | Cách kiểm chứng |
-|:---|:-:|:---|:---|
-| `NFR-A4`, `NFR-B2`, `NFR-C2` | 🟢 MUST | Frame `DIR_LIST` chuẩn 42B, kiểm tra `payload_len <= 128 KB`; đọc bảng quyền dưới `perm_mutex`. | `test_packet`, `test_vfs` |
-| `NFR-E1`, `NFR-E2` | 🟢 MUST | `vfs_resolve` + `realpath.)` chặn thoát `./storage/server_root`; bắt buộc `token` .`401`) và `READ` .`403`); ẩn file `*.part`. | Probe 5 + Probe 3 trên `DIR_LIST` |
-| `NFR-F1`, `NFR-F2` | 🟢 MUST | Gọi `DIR_LIST` qua luồng mạng `pthread` + `g_idle_add.)`, không làm đơ ngăn Local; lỗi `403`/`404` hiện thông báo rõ. | Kiểm thử trên GTK 3 |
-| `NFR-G1`–`G3`, `NFR-H1` | 🟢 MUST | C11 POSIX .`opendir`/`readdir`), 0 leak dưới ASan + UBSan. | `ctest` Debug ASan/UBSan |
-| `NFR-B3`, `NFR-F4`, `NFR-H2` | 🟡 SHOULD | Phản hồi ≤ 1 giây trên LAN .kho < 1.000 file); ghi dòng nhật ký `> DIR_LIST ... 200 OK`; hỗ trợ CLI `ls`. | Đo thời gian CLI `ls` |
+##### 9.2. Ràng buộc Phi chức năng áp dụng (28 NFR chính thức)
+
+Các dòng dưới là cơ chế và tiêu chí cần kiểm chứng, không phải xác nhận đã chạy toàn bộ CI trong Đợt 1. Mã/mức ưu tiên theo [SRS §5](../pdf-document/SRS.md); không có số đo latency/RSS mới trong thay đổi tài liệu này.
+
+| Mã NFR | Mức | Cơ chế / tiêu chí áp dụng | Kiểm chứng |
+| :--- | :--- | :--- | :--- |
+| `NFR-A4`, `NFR-B2` | MUST | FSP header 42B, tầng packet chặn payload > 128 KB trước cấp phát; JSON/TSV đúng mục 10. | `test_packet` và test module |
+| `NFR-C2` | MUST | Khóa lồng VFS → Perm → User; nhả VFS trước socket. | Test đồng thời |
+| `NFR-C3` | SHOULD | Kiểm tra data race dưới TSan theo chuẩn chung; không nâng mức ưu tiên khi đồng bộ. | CI TSan |
+| `NFR-E1`, `NFR-E2` | MUST | Chuẩn hóa path ảo + realpath và FD nofollow; kiểm tra token/binding và quyền từng thao tác. Không theo symlink. | Probe 2/3/5 + test module |
+| `NFR-F1`, `NFR-F2`, `NFR-F3` | MUST | Luồng mạng + `g_idle_add()`; trạng thái busy/req_id, thông báo lỗi/i18n theo mục 11. | Test logic GUI + kiểm tra GTK |
+| `NFR-G1`, `NFR-G2`, `NFR-G3`, `NFR-H1` | MUST | C11/POSIX, không thư viện mạng cấp cao; yêu cầu sạch ASan+UBSan và format. | Build, sanitizer và governance |
+| `NFR-F4`, `NFR-H2` | SHOULD | Nhật ký, CLI tương ứng và tiến trình khi truyền file. | CLI + GUI |
+| `NFR-B3` | SHOULD | Mục tiêu ≤ 1 giây trên LAN với kho < 1.000 file; cần đo trong môi trường demo. | Đo thời gian CLI, không suy ra từ code |
 
 ---
 
 #### 10. Đặc tả Dữ liệu & Wire Schema
-- **FSP Header .42 byte):** `type = FSP_MSG_EVENT_REQ .0x01)`, `event = "DIR_LIST"`.
-- **Request Payload .JSON):** `{ "token": "...", "path": "/home/an" }`
-- **Response Payload (Dòng 1 JSON phẳng + các dòng TSV theo SDD §3.3–3.4):**
+
+- Request: `FSP_MSG_EVENT_REQ`, event `DIR_LIST`; payload `{"token":"...","path":"/home/an"}`.
+- Response `FSP_MSG_EVENT_RESP`, cùng event:
   ```text
   {"status":200,"path":"/home/an","count":1}
-  BaoCao	d	4096	1700000000	an	0755	1
+  BaoCao	d	4096	1700000000	an	0755	0
   ```
-  *(Định dạng mỗi dòng sau dòng 1: `name\ttype(f/d)\tsize\tmtime\towner\tperm(octal)\tlevel`.)*
+- Cột TSV: `name\ttype(f/d)\tsize\tmtime\towner\tperm(octal)\tlevel`; `owner` là username, fallback ID số khi không tra được user. `level`: `0=PRIVATE`, `1=SHARED`, `2=PUBLIC`. `count` tính sau lọc quyền.
+- Lỗi `FSP_MSG_ERROR_RESP`: JSON `status,error`; payload frame tối đa 128 KB.
 
 ---
 
 #### 11. Yêu cầu Hành vi Giao diện GTK & CLI
-- **GTK .`gui_main.c`):** Bảng ngăn Remote hiển thị cột `Tên`, `Kích thước`, `Quyền` .`rwsr-s`), `Mức` .`PRV`/`SHR`/`PUB`).
-- **CLI:** Lệnh `ls [path]`.
+
+- EN mặc định, VI tùy chọn qua `fsp_i18n`; worker mạng trong `client_net`, cập nhật GTK qua `g_idle_add()`. Giữ thông báo wire của server, dịch phần hiển thị phía client.
+- `gui_main_logic` dùng `nav_busy`/`op_busy` và `req_id` cho điều hướng/thao tác, tránh phát lệnh trùng và nhận nhầm kết quả. Làm mới Remote sau thao tác thành công.
+- CLI: `ls [path]`. Xem [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) cho Mode 2: chỉ retry các lệnh đọc được cho phép, không retry ghi/truyền file.
 
 ---
 
 #### 12. Sự kiện Nhật ký, Lưu trữ & Điểm chạm Tích hợp
-- Ghi dòng nhật ký ở vùng Nhật ký trên Màn hình chính .FR-7.7 — SHOULD): `> DIR_LIST /home/an ... 200 OK .N mục)`.
+
+- Ghi dòng nhật ký ở vùng Nhật ký trên Màn hình chính (FR-7.7 — SHOULD): `> DIR_LIST /home/an ... 200 OK (N mục)`.
 
 ---
 
-#### 13. Tiêu chí Nghiệm thu Có thể Kiểm chứng .Acceptance Criteria — AC)
+#### 13. Tiêu chí Nghiệm thu Có thể Kiểm chứng (Acceptance Criteria — AC)
+
 - **`AC-UC04-01`:** Given user có quyền `READ`; When gọi `DIR_LIST`; Then nhận `200 OK` kèm đầy đủ 7 trường metadata của từng mục.
 - **`AC-UC04-02`:** Given đường dẫn ngoài sandbox; When gọi `DIR_LIST`; Then nhận `403 Forbidden`.
 
 ---
 
-#### 14. Thiết kế Kịch bản Kiểm thử Đối kháng .Adversarial Test Probes)
-- **`PROBE-UC04-01` .Probe 5 — Traversal):** Gửi `DIR_LIST` với `../../../../etc` và `/home/an/../../../etc` → đều trả `403`.
-- **`PROBE-UC04-02` .Unauthorized Read):** User không được chia sẻ gọi `DIR_LIST` vào thư mục `PRIVATE` của user khác → trả `403`.
+#### 14. Thiết kế Kịch bản Kiểm thử Đối kháng (Adversarial Test Probes)
+
+- **`PROBE-UC04-01` (Probe 5 — Traversal):** Gửi `DIR_LIST` với `../../../../etc` và `/home/an/../../../etc` → đều trả `403`.
+- **`PROBE-UC04-02` (Unauthorized Read):** User không được chia sẻ gọi `DIR_LIST` vào thư mục `PRIVATE` của user khác → trả `403`.
+
+##### 14.1. Căn cứ đồng bộ Đợt 1
+
+- Baseline `48b1af8`; [fsp_vfs.c](../../src/server/fsp_vfs.c), [test_vfs_commands.c](../../tests/test_vfs_commands.c) (`test_navigation_and_listing`). Các tên test là bằng chứng truy vết hiện có; kết quả chạy được ghi riêng khi kiểm chứng.
+- Giữ `v1.5 As-Built — 28 NFR`. Bảng `14.2 Red-Team Sign-off` thuộc Đợt 2 sau GATE 1 theo [WBS §6](../WBS.md).
