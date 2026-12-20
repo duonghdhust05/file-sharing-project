@@ -1,6 +1,8 @@
 # TÀI LIỆU THIẾT KẾ CI/CD CHUẨN CÔNG NGHIỆP (CI/CD PIPELINE DESIGN)
 ## DỰ ÁN: CLIENT-SERVER ONLINE FILE SHARING (FSP - GROUP 7)
 
+> **Trạng thái:** Đồng bộ theo `.github/workflows/ci.yml` trên `develop`, [SRS.md](../pdf-document/SRS.md) v3.3 (**28 NFR** = 20 MUST + 8 SHOULD) và cổng [`scripts/check_docs_governance.py`](../../scripts/check_docs_governance.py) (Wave 1 — M1).
+
 **Mục tiêu:** Thiết lập quy trình Tích hợp Liên tục (CI) và Phân phối Liên tục (CD) tự động hóa 100%, bảo đảm chất lượng mã nguồn **C (C11)**, ngăn chặn lỗi bộ nhớ (buffer overflow, memory leak, data race) và tự động đóng gói sản phẩm phát hành.
 
 ---
@@ -30,16 +32,21 @@ Hệ sinh thái CI/CD được xây dựng bằng **GitHub Actions** với mô h
                                       |
                                       v
 +-----------------------------------------------------------------------------+
-| TẦNG 1: KIỂM SOÁT ĐỊNH DẠNG & PHÂN TÍCH TĨNH (CODE FORMAT GATEKEEPER)       |
-| • Công cụ: clang-format (theo chuẩn .clang-format)                          |
-| • Kiểm tra: find ... -exec clang-format --dry-run --Werror {} +             |
-| • Mục đích: Từ chối ngay lập tức nếu code thụt lề sai hoặc lộn xộn           |
+| TẦNG 1: ĐỊNH DẠNG & LIVING DOCS GOVERNANCE (job code-formatting)            |
+| • clang-format GHIM 18.1.3 (pip install clang-format==18.1.3)               |
+|   find include src tests ... -exec clang-format --dry-run --Werror {} +     |
+| • python3 scripts/check_docs_governance.py                                  |
+|   - Vai trò tài liệu chuẩn duy nhất (SRS/SDD/WBS/checklist/UC)              |
+|   - Link Markdown tương đối hợp lệ (root, docs/, .agents/)                  |
+|   - UC/NFR tick [x] phải có @covers trong tests/*.c                         |
+|   - AGENTS.md khớp header 42 byte / chunk 88 byte; NFR-G3 cấm thư viện mạng |
+| • Mục đích: Từ chối ngay nếu format sai hoặc tài liệu lệch mã nguồn         |
 +-----------------------------------------------------------------------------+
                                       | (Passed)
                                       v
 +-----------------------------------------------------------------------------+
-| TẦNG 2: BUILD & MEMORY/THREAD SANITIZERS (AUTOMATED VERIFICATION)            |
-| • Biên dịch CMake (Release, Debug ASan+UBSan, và Debug TSan)                 |
+| TẦNG 2: BUILD & SANITIZERS (job build-and-test, needs: code-formatting)      |
+| • Matrix ubuntu-latest × [Release, Debug (ASan+UBSan), TSan]                 |
 | • Công cụ kiểm tra an toàn (Linux Debug):                                    |
 |   - AddressSanitizer (ASan) + UBSan: Phát hiện Buffer Overflow, Leak, UB      |
 |   - ThreadSanitizer (TSan - NFR-C3): Phát hiện Data Race đa luồng pthread   |
@@ -47,6 +54,8 @@ Hệ sinh thái CI/CD được xây dựng bằng **GitHub Actions** với mô h
 |   - Kiểm tra _Static_assert sizeof(FSPHeader) == 42 bytes, Chunk == 88 bytes|
 |   - Kiểm tra tính toán CRC32 IEEE 802.3 & FIPS 180-4 SHA-256                |
 |   - Kiểm tra 6 Adversarial Probes (Sticky packets, Auth, POSIX+ACL, VFS)    |
+|   - FSP_M3_Transfer_Large: roundtrip 500 MB, RSS O(1) (NFR-A1, NFR-B1)      |
+|   - Timeout SO_RCVTIMEO/SO_SNDTIMEO 30s, trần 64 client, khóa split-brain  |
 +-----------------------------------------------------------------------------+
                                       | (Passed)
                                       v
@@ -65,7 +74,8 @@ Hệ sinh thái CI/CD được xây dựng bằng **GitHub Actions** với mô h
 | File | Đường dẫn | Chức năng |
 | :--- | :--- | :--- |
 | **Code Style** | `.clang-format` | Chuẩn hóa thụt dòng 4 spaces, Column limit 100 |
-| **CI Workflow** | `.github/workflows/ci.yml` | Tự động chạy Format check, Build, Sanitizers và CTest |
+| **CI Workflow** | `.github/workflows/ci.yml` | Kích hoạt khi push `main`/`develop`/`feat/**` và khi mở PR vào `main`/`develop`; chạy Format check + Governance, Build, Sanitizers và CTest |
+| **Docs Governance** | `scripts/check_docs_governance.py` | Cổng tài liệu sống: vai trò canonical, link, truy vết `@covers`, hằng giao thức & `NFR-G3` (tùy chọn `--diff-base origin/develop` để cảnh báo code đổi mà docs chưa đổi) |
 | **CD Workflow** | `.github/workflows/release.yml` | Tự động đóng gói nhị phân khi gắn tag phiên bản `v*.*.*` |
 | **Unit Test Suite** | `tests/` | Kiểm tra header 42B/88B, CRC32, Sticky Packets, Auth & Permission Matrix |
 | **CMake Integration** | `CMakeLists.txt` | Cấu hình `enable_testing()` và các mục tiêu kiểm thử CTest |
@@ -74,10 +84,18 @@ Hệ sinh thái CI/CD được xây dựng bằng **GitHub Actions** với mô h
 
 ## 4. HƯỚNG DẪN DÀNH CHO CÁC THÀNH VIÊN TRƯỚC KHI PUSH CODE
 
-### Bước 1: Format code tự động
+### Bước 1: Format code tự động (đúng bản 18.1.3 như CI)
 ```bash
-find include src tests -type f \( -name "*.h" -o -name "*.c" -o -name "*.cpp" \) -exec clang-format -i {} +
+pip install clang-format==18.1.3
+find include src tests -type f \( -name "*.h" -o -name "*.c" \) -exec clang-format -i {} +
 ```
+
+### Bước 1b: Cổng tài liệu sống (bắt buộc trước mọi PR vào `develop`)
+```bash
+python3 scripts/check_docs_governance.py --diff-base origin/develop
+# Kỳ vọng: "Living Docs Governance Check PASSED (canonical roles, links, @covers, NFR-G3)."
+```
+> Nhánh `docs/**` không tự chạy CI khi push; CI chỉ chạy khi mở PR vào `develop`, nên phải chạy bước này cục bộ trước.
 
 ### Bước 2: Biên dịch và chạy CTest kèm ASan/UBSan và TSan
 ```bash
@@ -91,4 +109,4 @@ cmake -B build-tsan -S . -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=th
 cmake --build build-tsan --parallel
 ctest --test-dir build-tsan --output-on-failure
 ```
-Chỉ khi toàn bộ bài kiểm thử trong `ctest` báo **100% tests passed**, thành viên mới thực hiện `git push`.
+Chỉ khi governance báo **PASSED** và toàn bộ `ctest` báo **100% tests passed** (Release, ASan+UBSan, TSan; gồm `FSP_M3_Transfer_Large`), thành viên mới thực hiện `git push`.
