@@ -25,6 +25,12 @@
 fsp_status_t vfs_resolve(const char* cwd, const char* input, bool must_exist, char* out_vpath,
                          size_t vpath_size, char* out_realpath, size_t realpath_size);
 
+/* Pure virtual-path normalization against cwd without touching disk.
+ * Resolves relative paths, strips trailing slashes, collapses '.' and '//'.
+ * Rejects empty/control/overflow with 400 and '..' escaping '/' with 403. */
+fsp_status_t fsp_vfs_normalize_virtual(const char* cwd, const char* input,
+                                       char out_vpath[FSP_PATH_MAX]);
+
 /* Register DIR_PWD/CHANGE/LIST/MKDIR and FS_DELETE/RENAME before accepting clients.
  * Returns 0 on success, -1 on registration failure (do not start the server).
  * Requests require an explicit valid token. Symlinks are not followed by these
@@ -37,6 +43,13 @@ int fsp_vfs_register_handlers(void);
  * metadata exist. Existing permissions are preserved. Returns an FSP status.
  * user_id must identify a real user; out_home must have FSP_PATH_MAX bytes. */
 fsp_status_t fsp_vfs_prepare_home(uint32_t user_id, char out_home[FSP_PATH_MAX]);
+
+/* Group Workspace integration (FR-6.7): if user belongs to a shared group
+ * (group_id != user_id or >= 2 members share group_id), ensure /groups and
+ * /groups/group_<gid> (owner=Admin, group_id=gid, 0770, SHARED) exist and
+ * write its virtual path to out_group. For solo users, out_group is set to ""
+ * and FSP_STATUS_OK is returned. */
+fsp_status_t fsp_vfs_prepare_group_workspace(uint32_t user_id, char out_group[FSP_PATH_MAX]);
 
 /* Shared M3 filesystem critical section: VFS -> permission DB -> user DB.
  * Do not hold while waiting for socket I/O. */

@@ -151,6 +151,42 @@ static int test_escape_and_writer(void) {
     return 0;
 }
 
+/* @covers: NFR-E4, NFR-G1, NFR-G6 */
+static int test_nfr_g6_json_control_and_escape_fuzz(void) {
+    char out[64];
+
+    /* 1. Mọi ký tự điều khiển thô 0x01..0x1F bên trong chuỗi JSON đều bị từ chối */
+    for (int ctrl = 0x01; ctrl <= 0x1F; ++ctrl) {
+        char raw[32];
+        snprintf(raw, sizeof(raw), "{\"k\":\"a%cb\"}", (char)ctrl);
+        CHECK(fsp_json_validate(raw) == -1, "raw control char < 0x20 rejected by validate");
+        CHECK(fsp_json_get_str(raw, "k", out, sizeof(out)) == -1,
+              "raw control char < 0x20 rejected by get_str");
+    }
+
+    /* 2. \u0000 ở đầu/giữa/cuối, surrogate lỗi, \u sai hex, escape cắt cụt */
+    const char *bad_escapes[] = {
+        "{\"k\":\"\\u0000\"}",
+        "{\"k\":\"pre\\u0000post\"}",
+        "{\"k\":\"end\\u0000\"}",
+        "{\"k\":\"\\ud800\"}",
+        "{\"k\":\"\\ud800abc\"}",
+        "{\"k\":\"\\ud800\\u0041\"}",
+        "{\"k\":\"\\udbff\\ud800\"}",
+        "{\"k\":\"\\udfff\"}",
+        "{\"k\":\"\\uGGGG\"}",
+        "{\"k\":\"\\u123\"}",
+        "{\"k\":\"abc\\",
+        "{\"a\":{\"b\":{\"c\":1}}}",
+        "{\"a\":[1,2,3]}",
+    };
+    for (size_t i = 0; i < sizeof(bad_escapes) / sizeof(bad_escapes[0]); ++i) {
+        int rc = fsp_json_get_str(bad_escapes[i], "k", out, sizeof(out));
+        CHECK(rc == -1, "malformed escape/surrogate/nested JSON rejected");
+    }
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     printf("=== FLAT JSON HELPERS (C11) ===\n");
@@ -160,6 +196,7 @@ int main(void) {
     RUN_TEST(test_malformed_rejected, passed);
     RUN_TEST(test_first_line_only, passed);
     RUN_TEST(test_escape_and_writer, passed);
+    RUN_TEST(test_nfr_g6_json_control_and_escape_fuzz, passed);
     printf("ALL JSON TESTS PASSED (%d/%d)\n", passed, passed);
     return 0;
 }

@@ -48,15 +48,15 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
         {"Username must be 3-32 characters (letters, digits, or '_').",
          "Tên đăng ký phải dài 3-32 ký tự và chỉ gồm chữ cái, số hoặc '_'."},
     [FSP_MSG_VAL_EMPTY_PASS] = {"Please enter your password.", "Vui lòng nhập mật khẩu."},
-    [FSP_MSG_VAL_BAD_REG_PASS] = {"Password must be 6 to 127 characters long.",
-                                  "Mật khẩu đăng ký phải dài từ 6 đến 127 ký tự."},
+    [FSP_MSG_VAL_BAD_REG_PASS] = {"Password must be 6 to 128 characters long.",
+                                  "Mật khẩu đăng ký phải dài từ 6 đến 128 ký tự."},
     [FSP_MSG_VAL_LONG_PASS] = {"Password exceeds the maximum allowed length.",
                                "Mật khẩu vượt quá độ dài tối đa cho phép."},
 
     [FSP_MSG_MAIN_WIN_TITLE] = {"FSP Client - File Manager", "FSP Client - Quản lý tệp"},
     [FSP_MSG_NOT_CONNECTED] = {"Not connected", "Chưa kết nối"},
     [FSP_MSG_CONNECTED_HEADER_FMT] = {"Connected: %s@%s:%u   |   Remote CWD: %s",
-                                      "Đã kết nối: %s@%s:%u   |   Remote CWD: %s"},
+                                      "Đã kết nối: %s@%s:%u   |   Thư mục máy chủ: %s"},
     [FSP_MSG_CONNECTED_LOG_FMT] = {"> Connected to %s@%s:%u", "> Đã kết nối tới %s@%s:%u"},
     [FSP_MSG_BTN_SEARCH] = {"Search", "Tìm kiếm"},
     [FSP_MSG_BTN_REFRESH] = {"Refresh", "Làm mới"},
@@ -64,14 +64,18 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_FRAME_LOG] = {"COMMAND LOG", "NHẬT KÝ LỆNH"},
     [FSP_MSG_LBL_LOCAL] = {"LOCAL:", "CỤC BỘ:"},
     [FSP_MSG_LBL_REMOTE] = {"REMOTE:", "MÁY CHỦ:"},
+    [FSP_MSG_BTN_HOME] = {"Home", "Cá nhân"},
+    [FSP_MSG_BTN_GROUP] = {"Group", "Nhóm"},
     [FSP_MSG_COL_NAME] = {"Name", "Tên"},
     [FSP_MSG_COL_SIZE] = {"Size", "Kích thước"},
     [FSP_MSG_COL_PERM] = {"Permissions", "Quyền"},
     [FSP_MSG_COL_LEVEL] = {"Sharing", "Mức"},
-    [FSP_MSG_BTN_UPLOAD] = {"Upload →", "Upload →"},
-    [FSP_MSG_BTN_DOWNLOAD] = {"← Download", "← Download"},
+    [FSP_MSG_BTN_UPLOAD] = {"Upload →", "Tải lên →"},
+    [FSP_MSG_BTN_DOWNLOAD] = {"← Download", "← Tải về"},
     [FSP_MSG_BTN_MKDIR] = {"New Folder", "Thư mục mới"},
     [FSP_MSG_BTN_RENAME] = {"Rename", "Đổi tên"},
+    [FSP_MSG_BTN_COPY] = {"Copy", "Sao chép"},
+    [FSP_MSG_BTN_MOVE] = {"Move", "Di chuyển"},
     [FSP_MSG_BTN_DELETE] = {"Delete", "Xóa"},
     [FSP_MSG_BTN_PERM] = {"Permissions", "Quyền"},
     [FSP_MSG_FRAME_QUEUE] = {"TRANSFER QUEUE", "HÀNG ĐỢI TRUYỀN TẢI"},
@@ -81,9 +85,9 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_DIR_UP] = {"↑ Upload", "↑ Tải lên"},
     [FSP_MSG_DIR_DOWN] = {"↓ Download", "↓ Tải về"},
 
-    [FSP_MSG_LVL_PRIVATE] = {"PRV", "PRV"},
-    [FSP_MSG_LVL_SHARED] = {"SHR", "SHR"},
-    [FSP_MSG_LVL_PUBLIC] = {"PUB", "PUB"},
+    [FSP_MSG_LVL_PRIVATE] = {"PRV", "RIÊNG TƯ"},
+    [FSP_MSG_LVL_SHARED] = {"SHR", "CHIA SẺ"},
+    [FSP_MSG_LVL_PUBLIC] = {"PUB", "CÔNG KHAI"},
 
     [FSP_MSG_LOG_LIST_OK_FMT] = {"> %s %s ... %d OK (%zu items)", "> %s %s ... %d OK (%zu mục)"},
     [FSP_MSG_LOG_SEARCH_OK_FMT] = {"> %s ... %d OK (%zu results)", "> %s ... %d OK (%zu kết quả)"},
@@ -107,32 +111,76 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_DLG_LOCAL_DIR_ERR] = {"The local directory does not exist or cannot be accessed.",
                                    "Thư mục cục bộ không tồn tại hoặc không thể truy cập."},
     [FSP_MSG_DLG_SELECT_UPLOAD] = {"Please select a file or folder in the Local pane to upload.",
-                                   "Vui lòng chọn một tệp hoặc thư mục ở ngăn Local để Upload."},
+                                   "Vui lòng chọn một tệp hoặc thư mục ở ngăn Cục bộ để tải lên."},
     [FSP_MSG_DLG_SELECT_DOWNLOAD] =
         {"Please select a file or folder in the Remote pane to download.",
-         "Vui lòng chọn một tệp hoặc thư mục ở ngăn Remote để Download."},
+         "Vui lòng chọn một tệp hoặc thư mục ở ngăn Máy chủ để tải về."},
     [FSP_MSG_DLG_MKDIR_TITLE] = {"Create New Folder", "Tạo thư mục mới"},
     [FSP_MSG_DLG_MKDIR_PROMPT] = {"Enter new folder name:", "Nhập tên thư mục mới:"},
     [FSP_MSG_DLG_RENAME_TITLE] = {"Rename", "Đổi tên"},
     [FSP_MSG_DLG_RENAME_PROMPT] = {"Enter new name:", "Nhập tên mới:"},
     [FSP_MSG_DLG_SELECT_RENAME] = {"Please select an item to rename in the Remote pane.",
-                                   "Vui lòng chọn mục cần đổi tên ở ngăn Remote."},
+                                   "Vui lòng chọn mục cần đổi tên ở ngăn Máy chủ."},
+    [FSP_MSG_DLG_COPY_TITLE] = {"Copy", "Sao chép"},
+    [FSP_MSG_DLG_COPY_PROMPT] = {"Enter destination path (e.g. /home/user/folder/name):",
+                                 "Nhập đường dẫn đích (VD: /home/user/folder/ten):"},
+    [FSP_MSG_DLG_SELECT_COPY] = {"Please select an item to copy in the Remote pane.",
+                                 "Vui lòng chọn mục cần sao chép ở ngăn Máy chủ."},
+    [FSP_MSG_DLG_MOVE_TITLE] = {"Move", "Di chuyển"},
+    [FSP_MSG_DLG_MOVE_PROMPT] = {"Enter destination path (e.g. /home/user/folder/name):",
+                                 "Nhập đường dẫn đích (VD: /home/user/folder/ten):"},
+    [FSP_MSG_DLG_SELECT_MOVE] = {"Please select an item to move in the Remote pane.",
+                                 "Vui lòng chọn mục cần di chuyển ở ngăn Máy chủ."},
+    [FSP_MSG_PICKER_COPY_TITLE] = {"Copy to...", "Sao chép tới..."},
+    [FSP_MSG_PICKER_MOVE_TITLE] = {"Move to...", "Di chuyển tới..."},
+    [FSP_MSG_PICKER_HEADER_FMT] = {"Item: %s", "Mục đang chọn: %s"},
+    [FSP_MSG_PICKER_LBL_TREE] = {"Select destination folder:", "Chọn thư mục đích:"},
+    [FSP_MSG_PICKER_ROOT_HOME_FMT] = {"Home (%s)", "Cá nhân (%s)"},
+    [FSP_MSG_PICKER_ROOT_SERVER] = {"Server Root (/)", "Thư mục gốc (/)"},
+    [FSP_MSG_PICKER_LOADING] = {"Loading...", "Đang tải..."},
+    [FSP_MSG_PICKER_LBL_DEST] = {"Destination:", "Thư mục đích:"},
+    [FSP_MSG_PICKER_LBL_NAME] = {"Name:", "Tên mới:"},
+    [FSP_MSG_PICKER_BTN_NEW_FOLDER] = {"+ New Folder", "+ Thư mục mới"},
+    [FSP_MSG_PICKER_BTN_COPY_HERE] = {"Copy Here", "Sao chép vào đây"},
+    [FSP_MSG_PICKER_BTN_MOVE_HERE] = {"Move Here", "Di chuyển vào đây"},
+    [FSP_MSG_PICKER_ERR_NAME] =
+        {"Please enter a valid name (no '/', '\\', '.', '..', or '.part').",
+         "Vui lòng nhập tên hợp lệ (không chứa '/', '\\', '.', '..' hoặc đuôi '.part')."},
+    [FSP_MSG_PICKER_ERR_SUBTREE] =
+        {"Cannot copy or move a folder into itself or its subfolder.",
+         "Không thể sao chép hoặc di chuyển thư mục vào chính nó hoặc thư mục con."},
+    [FSP_MSG_PICKER_ERR_SAME_LOC] = {"This item is already at the selected destination.",
+                                     "Mục này đã nằm đúng tại đường dẫn đích đã chọn."},
+    [FSP_MSG_CONFLICT_TITLE] = {"Duplicate Name", "Trùng tên tệp / thư mục"},
+    [FSP_MSG_CONFLICT_MSG_FMT] = {"'%s' already exists in '%s'.\nHow would you like to proceed?",
+                                  "'%s' đã tồn tại trong '%s'.\nBạn muốn xử lý như thế nào?"},
+    [FSP_MSG_CONFLICT_MSG_SAME_FMT] =
+        {"'%s' already exists here (same source and destination).\nCreate a copy with an automatic "
+         "suffix?",
+         "'%s' đã tồn tại tại đây (trùng nguồn và đích).\nTạo bản sao khác tên với hậu tố tự "
+         "động?"},
+    [FSP_MSG_CONFLICT_BTN_RENAME] = {"Keep Both (Auto-rename)", "Tạo bản sao khác tên"},
+    [FSP_MSG_CONFLICT_BTN_OVERWRITE] = {"Overwrite", "Ghi đè"},
     [FSP_MSG_DLG_DELETE_TITLE] = {"Confirm Delete", "Xác nhận xóa"},
     [FSP_MSG_DLG_DELETE_CONFIRM_FMT] = {"Are you sure you want to delete '%s'?",
                                         "Bạn có chắc chắn muốn xóa '%s'?"},
     [FSP_MSG_DLG_SELECT_DELETE] = {"Please select an item to delete in the Remote pane.",
-                                   "Vui lòng chọn mục cần xóa ở ngăn Remote."},
+                                   "Vui lòng chọn mục cần xóa ở ngăn Máy chủ."},
     [FSP_MSG_DLG_SELECT_PERM] =
         {"Please select a file or folder in the Remote pane to view/edit permissions.",
-         "Vui lòng chọn tệp hoặc thư mục ở ngăn Remote để xem/đặt quyền."},
+         "Vui lòng chọn tệp hoặc thư mục ở ngăn Máy chủ để xem/đặt quyền."},
     [FSP_MSG_DLG_NET_UPLOAD_ERR] = {"Unable to send upload request to the network thread.",
-                                    "Không thể gửi yêu cầu Upload tới luồng mạng."},
+                                    "Không thể gửi yêu cầu tải lên tới luồng mạng."},
     [FSP_MSG_DLG_NET_DOWNLOAD_ERR] = {"Unable to send download request to the network thread.",
-                                      "Không thể gửi yêu cầu Download tới luồng mạng."},
+                                      "Không thể gửi yêu cầu tải về tới luồng mạng."},
     [FSP_MSG_DLG_NET_MKDIR_ERR] = {"Unable to send folder creation request.",
                                    "Không thể gửi yêu cầu tạo thư mục."},
     [FSP_MSG_DLG_NET_RENAME_ERR] = {"Unable to send rename request.",
                                     "Không thể gửi yêu cầu đổi tên."},
+    [FSP_MSG_DLG_NET_COPY_ERR] = {"Unable to send copy request.",
+                                  "Không thể gửi yêu cầu sao chép."},
+    [FSP_MSG_DLG_NET_MOVE_ERR] = {"Unable to send move request.",
+                                  "Không thể gửi yêu cầu di chuyển."},
     [FSP_MSG_DLG_NET_DELETE_ERR] = {"Unable to send delete request.", "Không thể gửi yêu cầu xóa."},
     [FSP_MSG_DLG_NET_PERM_GET_ERR] = {"Unable to send permission lookup request.",
                                       "Không thể gửi yêu cầu xem phân quyền."},
@@ -142,7 +190,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_PERM_TITLE] = {"Permissions & Sharing", "Phân quyền & Chia sẻ"},
     [FSP_MSG_PERM_HEADER_OWNER_FMT] = {"Path: %s   (Owner: %s)",
                                        "Đường dẫn: %s   (Chủ sở hữu: %s)"},
-    [FSP_MSG_PERM_HEADER_ID_FMT] = {"Path: %s   (Owner ID: %u)", "Đường dẫn: %s   (Owner ID: %u)"},
+    [FSP_MSG_PERM_HEADER_ID_FMT] = {"Path: %s   (Owner ID: %u)",
+                                    "Đường dẫn: %s   (Mã chủ sở hữu: %u)"},
     [FSP_MSG_PERM_COL_READ] = {"Read (r)", "Đọc (r)"},
     [FSP_MSG_PERM_COL_WRITE] = {"Write (w)", "Ghi (w)"},
     [FSP_MSG_PERM_COL_SHARE] = {"Share (s)", "Chia sẻ (s)"},
@@ -161,6 +210,27 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_PERM_BTN_REMOVE] = {"Remove", "Xóa"},
     [FSP_MSG_PERM_CHK_RECURSIVE] = {"Apply recursively to all contents inside folder",
                                     "Áp dụng cho toàn bộ bên trong thư mục"},
+    [FSP_MSG_PERM_HINT_OWNER] = {"Owner always has Read & Share; toggle Write for read-only.",
+                                 "Chủ sở hữu luôn có Đọc & Chia sẻ; tắt Ghi để đặt chỉ đọc."},
+    [FSP_MSG_PERM_HINT_GROUP] =
+        {"Group bits apply to same-group members when Shared or Public.",
+         "Quyền Nhóm áp dụng cho thành viên cùng nhóm khi chọn Chia sẻ / Công khai."},
+    [FSP_MSG_PERM_HINT_OTHERS] =
+        {"Others access is controlled by Sharing Level (Public = read-only) or Share list.",
+         "Người ngoài được điều khiển qua Mức chia sẻ (Công khai = chỉ đọc) hoặc Danh sách chia "
+         "sẻ."},
+    [FSP_MSG_PERM_CHK_READONLY] = {"Read-only protection (lock edit/delete by owner)",
+                                   "Bảo vệ chỉ đọc (chặn tự sửa hoặc xóa nhầm)"},
+    [FSP_MSG_PERM_DESC_PRIVATE] = {"Only you (the owner) can access this item.",
+                                   "Chỉ mình bạn (chủ sở hữu) mới truy cập được mục này."},
+    [FSP_MSG_PERM_DESC_SHARED] = {"Only people added to the list below can access this item.",
+                                  "Chỉ những người trong danh sách bên dưới mới truy cập được."},
+    [FSP_MSG_PERM_DESC_PUBLIC] =
+        {"Anyone signed in on this server can view and download (read-only).",
+         "Mọi người dùng trên máy chủ đều xem và tải về được (chỉ đọc)."},
+    [FSP_MSG_PERM_ROLE_VIEWER] = {"Viewer (Read)", "Người xem (Đọc)"},
+    [FSP_MSG_PERM_ROLE_EDITOR] = {"Editor (Read & Write)", "Người chỉnh sửa (Đọc & Ghi)"},
+    [FSP_MSG_PERM_ROLE_MANAGER] = {"Manager (Full)", "Quản lý (Đầy đủ)"},
     [FSP_MSG_PERM_BTN_SAVE] = {"Save", "Lưu"},
     [FSP_MSG_PERM_BTN_CANCEL] = {"Cancel", "Hủy"},
     [FSP_MSG_PERM_ERR_TITLE] = {"Permission Error", "Lỗi phân quyền"},
@@ -170,7 +240,7 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_PERM_MISSING_MASK_TITLE] = {"Missing Rights", "Thiếu quyền"},
     [FSP_MSG_PERM_MISSING_MASK] = {"Please select at least one permission (r, w, or s).",
                                    "Vui lòng chọn ít nhất một quyền (r, w hoặc s)."},
-    [FSP_MSG_PERM_NO_SEL_TITLE] = {"No User Selected", "Chưa chọn mục"},
+    [FSP_MSG_PERM_NO_SEL_TITLE] = {"No User Selected", "Chưa chọn người dùng"},
     [FSP_MSG_PERM_NO_SEL_REMOVE] = {"Please select a user in the share list to remove.",
                                     "Vui lòng chọn một người dùng trong danh sách chia sẻ để xóa."},
     [FSP_MSG_PERM_SEND_SAVE_ERR] = {"Unable to send permission update request.",
@@ -187,7 +257,7 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_SEARCH_COL_PATH] = {"Path", "Đường dẫn"},
     [FSP_MSG_SEARCH_COL_SIZE] = {"Size", "Kích thước"},
     [FSP_MSG_SEARCH_COL_OWNER] = {"Owner", "Chủ sở hữu"},
-    [FSP_MSG_SEARCH_BTN_DOWNLOAD] = {"Download Selected", "Download mục đã chọn"},
+    [FSP_MSG_SEARCH_BTN_DOWNLOAD] = {"Download Selected", "Tải về mục đã chọn"},
     [FSP_MSG_SEARCH_BTN_CLOSE] = {"Close", "Đóng"},
     [FSP_MSG_SEARCH_MISSING_TITLE] = {"Missing Criteria", "Thiếu điều kiện"},
     [FSP_MSG_SEARCH_MISSING_INPUT] = {"Please enter a keyword or file extension.",
@@ -203,17 +273,19 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
 
     [FSP_MSG_BTN_OK] = {"OK", "Đồng ý"},
 
-    [FSP_MSG_CLI_USAGE_FMT] =
-        {"Usage: %s [host [port]] [--host <host>] [--port <port>] [--lang en|vi]\n",
-         "Su dung: %s [host [port]] [--host <host>] [--port <port>] [--lang en|vi]\n"},
-    [FSP_MSG_CLI_BAD_PORT] = {"[Error] Invalid port number\n", "[Loi] Cong khong hop le\n"},
+    [FSP_MSG_CLI_USAGE_FMT] = {"Usage: %s [host [port]] [--host <host>] [--port <port>] [--backup "
+                               "<host:port>] [--lang en|vi]\n",
+                               "Sử dụng: %s [host [port]] [--host <host>] [--port <port>] "
+                               "[--backup <host:port>] [--lang en|vi]\n"},
+    [FSP_MSG_CLI_BAD_PORT] = {"[Error] Invalid port number\n", "[Lỗi] Cổng không hợp lệ\n"},
     [FSP_MSG_CLI_BAD_ARG_FMT] = {"[Error] Invalid argument: %s\n",
-                                 "[Loi] Tham so khong hop le: %s\n"},
+                                 "[Lỗi] Tham số không hợp lệ: %s\n"},
     [FSP_MSG_CLI_BAD_LANG_FMT] = {"[Error] Invalid language '%s' (use 'en' or 'vi')\n",
-                                  "[Loi] Ngon ngu khong hop le '%s' (dung 'en' hoac 'vi')\n"},
-    [FSP_MSG_CLI_CONNECT_FAIL] = {"Unable to connect to server", "Khong the ket noi toi server"},
-    [FSP_MSG_CLI_BANNER_FMT] = {"Connected to FSP server %s:%u. Type 'help' to list commands.\n",
-                                "Da ket noi FSP server %s:%u. Go 'help' de xem danh sach lenh.\n"},
+                                  "[Lỗi] Ngôn ngữ không hợp lệ '%s' (dùng 'en' hoặc 'vi')\n"},
+    [FSP_MSG_CLI_CONNECT_FAIL] = {"Unable to connect to server", "Không thể kết nối tới máy chủ"},
+    [FSP_MSG_CLI_BANNER_FMT] =
+        {"Connected to FSP server %s:%u. Type 'help' to list commands.\n",
+         "Đã kết nối tới máy chủ FSP %s:%u. Gõ 'help' để xem danh sách lệnh.\n"},
     [FSP_MSG_CLI_HELP] =
         {"FSP CLI Commands:\n"
          "  register <user> <pass>             Register a new account\n"
@@ -225,7 +297,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
          "  ls [path]                          List directory contents\n"
          "  mkdir <path>                       Create a new directory\n"
          "  rm <path>                          Delete file or empty directory\n"
-         "  mv <path> <new_name>               Rename file or directory\n"
+         "  mv [-f|-r] <src> <name|dest>       Rename/move (-f overwrite, -r auto-rename)\n"
+         "  cp [-f|-r] <src> <dest>            Copy on server (-f overwrite, -r auto-rename)\n"
          "  put <local_path> <remote_path>     Upload file (64KB/chunk)\n"
          "  get <remote_path> <local_path>     Download file\n"
          "  putdir <local_dir> <remote_dir>    Upload directory\n"
@@ -238,68 +311,88 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
          "  lang [en|vi]                       Get or switch CLI language\n"
          "  help                               Show this help\n"
          "  quit | exit                        Exit CLI\n",
-         "Danh sach lenh FSP CLI:\n"
-         "  register <user> <pass>             Dang ky tai khoan moi\n"
-         "  login <user> <pass>                Dang nhap\n"
-         "  logout                             Dang xuat\n"
-         "  ping                               Kiem tra ket noi (PING/PONG)\n"
-         "  pwd                                Hien thi thu muc hien tai\n"
-         "  cd <path>                          Doi thu muc hien tai\n"
-         "  ls [path]                          Liet ke thu muc\n"
-         "  mkdir <path>                       Tao thu muc moi\n"
-         "  rm <path>                          Xoa tep hoac thu muc rong\n"
-         "  mv <path> <new_name>               Doi ten tep/thu muc\n"
-         "  put <local_path> <remote_path>     Tai tep len server (64KB/chunk)\n"
-         "  get <remote_path> <local_path>     Tai tep tu server ve may\n"
-         "  putdir <local_dir> <remote_dir>    Tai thu muc len server\n"
-         "  getdir <remote_dir> <local_dir>    Tai thu muc ve may\n"
-         "  find <keyword> [ext]               Tim kiem tep theo ten/duoi\n"
-         "  chmod <path> <mode> [level] [-R]   Doi quyen (VD: 0644 PUBLIC -R)\n"
-         "  share <path> <user> <rws> [-R]     Cap quyen chia se dich danh\n"
-         "  unshare <path> <user> [-R]         Thu hoi quyen chia se dich danh\n"
-         "  getperm <path>                     Xem quyen cua tep/thu muc\n"
-         "  lang [en|vi]                       Xem hoac doi ngon ngu CLI\n"
-         "  help                               Hien thi huong dan nay\n"
-         "  quit | exit                        Thoat CLI\n"},
+         "Danh sách lệnh FSP CLI:\n"
+         "  register <user> <pass>             Đăng ký tài khoản mới\n"
+         "  login <user> <pass>                Đăng nhập\n"
+         "  logout                             Đăng xuất\n"
+         "  ping                               Kiểm tra kết nối (PING/PONG)\n"
+         "  pwd                                Hiển thị thư mục hiện tại\n"
+         "  cd <path>                          Đổi thư mục hiện tại\n"
+         "  ls [path]                          Liệt kê thư mục\n"
+         "  mkdir <path>                       Tạo thư mục mới\n"
+         "  rm <path>                          Xóa tệp hoặc thư mục rỗng\n"
+         "  mv [-f|-r] <nguon> <ten|dich>      Đổi tên/di chuyển (-f ghi đè, -r thêm hậu tố)\n"
+         "  cp [-f|-r] <nguon> <dich>          Sao chép trên máy chủ (-f ghi đè, -r thêm hậu tố)\n"
+         "  put <local_path> <remote_path>     Tải tệp lên máy chủ (64 KB/khối)\n"
+         "  get <remote_path> <local_path>     Tải tệp từ máy chủ về máy\n"
+         "  putdir <local_dir> <remote_dir>    Tải thư mục lên máy chủ\n"
+         "  getdir <remote_dir> <local_dir>    Tải thư mục từ máy chủ về máy\n"
+         "  find <keyword> [ext]               Tìm kiếm tệp theo tên/đuôi\n"
+         "  chmod <path> <mode> [level] [-R]   Đổi quyền (VD: 0644 PUBLIC -R)\n"
+         "  share <path> <user> <rws> [-R]     Cấp quyền chia sẻ đích danh\n"
+         "  unshare <path> <user> [-R]         Thu hồi quyền chia sẻ đích danh\n"
+         "  getperm <path>                     Xem quyền của tệp/thư mục\n"
+         "  lang [en|vi]                       Xem hoặc đổi ngôn ngữ CLI\n"
+         "  help                               Hiển thị hướng dẫn này\n"
+         "  quit | exit                        Thoát CLI\n"},
     [FSP_MSG_CLI_SYNTAX_ERR] = {"[Syntax Error] Unclosed quote or too many arguments\n",
-                                "[Loi cu phap] Ngoac kep khong hop le hoac qua nhieu tham so\n"},
+                                "[Lỗi cú pháp] Ngoặc kép không hợp lệ hoặc quá nhiều tham số\n"},
     [FSP_MSG_CLI_NOT_CONNECTED] = {"[Error] Not connected to FSP server\n",
-                                   "[Loi] Chua ket noi toi may chu FSP\n"},
-    [FSP_MSG_CLI_OOM] = {"[Error] Out of memory\n", "[Loi] Khong du bo nho\n"},
-    [FSP_MSG_CLI_NO_RESULTS] = {"(No results found)\n", "(Khong tim thay ket qua)\n"},
+                                   "[Lỗi] Chưa kết nối tới máy chủ FSP\n"},
+    [FSP_MSG_CLI_OOM] = {"[Error] Out of memory\n", "[Lỗi] Không đủ bộ nhớ\n"},
+    [FSP_MSG_CLI_NO_RESULTS] = {"(No results found)\n", "(Không tìm thấy kết quả)\n"},
     [FSP_MSG_CLI_BAD_CMD_FMT] =
         {"[Error] Invalid command or missing arguments: '%s'. Type 'help' for usage.\n",
-         "[Loi] Lenh khong hop le hoac thieu tham so: '%s'. Go 'help' de xem cu phap.\n"},
+         "[Lỗi] Lệnh không hợp lệ hoặc thiếu tham số: '%s'. Gõ 'help' để xem cú pháp.\n"},
     [FSP_MSG_CLI_NET_ERR_FMT] = {"[Network Error] Disconnected or I/O failure (%d)\n",
-                                 "[Loi mang] Mat ket noi hoac loi I/O (%d)\n"},
-    [FSP_MSG_CLI_ERR_PREFIX_FMT] = {"[Error %d] %s\n", "[Loi %d] %s\n"},
-    [FSP_MSG_CLI_ERR_GENERIC_FMT] = {"[Error %d] Request failed\n", "[Loi %d] Yeu cau that bai\n"},
-    [FSP_MSG_CLI_REG_OK_FMT] = {"Registered successfully (%s)\n", "Dang ky thanh cong (%s)\n"},
-    [FSP_MSG_CLI_LOGIN_OK_FMT] = {"Signed in successfully (%s)\n", "Dang nhap thanh cong (%s)\n"},
-    [FSP_MSG_CLI_LOGOUT_OK] = {"Signed out\n", "Da dang xuat\n"},
-    [FSP_MSG_CLI_CD_OK_FMT] = {"Current directory: %s\n", "Thu muc hien tai: %s\n"},
-    [FSP_MSG_CLI_MKDIR_OK_FMT] = {"Created directory: %s\n", "Da tao thu muc: %s\n"},
-    [FSP_MSG_CLI_RM_OK_FMT] = {"Deleted: %s\n", "Da xoa: %s\n"},
-    [FSP_MSG_CLI_MV_OK_FMT] = {"Renamed: %s -> %s\n", "Da doi ten: %s -> %s\n"},
-    [FSP_MSG_CLI_PUT_OK_FMT] = {"Uploaded successfully: %s\n", "Tai len thanh cong: %s\n"},
-    [FSP_MSG_CLI_GET_OK_FMT] = {"Downloaded successfully: %s\n", "Tai ve thanh cong: %s\n"},
+                                 "[Lỗi mạng] Mất kết nối hoặc lỗi I/O (%d)\n"},
+    [FSP_MSG_CLI_ERR_PREFIX_FMT] = {"[Error %d] %s\n", "[Lỗi %d] %s\n"},
+    [FSP_MSG_CLI_ERR_GENERIC_FMT] = {"[Error %d] Request failed\n", "[Lỗi %d] Yêu cầu thất bại\n"},
+    [FSP_MSG_CLI_REG_OK_FMT] = {"Registered successfully (%s)\n", "Đăng ký thành công (%s)\n"},
+    [FSP_MSG_CLI_LOGIN_OK_FMT] = {"Signed in successfully (%s)\n", "Đăng nhập thành công (%s)\n"},
+    [FSP_MSG_CLI_LOGOUT_OK] = {"Signed out\n", "Đã đăng xuất\n"},
+    [FSP_MSG_CLI_CD_OK_FMT] = {"Current directory: %s\n", "Thư mục hiện tại: %s\n"},
+    [FSP_MSG_CLI_MKDIR_OK_FMT] = {"Created directory: %s\n", "Đã tạo thư mục: %s\n"},
+    [FSP_MSG_CLI_RM_OK_FMT] = {"Deleted: %s\n", "Đã xóa: %s\n"},
+    [FSP_MSG_CLI_MV_OK_FMT] = {"Renamed: %s -> %s\n", "Đã đổi tên: %s -> %s\n"},
+    [FSP_MSG_CLI_MOVE_OK_FMT] = {"Moved: %s -> %s\n", "Đã di chuyển: %s -> %s\n"},
+    [FSP_MSG_CLI_CP_OK_FMT] = {"Copied: %s -> %s (copied=%zu, skipped=%zu)\n",
+                               "Đã sao chép: %s -> %s (đã chép=%zu, bỏ qua=%zu)\n"},
+    [FSP_MSG_CLI_PUT_OK_FMT] = {"Uploaded successfully: %s\n", "Tải lên thành công: %s\n"},
+    [FSP_MSG_CLI_GET_OK_FMT] = {"Downloaded successfully: %s\n", "Tải về thành công: %s\n"},
     [FSP_MSG_CLI_PUTDIR_OK_FMT] = {"Uploaded folder successfully: %s\n",
-                                   "Tai thu muc len thanh cong: %s\n"},
+                                   "Tải thư mục lên thành công: %s\n"},
     [FSP_MSG_CLI_GETDIR_OK_FMT] =
         {"Downloaded folder successfully: %s (skipped %zu unauthorized items)\n",
-         "Tai thu muc ve thanh cong: %s (bo qua %zu muc khong co quyen)\n"},
+         "Tải thư mục về thành công: %s (bỏ qua %zu mục không có quyền)\n"},
     [FSP_MSG_CLI_CHMOD_OK_FMT] = {"Updated permissions: %s (%s %s)\n",
-                                  "Cap nhat quyen thanh cong: %s (%s %s)\n"},
+                                  "Đã cập nhật quyền thành công: %s (%s %s)\n"},
     [FSP_MSG_CLI_SHARE_USAGE] = {"[Error] Usage: share <path> <user> <rws|1..7> [-R]\n",
-                                 "[Loi] Cu phap: share <path> <user> <rws|1..7> [-R]\n"},
+                                 "[Lỗi] Cú pháp: share <path> <user> <rws|1..7> [-R]\n"},
     [FSP_MSG_CLI_SHARE_OK_FMT] = {"Shared %s with %s (mask=%u)\n",
-                                  "Da chia se %s voi %s (mask=%u)\n"},
+                                  "Đã chia sẻ %s với %s (quyền=%u)\n"},
     [FSP_MSG_CLI_UNSHARE_USAGE] = {"[Error] Usage: unshare <path> <user> [-R]\n",
-                                   "[Loi] Cu phap: unshare <path> <user> [-R]\n"},
+                                   "[Lỗi] Cú pháp: unshare <path> <user> [-R]\n"},
     [FSP_MSG_CLI_UNSHARE_OK_FMT] = {"Revoked share on %s from %s\n",
-                                    "Da thu hoi chia se %s cua %s\n"},
-    [FSP_MSG_CLI_LANG_SET_FMT] = {"CLI language set to: %s\n", "Da doi ngon ngu CLI sang: %s\n"},
-    [FSP_MSG_CLI_LANG_CUR_FMT] = {"Current CLI language: %s\n", "Ngon ngu CLI hien tai: %s\n"},
+                                    "Đã thu hồi chia sẻ %s của %s\n"},
+    [FSP_MSG_CLI_LANG_SET_FMT] = {"CLI language set to: %s\n", "Đã đổi ngôn ngữ CLI sang: %s\n"},
+    [FSP_MSG_CLI_LANG_CUR_FMT] = {"Current CLI language: %s\n", "Ngôn ngữ CLI hiện tại: %s\n"},
+    [FSP_MSG_CLI_BAD_BACKUP_FMT] =
+        {"[Error] Invalid --backup endpoint '%s' (expected host:port)\n",
+         "[Lỗi] Địa chỉ --backup không hợp lệ '%s' (đúng dạng host:port)\n"},
+
+    [FSP_MSG_CONN_RECONNECTING_HEADER_FMT] = {"Reconnecting (%u/%u) to %s:%u...",
+                                              "Đang kết nối lại (%u/%u) tới %s:%u..."},
+    [FSP_MSG_CONN_RECONNECTING_LOG_FMT] = {"> RECONNECT (%u/%u) %s:%u ...",
+                                           "> RECONNECT (%u/%u) %s:%u ..."},
+    [FSP_MSG_CONN_RECONNECTED_LOG_FMT] = {"> RECONNECTED to %s:%u (CWD: %s)",
+                                          "> Đã kết nối lại tới %s:%u (Thư mục: %s)"},
+    [FSP_MSG_CONN_DISCONNECTED_ERR] =
+        {"Connection lost and automatic reconnect failed. Please sign in again.",
+         "Mất kết nối và tự động kết nối lại thất bại. Vui lòng đăng nhập lại."},
+    [FSP_MSG_CONN_AUTH_FAILED_ERR] =
+        {"Automatic re-authentication failed (401). Please sign in again.",
+         "Xác thực lại tự động thất bại (401). Vui lòng đăng nhập lại."},
 };
 
 static bool contains_ci(const char *hay, const char *needle) {
@@ -360,7 +453,7 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
     if (op_ctx == FSP_ERR_CTX_CONNECT) {
         snprintf(out, out_size, "%s",
                  vi ? "Không thể kết nối tới máy chủ. Vui lòng kiểm tra địa chỉ IP, cổng và trạng "
-                      "thái server."
+                      "thái máy chủ."
                     : "Unable to connect to the server. Please check the IP address, port, and "
                       "server status.");
         return;
@@ -387,6 +480,15 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
                         : "Missing or invalid username/password format.");
             return;
         }
+        if (status == 409) {
+            snprintf(
+                out, out_size, "%s",
+                vi ? "Tài khoản đã đạt giới hạn phiên đăng nhập đồng thời (409). Vui lòng đăng "
+                     "xuất bớt thiết bị hoặc cửa sổ khác."
+                   : "Maximum concurrent sessions reached for this account (409). Please sign out "
+                     "from another window or device.");
+            return;
+        }
         if (status < 0) {
             snprintf(out, out_size, "%s",
                      vi ? "Mất kết nối tới máy chủ khi đang đăng nhập."
@@ -404,10 +506,10 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
         }
         if (status == 400) {
             snprintf(out, out_size, "%s",
-                     vi ? "Thông tin đăng ký không hợp lệ (tên 3-32 ký tự chữ/số/_, mật khẩu 6-127 "
+                     vi ? "Thông tin đăng ký không hợp lệ (tên 3-32 ký tự chữ/số/_, mật khẩu 6-128 "
                           "ký tự)."
                         : "Invalid registration details (username: 3-32 alphanumeric/'_' chars; "
-                          "password: 6-127 chars).");
+                          "password: 6-128 chars).");
             return;
         }
         if (status == 500) {
@@ -444,6 +546,35 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
             }
             return;
         }
+        if (status == 413) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Danh sách chia sẻ đã đạt giới hạn tối đa 32 người dùng (413)."
+                        : "Share list has reached the maximum limit of 32 users (413).");
+            return;
+        }
+    }
+
+    if (op_ctx == FSP_ERR_CTX_TRANSFER) {
+        if (status == 400) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Dữ liệu truyền tải hoặc cấu trúc thư mục không hợp lệ (400)."
+                        : "Invalid transfer request, manifest, or corrupted chunk (400).");
+            return;
+        }
+        if (status == 409) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Tệp hoặc thư mục đích đã tồn tại hoặc đang có thao tác truyền trùng "
+                          "đích (409)."
+                        : "Target file or folder already exists or another transfer is in progress "
+                          "(409).");
+            return;
+        }
+        if (status == 413) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Danh sách thư mục hoặc kích thước truyền vượt giới hạn cho phép (413)."
+                        : "Folder manifest or transfer payload exceeds the allowed limit (413).");
+            return;
+        }
     }
 
     if (status < 0) {
@@ -451,6 +582,10 @@ void fsp_i18n_format_error(fsp_lang_t lang, fsp_err_ctx_t op_ctx, int status,
             snprintf(out, out_size, "%s",
                      vi ? "Kiểm tra CRC32 thất bại khi truyền tệp."
                         : "CRC32 checksum verification failed during file transfer.");
+        } else if (contains_ci(raw_detail, "timeout") || contains_ci(raw_detail, "timed out")) {
+            snprintf(out, out_size, "%s",
+                     vi ? "Hết thời gian chờ phản hồi từ máy chủ."
+                        : "Timed out while waiting for the server.");
         } else if (contains_ci(raw_detail, "memory") || contains_ci(raw_detail, "bo nho")) {
             snprintf(out, out_size, "%s", vi ? "Không đủ bộ nhớ." : "Out of memory.");
         } else if (contains_ci(raw_detail, "local") || contains_ci(raw_detail, ".part") ||

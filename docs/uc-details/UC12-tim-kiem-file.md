@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Tìm kiếm .Search) & M2 — Phân quyền .Permission)`  
 > **Yêu cầu gốc:** `R5 .File Search)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .UC12 §3.3, FR-5.1–5.5, FR-6.1, FR-7.5), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .UC12 §3.3, FR-5.1–5.5, FR-6.1, FR-7.5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `SEARCH_QUERY` .`FSP_EV_SEARCH_QUERY`) + include `UC09` |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_search.c` .`search_by_name`), `fsp_perm.c` .`perm_can_access`), `gui_dialogs.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Cho phép người dùng tìm nhanh file theo chuỗi con tên file trên toàn kho server chỉ với 1 yêu cầu `SEARCH_QUERY` .khác FileZilla phải duyệt `LIST` đệ quy), đồng thời **bảo mật tuyệt đối** bằng cách chỉ trả về các file người dùng có quyền `READ`.
@@ -42,7 +42,7 @@ flowchart LR
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `SEARCH_QUERY` | Toàn bộ kho `./storage/server_root` | `User`, `Admin` | Chỉ giữ file đạt `can_access.user, path, FSP_ACCESS_READ)` | File không có quyền `READ` **không bao giờ xuất hiện** trong kết quả |
+| `SEARCH_QUERY` | Toàn bộ kho `./storage/server_root` | `User` | Chỉ giữ file đạt `can_access.user, path, FSP_ACCESS_READ)` | File không có quyền `READ` **không bao giờ xuất hiện** trong kết quả |
 
 ---
 

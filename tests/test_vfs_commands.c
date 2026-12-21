@@ -130,7 +130,7 @@ static int setup(void) {
               fsp_user_register("alice", "password123", NULL, &alice_id) == 201 &&
               fsp_user_register("bob", "password123", NULL, &bob_id) == 201,
           "create three real users (alice is not admin)");
-    CHECK(alice_id != FSP_ADMIN_USER_ID, "permission tests must use a non-admin");
+    CHECK(alice_id != FSP_SYSTEM_OWNER_ID, "permission tests must use a real user");
     CHECK(fsp_perm_register("/", admin_id, 0755, FSP_LEVEL_PUBLIC) == 201, "root permissions");
     CHECK(make_entry("/home", 1, admin_id, 0755, FSP_LEVEL_PUBLIC) == 0, "home container");
     CHECK(make_entry("/home/alice", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0, "alice home");
@@ -377,7 +377,7 @@ static int test_disk_failures_restore_metadata(void) {
           "create objects for real disk failure");
     CHECK(fsp_perm_grant(alice_id, "/home/alice/locked/file", bob_id, FSP_ACCESS_READ) == 200,
           "ACL must survive failed deletion");
-    CHECK(fsp_perm_chown(admin_id, "/home/alice/locked/file", alice_id, bob_id) == 200,
+    CHECK(fsp_perm_chown("/home/alice/locked/file", alice_id, bob_id) == 200,
           "nondefault group must survive failed deletion");
     fsp_path_meta_t before, after;
     CHECK(fsp_perm_get_meta("/home/alice/locked/file", &before) == 0, "snapshot original metadata");
@@ -572,6 +572,417 @@ static int test_large_listing(void) {
     return 0;
 }
 
+/* @covers: UC02, UC04, UC06, UC13, FR-6.1, FR-6.7, NFR-E2 */
+static int test_group_workspace_and_inheritance(void) {
+    uint32_t charlie_id = 0;
+    CHECK(fsp_user_register("charlie_gw", "charliepass", NULL, &charlie_id) == 201,
+          "register solo charlie");
+    char charlie_home[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_home(charlie_id, charlie_home) == 200, "prepare charlie home");
+
+    /* Solo user gets empty group workspace */
+    char gpath[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_group_workspace(charlie_id, gpath) == 200 && gpath[0] == '\0',
+          "solo user has no group workspace");
+
+    /* Move bob into alice's group */
+    CHECK(fsp_user_set_group(bob_id, alice_id) == 200, "move bob into alice group");
+
+    char expected[FSP_PATH_MAX] = {0};
+    snprintf(expected, sizeof(expected), "/groups/group_%u", alice_id);
+    CHECK(fsp_vfs_prepare_group_workspace(alice_id, gpath) == 200 && strcmp(gpath, expected) == 0,
+          "alice prepares shared group workspace");
+    CHECK(fsp_vfs_prepare_group_workspace(bob_id, gpath) == 200 && strcmp(gpath, expected) == 0,
+          "bob resolves same shared group workspace");
+
+    /* Login as bob and verify AUTH_LOGIN returns group_workspace */
+    int bob2_fd = fsp_connect("127.0.0.1", fsp_server_port(server));
+    CHECK(bob2_fd >= 0, "connect bob2");
+    char login_resp[1024] = {0};
+    const char* login_req = "{\"username\":\"bob\",\"password\":\"password123\"}";
+    CHECK(fsp_send_frame(bob2_fd, FSP_MSG_EVENT_REQ, FSP_EV_AUTH_LOGIN, login_req,
+                         (uint32_t)strlen(login_req)) == 0,
+          "send bob login");
+    fsp_frame_t frame;
+    CHECK(fsp_recv_frame(bob2_fd, &frame) == 0 && frame.payload != NULL, "recv bob login");
+    long long st = 0;
+    char gw_field[FSP_PATH_MAX] = {0};
+    char bob2_tok[65] = {0};
+    CHECK(
+        fsp_json_get_int((const char*)frame.payload, "status", &st) == 0 && st == 200 &&
+            fsp_json_get_str((const char*)frame.payload, "group_workspace", gw_field,
+                             sizeof(gw_field)) == 0 &&
+            strcmp(gw_field, expected) == 0 &&
+            fsp_json_get_str((const char*)frame.payload, "token", bob2_tok, sizeof(bob2_tok)) == 0,
+        "AUTH_LOGIN returns group_workspace for group member");
+    fsp_frame_free(&frame);
+
+    /* Alice creates subfolder inside group workspace -> bob inherits access immediately (FR-6.7) */
+    char sprint_dir[FSP_PATH_MAX] = {0};
+    char sub_dir[FSP_PATH_MAX] = {0};
+    snprintf(sprint_dir, sizeof(sprint_dir), "/groups/group_%u/sprint1", alice_id);
+    snprintf(sub_dir, sizeof(sub_dir), "/groups/group_%u/sprint1/sub", alice_id);
+    CHECK(command(alice_fd, alice_token, FSP_EV_DIR_MKDIR, sprint_dir, NULL, 201, NULL, 0) == 0,
+          "alice mkdir inside group workspace");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_DIR_LIST, sprint_dir, NULL, 200, login_resp,
+                  sizeof(login_resp)) == 0,
+          "bob lists alice's newly created workspace dir via FR-6.7 inheritance");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_DIR_MKDIR, sub_dir, NULL, 201, NULL, 0) == 0,
+          "bob mkdir inside alice's workspace dir via FR-6.7 inheritance");
+
+    /* Protected system roots (/home/<user>, /groups/group_<gid>) cannot be renamed or deleted */
+    CHECK(
+        command(bob2_fd, bob2_tok, FSP_EV_FS_RENAME, expected, "hijacked_group", 403, NULL, 0) == 0,
+        "group member denied 403 renaming /groups/group_<gid>");
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_FS_DELETE, expected, NULL, 403, NULL, 0) == 0,
+          "group member denied 403 deleting /groups/group_<gid>");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_RENAME, "/home/alice", "alice_moved", 403, NULL,
+                  0) == 0,
+          "owner denied 403 renaming /home/<user>");
+    CHECK(command(alice_fd, alice_token, FSP_EV_FS_DELETE, "/home/alice", NULL, 403, NULL, 0) == 0,
+          "owner denied 403 deleting /home/<user>");
+
+    /* Outsider charlie is denied 403 on workspace and inherited subfolder */
+    int charlie_fd = fsp_connect("127.0.0.1", fsp_server_port(server));
+    CHECK(charlie_fd >= 0, "connect charlie");
+    char charlie_tok[65] = {0};
+    const char* c_login = "{\"username\":\"charlie_gw\",\"password\":\"charliepass\"}";
+    CHECK(fsp_send_frame(charlie_fd, FSP_MSG_EVENT_REQ, FSP_EV_AUTH_LOGIN, c_login,
+                         (uint32_t)strlen(c_login)) == 0 &&
+              fsp_recv_frame(charlie_fd, &frame) == 0 && frame.payload != NULL,
+          "charlie login");
+    CHECK(fsp_json_get_str((const char*)frame.payload, "token", charlie_tok, sizeof(charlie_tok)) ==
+              0,
+          "extract charlie token");
+    fsp_frame_free(&frame);
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_DIR_LIST, expected, NULL, 403, NULL, 0) == 0,
+          "outsider denied 403 on group workspace");
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_DIR_LIST, sprint_dir, NULL, 403, NULL, 0) == 0,
+          "outsider denied 403 on inherited workspace subfolder");
+
+    /* Cleanup connections & restore bob's original group_id */
+    CHECK(command(charlie_fd, charlie_tok, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
+          "charlie logout");
+    fsp_close(charlie_fd);
+    CHECK(command(bob2_fd, bob2_tok, FSP_EV_AUTH_LOGOUT, NULL, NULL, 200, NULL, 0) == 0,
+          "bob2 logout");
+    fsp_close(bob2_fd);
+    CHECK(fsp_user_set_group(bob_id, bob_id) == 200, "restore bob group_id");
+    return 0;
+}
+
+static int dest_command(int fd, const char* token, const char* event, const char* path,
+                        const char* dest_path, int expected_status, char* out, size_t out_size) {
+    char payload[1536];
+    int n =
+        snprintf(payload, sizeof(payload),
+                 "{\"token\":\"%s\",\"path\":\"%s\",\"dest_path\":\"%s\"}", token, path, dest_path);
+    if (n < 0 || (size_t)n >= sizeof(payload))
+        return 1;
+    if (fsp_send_frame(fd, FSP_MSG_EVENT_REQ, event, payload, (uint32_t)n) != 0)
+        return 1;
+    fsp_frame_t frame;
+    if (fsp_recv_frame(fd, &frame) != 0 || !frame.payload)
+        return 1;
+    long long st = 0;
+    int ok =
+        (fsp_json_get_int((const char*)frame.payload, "status", &st) == 0 && st == expected_status);
+    if (ok && out && out_size > 0)
+        snprintf(out, out_size, "%s", (const char*)frame.payload);
+    fsp_frame_free(&frame);
+    return ok ? 0 : 1;
+}
+
+/* @covers: UC07, FR-2.6, NFR-E1, NFR-E2 */
+static int test_fs_move_cross_directory(void) {
+    CHECK(make_entry("/home/alice/mv_src", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/mv_src/doc.txt", 0, alice_id, 0644, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/mv_dst", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/mv_dir", 1, alice_id, 0755, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/mv_dir/child.txt", 0, alice_id, 0644, FSP_LEVEL_PRIVATE) == 0,
+          "setup move fixtures");
+
+    /* 1. Move file across directories */
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_src/doc.txt",
+                       "/home/alice/mv_dst/moved.txt", 200, NULL, 0) == 0,
+          "move file across folders -> 200");
+    fsp_path_meta_t m;
+    CHECK(fsp_perm_get_meta("/home/alice/mv_src/doc.txt", &m) != 0 &&
+              fsp_perm_get_meta("/home/alice/mv_dst/moved.txt", &m) == 0 && m.owner_id == alice_id,
+          "moved file metadata shifted cleanly");
+
+    /* 2. Move directory across directories -> descendants move with it */
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dir",
+                       "/home/alice/mv_dst/mv_dir_new", 200, NULL, 0) == 0,
+          "move directory across folders -> 200");
+    CHECK(fsp_perm_get_meta("/home/alice/mv_dir/child.txt", &m) != 0 &&
+              fsp_perm_get_meta("/home/alice/mv_dst/mv_dir_new/child.txt", &m) == 0,
+          "descendant metadata moved with directory");
+
+    /* 3. Conflict: moving onto existing target -> 409 */
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/moved.txt",
+                       "/home/alice/mv_dst/mv_dir_new/child.txt", 409, NULL, 0) == 0,
+          "move onto existing target -> 409");
+
+    /* 4. Self-subtree guard: moving dir into itself -> 400 */
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/mv_dir_new",
+                       "/home/alice/mv_dst/mv_dir_new/nested", 400, NULL, 0) == 0,
+          "move directory into itself -> 400");
+
+    /* 5. Authz & sandbox & protected root guards -> 403 */
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/moved.txt",
+                       "/home/bob/stolen.txt", 403, NULL, 0) == 0,
+          "bob denied moving alice's private file -> 403");
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/moved.txt",
+                       "/home/bob/injected.txt", 403, NULL, 0) == 0,
+          "alice denied moving into bob's private home -> 403");
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice", "/home/alice_moved",
+                       403, NULL, 0) == 0,
+          "protected /home/alice cannot be moved -> 403");
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/moved.txt",
+                       "/home/alice/../../../etc/evil", 403, NULL, 0) == 0,
+          "path traversal in dest_path -> 403");
+    CHECK(dest_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/mv_dst/moved.txt",
+                       "/home/alice/mv_dst/bad.part", 403, NULL, 0) == 0,
+          "move to .part destination -> 403");
+    return 0;
+}
+
+/* @covers: UC07, FR-2.6, FR-6.7, NFR-B1, NFR-E1, NFR-E2 */
+static int test_fs_copy_file_and_directory_zero_leak(void) {
+    /* 1. Seed a >64KB file (130 KB) for multi-block streaming copy */
+    CHECK(make_entry("/home/alice/cp_big.bin", 0, alice_id, 0644, FSP_LEVEL_PUBLIC) == 0,
+          "create cp_big.bin");
+    FILE* f = fopen("storage/server_root/home/alice/cp_big.bin", "wb");
+    CHECK(f != NULL, "open cp_big.bin for write");
+    unsigned char blk[4096];
+    for (size_t i = 0; i < sizeof(blk); ++i)
+        blk[i] = (unsigned char)((i * 19 + 7) & 0xff);
+    for (int k = 0; k < 33; ++k) /* 132 KB > 2 x 64 KB chunks */
+        CHECK(fwrite(blk, 1, sizeof(blk), f) == sizeof(blk), "write cp_big.bin");
+    CHECK(fclose(f) == 0, "close cp_big.bin");
+
+    /* 2. Bob copies Alice's PUBLIC read-only file into /home/bob/copied_big.bin */
+    char resp[512] = {0};
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_big.bin",
+                       "/home/bob/copied_big.bin", 201, resp, sizeof(resp)) == 0,
+          "bob copies alice PUBLIC >64KB file -> 201");
+    fsp_path_meta_t m;
+    CHECK(fsp_perm_get_meta("/home/bob/copied_big.bin", &m) == 0 && m.owner_id == bob_id &&
+              m.sharing_level == FSP_LEVEL_PRIVATE,
+          "copied file belongs to bob and is PRIVATE in /home/bob");
+    struct stat st_src, st_dst;
+    CHECK(stat("storage/server_root/home/alice/cp_big.bin", &st_src) == 0 &&
+              stat("storage/server_root/home/bob/copied_big.bin", &st_dst) == 0 &&
+              st_src.st_size == st_dst.st_size && st_dst.st_size == 33 * 4096,
+          "copied >64KB file size matches exactly");
+
+    /* 3. Recursive directory copy with Zero-Leak skipping unreadable PRIVATE child */
+    CHECK(make_entry("/home/alice/cp_tree", 1, alice_id, 0755, FSP_LEVEL_PUBLIC) == 0 &&
+              make_entry("/home/alice/cp_tree/pub.txt", 0, alice_id, 0644, FSP_LEVEL_PUBLIC) == 0 &&
+              make_entry("/home/alice/cp_tree/secret.txt", 0, alice_id, 0600, FSP_LEVEL_PRIVATE) ==
+                  0 &&
+              make_entry("/home/alice/cp_tree/sub", 1, alice_id, 0755, FSP_LEVEL_PUBLIC) == 0 &&
+              make_entry("/home/alice/cp_tree/sub/nested.txt", 0, alice_id, 0644,
+                         FSP_LEVEL_PUBLIC) == 0,
+          "setup recursive copy tree");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_tree",
+                       "/home/bob/bob_tree", 201, resp, sizeof(resp)) == 0,
+          "bob recursively copies PUBLIC tree -> 201");
+    long long skipped = -1;
+    CHECK(fsp_json_get_int(resp, "skipped", &skipped) == 0 && skipped == 1,
+          "recursive copy reports skipped=1 for Alice's PRIVATE child");
+    CHECK(fsp_perm_get_meta("/home/bob/bob_tree/pub.txt", &m) == 0 && m.owner_id == bob_id &&
+              fsp_perm_get_meta("/home/bob/bob_tree/sub/nested.txt", &m) == 0 &&
+              m.owner_id == bob_id,
+          "readable descendants copied and owned by bob");
+    CHECK(fsp_perm_get_meta("/home/bob/bob_tree/secret.txt", &m) != 0 &&
+              access("storage/server_root/home/bob/bob_tree/secret.txt", F_OK) != 0,
+          "Zero-Leak: Alice's PRIVATE file was NOT copied into bob_tree");
+
+    /* 4. Guards: conflict 409, self-subtree 400, authz 403, traversal 403, .part 403 */
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_big.bin",
+                       "/home/bob/copied_big.bin", 409, NULL, 0) == 0,
+          "copy onto existing destination -> 409");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/bob/bob_tree",
+                       "/home/bob/bob_tree/loop", 400, NULL, 0) == 0,
+          "copy directory into its own subtree -> 400");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_tree/secret.txt",
+                       "/home/bob/stolen.txt", 403, NULL, 0) == 0,
+          "copy unreadable PRIVATE file -> 403");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_big.bin",
+                       "/home/alice/bob_inject.bin", 403, NULL, 0) == 0,
+          "copy into unwritable parent -> 403");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_big.bin",
+                       "/home/bob/../../../etc/evil", 403, NULL, 0) == 0,
+          "copy path traversal -> 403");
+    CHECK(dest_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/alice/cp_big.bin",
+                       "/home/bob/bad.part", 403, NULL, 0) == 0,
+          "copy to .part destination -> 403");
+    CHECK_NO_PART_FILES("storage/server_root/home/bob");
+    return 0;
+}
+
+static int dest_conflict_command(int fd, const char* token, const char* event, const char* path,
+                                 const char* dest_path, const char* conflict, int expected_status,
+                                 char* out_json, size_t out_size) {
+    char fields[8192], req[8200];
+    fsp_json_fields_t jf;
+    fsp_jf_init(&jf, fields, sizeof(fields));
+    if (token)
+        fsp_jf_str(&jf, "token", token);
+    if (path)
+        fsp_jf_str(&jf, "path", path);
+    if (dest_path)
+        fsp_jf_str(&jf, "dest_path", dest_path);
+    if (conflict && conflict[0] != '\0')
+        fsp_jf_str(&jf, "conflict", conflict);
+    if (jf.overflow)
+        return -1;
+    int n = snprintf(req, sizeof(req), "{%s}", fields);
+    if (n <= 0 || (size_t)n >= sizeof(req))
+        return -1;
+    return exchange(fd, event, req, expected_status, out_json, out_size);
+}
+
+/* @covers: UC09, FR-3.2, FR-6.1, NFR-A1, NFR-E2 */
+static int test_fs_copy_move_conflict_modes(void) {
+    char resp[1024], resolved[FSP_PATH_MAX];
+    fsp_path_meta_t m;
+
+    /* Setup workspace */
+    CHECK(make_entry("/home/alice/cf_box", 1, alice_id, 0700, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/cf_box/report.txt", 0, alice_id, 0600, FSP_LEVEL_PRIVATE) ==
+                  0 &&
+              make_entry("/home/alice/cf_box/new.txt", 0, alice_id, 0600, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/cf_box/sub_a", 1, alice_id, 0700, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/cf_box/sub_a/a.txt", 0, alice_id, 0600, FSP_LEVEL_PRIVATE) ==
+                  0 &&
+              make_entry("/home/alice/cf_box/sub_b", 1, alice_id, 0700, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/alice/cf_box/sub_b/old.txt", 0, alice_id, 0600,
+                         FSP_LEVEL_PRIVATE) == 0,
+          "setup conflict workspace");
+    FILE* f1 = fopen("storage/server_root/home/alice/cf_box/report.txt", "wb");
+    FILE* f2 = fopen("storage/server_root/home/alice/cf_box/new.txt", "wb");
+    CHECK(f1 && f2 && fwrite("OLD-DATA", 1, 8, f1) == 8 && fwrite("NEW-DATA-99", 1, 11, f2) == 11,
+          "seed file contents");
+    fclose(f1);
+    fclose(f2);
+
+    /* 1. Invalid conflict value -> 400 fail-closed */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/new.txt",
+                                "/home/alice/cf_box/report.txt", "invalid_mode", 400, NULL, 0) == 0,
+          "invalid conflict mode on COPY -> 400");
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/cf_box/new.txt",
+                                "/home/alice/cf_box/report.txt", "invalid_mode", 400, NULL, 0) == 0,
+          "invalid conflict mode on MOVE -> 400");
+
+    /* 2. COPY with conflict="rename" preserves extension: report.txt -> report (1).txt -> (2) */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/new.txt",
+                                "/home/alice/cf_box/report.txt", "rename", 201, resp,
+                                sizeof(resp)) == 0,
+          "copy rename #1 -> 201");
+    CHECK(fsp_json_get_str(resp, "path", resolved, sizeof(resolved)) == 0 &&
+              strcmp(resolved, "/home/alice/cf_box/report (1).txt") == 0,
+          "auto-renamed file #1 preserves .txt extension");
+    /* Self-copy (src == dst) with conflict="rename" works like Google Drive Make a copy */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY,
+                                "/home/alice/cf_box/report.txt", "/home/alice/cf_box/report.txt",
+                                "rename", 201, resp, sizeof(resp)) == 0,
+          "self-copy with rename -> 201");
+    CHECK(fsp_json_get_str(resp, "path", resolved, sizeof(resolved)) == 0 &&
+              strcmp(resolved, "/home/alice/cf_box/report (2).txt") == 0,
+          "auto-renamed file #2 increments to (2)");
+    /* Directory copy with conflict="rename" appends (1) */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/sub_a",
+                                "/home/alice/cf_box/sub_b", "rename", 201, resp, sizeof(resp)) == 0,
+          "dir copy rename -> 201");
+    CHECK(fsp_json_get_str(resp, "path", resolved, sizeof(resolved)) == 0 &&
+              strcmp(resolved, "/home/alice/cf_box/sub_b (1)") == 0 &&
+              fsp_perm_get_meta("/home/alice/cf_box/sub_b (1)/a.txt", &m) == 0,
+          "dir auto-renamed to sub_b (1) with children intact");
+
+    /* 3. Self-overwrite on COPY (src == dst, overwrite) MUST fail 409 */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY,
+                                "/home/alice/cf_box/report.txt", "/home/alice/cf_box/report.txt",
+                                "overwrite", 409, NULL, 0) == 0,
+          "copy self-overwrite rejected 409");
+
+    /* 4. Type mismatch overwrite (file <-> dir) MUST fail 409 */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/new.txt",
+                                "/home/alice/cf_box/sub_b", "overwrite", 409, NULL, 0) == 0,
+          "file overwriting dir -> 409");
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/cf_box/sub_a",
+                                "/home/alice/cf_box/report.txt", "overwrite", 409, NULL, 0) == 0,
+          "dir overwriting file -> 409");
+
+    /* 5. COPY overwrite file replaces bytes atomically */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/new.txt",
+                                "/home/alice/cf_box/report.txt", "overwrite", 201, resp,
+                                sizeof(resp)) == 0,
+          "copy overwrite file -> 201");
+    char buf[32] = {0};
+    FILE* check_f = fopen("storage/server_root/home/alice/cf_box/report.txt", "rb");
+    CHECK(
+        check_f && fread(buf, 1, sizeof(buf) - 1, check_f) == 11 && strcmp(buf, "NEW-DATA-99") == 0,
+        "overwritten file has new bytes");
+    fclose(check_f);
+
+    /* 6. COPY overwrite folder replaces tree and removes old children */
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_COPY, "/home/alice/cf_box/sub_a",
+                                "/home/alice/cf_box/sub_b", "overwrite", 201, resp,
+                                sizeof(resp)) == 0,
+          "copy overwrite folder -> 201");
+    CHECK(fsp_perm_get_meta("/home/alice/cf_box/sub_b/a.txt", &m) == 0 &&
+              fsp_perm_get_meta("/home/alice/cf_box/sub_b/old.txt", &m) != 0 &&
+              access("storage/server_root/home/alice/cf_box/sub_b/old.txt", F_OK) != 0,
+          "overwritten folder contains new child and old child is gone");
+
+    /* 7. MOVE with conflict="rename" and conflict="overwrite" */
+    CHECK(dest_conflict_command(
+              alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/cf_box/report (2).txt",
+              "/home/alice/cf_box/report.txt", "rename", 200, resp, sizeof(resp)) == 0,
+          "move rename -> 200");
+    CHECK(fsp_json_get_str(resp, "path", resolved, sizeof(resolved)) == 0 &&
+              strcmp(resolved, "/home/alice/cf_box/report (2).txt") != 0 &&
+              strcmp(resolved, "/home/alice/cf_box/report (1).txt") != 0 &&
+              fsp_perm_get_meta(resolved, &m) == 0,
+          "move rename assigns next free suffixed name");
+    CHECK(dest_conflict_command(alice_fd, alice_token, FSP_EV_FS_MOVE, "/home/alice/cf_box/sub_a",
+                                "/home/alice/cf_box/sub_b", "overwrite", 200, resp,
+                                sizeof(resp)) == 0,
+          "move overwrite folder -> 200");
+    CHECK(fsp_perm_get_meta("/home/alice/cf_box/sub_a", &m) != 0 &&
+              fsp_perm_get_meta("/home/alice/cf_box/sub_b/a.txt", &m) == 0,
+          "moved folder replaced sub_b cleanly");
+
+    /* 8. Security guard: folder overwrite blocked 403 if a descendant lacks WRITE permission */
+    CHECK(make_entry("/home/alice/cf_shared", 1, alice_id, 0700, FSP_LEVEL_SHARED) == 0 &&
+              fsp_perm_grant(alice_id, "/home/alice/cf_shared", bob_id,
+                             FSP_ACCESS_READ | FSP_ACCESS_WRITE) == 200 &&
+              make_entry("/home/alice/cf_shared/target_dir", 1, alice_id, 0700, FSP_LEVEL_SHARED) ==
+                  0 &&
+              fsp_perm_grant(alice_id, "/home/alice/cf_shared/target_dir", bob_id,
+                             FSP_ACCESS_READ | FSP_ACCESS_WRITE) == 200 &&
+              make_entry("/home/alice/cf_shared/target_dir/alice_locked.txt", 0, alice_id, 0600,
+                         FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/bob/bob_src_dir", 1, bob_id, 0700, FSP_LEVEL_PRIVATE) == 0 &&
+              make_entry("/home/bob/bob_src_dir/b.txt", 0, bob_id, 0600, FSP_LEVEL_PRIVATE) == 0,
+          "setup unwritable descendant test");
+    CHECK(dest_conflict_command(bob_fd, bob_token, FSP_EV_FS_COPY, "/home/bob/bob_src_dir",
+                                "/home/alice/cf_shared/target_dir", "overwrite", 403, NULL, 0) == 0,
+          "bob cannot overwrite folder containing alice's PRIVATE child -> 403");
+    CHECK(fsp_perm_get_meta("/home/alice/cf_shared/target_dir/alice_locked.txt", &m) == 0 &&
+              access("storage/server_root/home/alice/cf_shared/target_dir/alice_locked.txt",
+                     F_OK) == 0,
+          "alice's locked child remains intact after denied overwrite");
+
+    CHECK_NO_PART_FILES("storage/server_root/home/alice/cf_box");
+    CHECK_NO_PART_FILES("storage/server_root/home/alice/cf_shared");
+    CHECK_NO_PART_FILES("storage/server_root/home/bob");
+    return 0;
+}
+
 static int run_tests(void) {
     int count = 0;
     RUN_TEST(test_navigation_and_listing, count);
@@ -582,6 +993,10 @@ static int run_tests(void) {
     RUN_TEST(test_registration_and_malformed_requests, count);
     RUN_TEST(test_rename_path_length, count);
     RUN_TEST(test_five_clients, count);
+    RUN_TEST(test_group_workspace_and_inheritance, count);
+    RUN_TEST(test_fs_move_cross_directory, count);
+    RUN_TEST(test_fs_copy_file_and_directory_zero_leak, count);
+    RUN_TEST(test_fs_copy_move_conflict_modes, count);
     RUN_TEST(test_logout, count);
     RUN_TEST(test_large_listing, count);
     printf("M3.2: %d integration test groups passed\n", count);

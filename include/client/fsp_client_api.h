@@ -26,9 +26,12 @@ typedef struct {
     int fd;
     bool is_connected;
     bool is_logged_in;
-    char token[64];
+    uint32_t user_id;
+    char token[65];
     char username[64];
     char current_dir[512];
+    char home_dir[512];
+    char group_dir[512];
     char last_error[256];
 } fsp_client_t;
 
@@ -64,6 +67,7 @@ typedef struct {
     uint32_t group_id;
     uint16_t perm_bits;
     fsp_sharing_level_t sharing_level;
+    bool can_share;
     char owner[64];
     fsp_share_entry_t share_list[FSP_CLIENT_MAX_SHARES];
     size_t share_count;
@@ -155,6 +159,29 @@ int fsp_client_delete(fsp_client_t *cli, const char *path);
 /** Đổi tên tệp hoặc thư mục trong cùng thư mục cha trên server */
 int fsp_client_rename(fsp_client_t *cli, const char *path, const char *new_name);
 
+/** Chế độ xử lý xung đột tên đích khi sao chép / di chuyển */
+typedef enum {
+    FSP_CONFLICT_FAIL = 0,
+    FSP_CONFLICT_OVERWRITE = 1,
+    FSP_CONFLICT_RENAME = 2
+} fsp_conflict_mode_t;
+
+/** Di chuyển tệp hoặc thư mục sang đường dẫn đích trên server (mặc định fail khi trùng) */
+int fsp_client_move(fsp_client_t *cli, const char *src_path, const char *dest_path);
+
+/** Di chuyển có chỉ định chế độ xử lý trùng tên và nhận lại đường dẫn đích thực tế */
+int fsp_client_move_ex(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                       fsp_conflict_mode_t conflict, char *out_path, size_t out_path_size);
+
+/** Sao chép tệp hoặc thư mục (đệ quy Zero-Leak) sang đường dẫn đích (mặc định fail khi trùng) */
+int fsp_client_copy(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                    size_t *out_copied, size_t *out_skipped);
+
+/** Sao chép có chỉ định chế độ xử lý trùng tên và nhận lại đường dẫn đích thực tế */
+int fsp_client_copy_ex(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                       fsp_conflict_mode_t conflict, size_t *out_copied, size_t *out_skipped,
+                       char *out_path, size_t out_path_size);
+
 /* ---- 4. Truyền Tệp, Thư mục, Tìm kiếm & Phân Quyền ----------------------- */
 
 /**
@@ -193,6 +220,14 @@ int fsp_client_set_perm(fsp_client_t *cli, const char *path, const char *mode, c
 /** Cấp quyền chia sẻ đích danh cho một user (mask = FSP_ACCESS_READ | WRITE | SHARE) */
 int fsp_client_grant_perm(fsp_client_t *cli, const char *path, const char *username, uint8_t mask,
                           bool recursive);
+
+/** Cấp quyền chia sẻ đích danh kèm tùy chọn đổi level nguyên tử (VD level="SHARED", hoặc NULL) */
+int fsp_client_grant_perm_with_level(fsp_client_t *cli, const char *path, const char *username,
+                                     uint8_t mask, const char *level, bool recursive);
+
+/** Cấp quyền chia sẻ đích danh kèm tùy chọn đổi level và perm_bits (>=0) nguyên tử */
+int fsp_client_grant_perm_ex(fsp_client_t *cli, const char *path, const char *username,
+                             uint8_t mask, const char *level, int perm_bits, bool recursive);
 
 /** Thu hồi quyền chia sẻ đích danh của một user */
 int fsp_client_revoke_perm(fsp_client_t *cli, const char *path, const char *username,

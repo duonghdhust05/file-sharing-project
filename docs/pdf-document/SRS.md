@@ -1,13 +1,13 @@
 # BẢN ĐẶC TẢ YÊU CẦU PHẦN MỀM (SRS)
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Phiên bản:** 3.1 (Baseline chính thức — Đồng bộ 13 Use Case v1.0, FR-1..FR-7 và 27 NFR chính thức)
+* **Phiên bản:** 3.4 (Baseline chốt hiện trạng `develop` — Đồng bộ 13 Use Case, FR-1..FR-7 gồm `FS_COPY`/`FS_MOVE` + conflict modes, giao diện Phân quyền kiểu Google Drive & Folder Picker, 28 NFR chính thức, ADR-0001 & ADR-0002)
 * **Công nghệ:** C11, POSIX TCP Socket (`<sys/socket.h>`), `pthread`, GTK 3, CMake
 * **Môi trường chạy:** Server trên Linux/WSL2; Client GUI trên Linux/WSL2 có GTK 3 (+ CLI test client)
-* **Tài liệu đi kèm:** [LEARNING-ROADMAP.md](../archive/LEARNING-ROADMAP.md) · [SDD.md](SDD.md) (v2.1) · [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [uc-details/](../uc-details/README.md)
+* **Tài liệu đi kèm:** [LEARNING-ROADMAP.md](../archive/LEARNING-ROADMAP.md) · [SDD.md](SDD.md) · [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](../uc-details/README.md)
 
 > **Quy ước mức ưu tiên (MoSCoW):**
-> **MUST** = bắt buộc để đạt yêu cầu đề bài · **SHOULD** = nên có (đã chốt 7 NFR bổ trợ) · **COULD** = làm thêm khi dư thời gian · **WON'T** = không làm trong đồ án này.
+> **MUST** = bắt buộc để đạt yêu cầu đề bài · **SHOULD** = nên có (đã chốt 8 NFR bổ trợ) · **COULD** = làm thêm khi dư thời gian · **WON'T** = không làm trong đồ án này.
 
 ---
 
@@ -55,8 +55,7 @@ Nhóm chọn **FileZilla** (client + server, mã nguồn mở, https://filezilla
 | Tác nhân | Mô tả | Quyền chính |
 |:---|:---|:---|
 | **Khách (Guest)** | Người mở client nhưng chưa đăng nhập | Chỉ đăng ký, đăng nhập |
-| **Người dùng (User)** | Đã đăng nhập. Đóng 2 vai tùy tài nguyên: **Chủ sở hữu** (file mình tạo/tải lên) hoặc **Người nhận** (file người khác chia sẻ) | Quản lý file của mình; truy cập file được chia sẻ theo quyền |
-| **Quản trị viên (Admin)** | Tài khoản đăng ký **đầu tiên** trên server (mã user = 1) | Truy cập mọi file (bỏ qua kiểm tra quyền); đổi nhóm user, đổi chủ sở hữu (COULD) |
+| **Người dùng (User)** | Đã đăng nhập (mọi tài khoản bình đẳng, không có vai trò Admin đặc quyền). Đóng 2 vai tùy tài nguyên: **Chủ sở hữu** (file mình tạo/tải lên) hoặc **Người nhận** (file người khác chia sẻ) | Quản lý file của mình; truy cập file/nhóm được chia sẻ theo quyền |
 
 > Ngoài ra có **CLI client** dùng cho kiểm thử tự động, kiểm thử tích hợp và demo dự phòng qua terminal — không phải tác nhân nghiệp vụ.
 
@@ -70,7 +69,6 @@ Nhóm chọn **FileZilla** (client + server, mã nguồn mở, https://filezilla
 flowchart LR
     Guest(["Khách"])
     User(["Người dùng"])
-    Admin(["Quản trị viên"])
 
     subgraph SYS["Hệ thống chia sẻ file"]
         UC01["UC01 Đăng ký"]
@@ -92,7 +90,6 @@ flowchart LR
     Guest --> UC02
     User --> UC03 & UC04 & UC05 & UC06 & UC07
     User --> UC08 & UC09 & UC10 & UC11 & UC12 & UC13
-    Admin -.->|"kế thừa User, bỏ qua kiểm tra quyền"| User
     UC12 -.->|"include"| UC09
 ```
 
@@ -146,9 +143,9 @@ flowchart LR
 #### UC13 — Đặt quyền và mức chia sẻ
 | Mục | Nội dung |
 |:---|:---|
-| Tác nhân | Người dùng (chủ sở hữu hoặc người có quyền `SHARE`) |
-| Luồng chính | 1. Chuột phải file/thư mục ở ngăn Remote → "Quyền…" → 2. Client gửi `PERM_GET`, hiện hộp thoại → 3. Người dùng tick các ô r/w/s, chọn mức Riêng tư / Chia sẻ / Công khai, thêm username vào danh sách chia sẻ → 4. Client gửi `PERM_SET` → 5. Server kiểm tra quyền `SHARE`, lưu lại |
-| Luồng lỗi | 5a. Không có quyền `SHARE` → `403` · 3a. Username không tồn tại → `404` |
+| Tác nhân | Người dùng (chủ sở hữu đổi `perm_bits`/`level` & quản lý `share_list`; người có quyền `SHARE` quản lý `share_list`) |
+| Luồng chính | 1. Chọn file/thư mục ở ngăn Remote → bấm **[Quyền]** → 2. Client gửi `PERM_GET`, hiện hộp thoại kiểu Google Drive → 3. Chủ sở hữu chọn mức Riêng tư / Chia sẻ / Công khai, tùy chọn khóa chỉ đọc (`Read-only protection`), thêm username theo vai trò (`Viewer` / `Editor`) khi ở mức Chia sẻ, tùy chọn áp dụng đệ quy (mặc định bật cho thư mục) → 4. Client gửi `PERM_SET` nguyên tử → 5. Server kiểm tra quyền `SHARE` & Strict Owner Authority, lưu lại |
+| Luồng lỗi | 5a. Không có quyền `SHARE` / không phải chủ sở hữu đổi mức → `403` · 3a. Username không tồn tại → `404` · 5b. Quá 32 user ACL → `413` |
 
 ### 3.4 Luồng nghiệp vụ mẫu (End-to-End)
 **Kịch bản "Chia sẻ tài liệu cho bạn cùng nhóm":** An tải thư mục `BaoCao/` lên → đặt mức *Chia sẻ* cho Bình với quyền đọc → Bình đăng nhập, tìm "BaoCao" → thấy và tải về. Chi (không được chia sẻ) tìm cùng từ khóa → không thấy gì.
@@ -183,10 +180,10 @@ sequenceDiagram
 ### FR-1 Quản lý người dùng (R1)
 | Mã | Yêu cầu | Ưu tiên |
 |:---|:---|:-:|
-| FR-1.1 | Đăng ký với `username` (3–32 ký tự `[A-Za-z0-9_]`) và `password` (6–128 ký tự). Trùng username → `409`. | MUST |
-| FR-1.2 | Khi đăng ký, server tạo thư mục `/home/<username>`, chủ sở hữu là người đó, mức `PRIVATE`. | MUST |
+| FR-1.1 | Đăng ký với `username` (3–32 ký tự `[A-Za-z0-9_]`) và `password` (6–128 **byte**). Trùng username (không phân biệt hoa/thường ASCII để chống va chạm `/home/` trên NTFS/WSL2 — [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)) → `409`. | MUST |
+| FR-1.2 | Khi đăng ký, server tạo thư mục `/home/<username>`, chủ sở hữu là người đó, mức `PRIVATE` (lỗi tạo thư mục tự rollback tài khoản). | MUST |
 | FR-1.3 | Mật khẩu lưu dạng **băm SHA-256 có salt ngẫu nhiên**, không lưu mật khẩu gốc. | MUST |
-| FR-1.4 | Đăng nhập thành công trả về session token; mọi yêu cầu (trừ đăng ký/đăng nhập) phải có token hợp lệ, nếu không → `401`. | MUST |
+| FR-1.4 | Đăng nhập thành công trả về session token; mọi yêu cầu (trừ đăng ký/đăng nhập) phải có token hợp lệ và khớp với token đã gắn vào kết nối (`ctx->token`, nếu có), nếu không → `401`. Mỗi user tối đa `FSP_MAX_SESSIONS_PER_USER = 8` phiên đồng thời (PA1, cùng socket đăng nhập lại cùng user được tự thay slot), vượt quá → `409`. | MUST |
 | FR-1.5 | Đăng xuất hoặc ngắt kết nối → token bị hủy. | MUST |
 | FR-1.6 | Token tự hết hạn sau 30 phút không hoạt động. | COULD *(M2 đã có)* |
 | FR-1.7 | Khóa tạm tài khoản sau 5 lần sai mật khẩu liên tiếp. | COULD *(M2 đã có)* |
@@ -200,6 +197,8 @@ sequenceDiagram
 | FR-2.4 | `DIR_MKDIR` | `MKD` | Tạo thư mục mới, cần quyền `WRITE` trên thư mục cha. | MUST |
 | FR-2.5 | `FS_DELETE` | `DELE` / `RMD` | Xóa file hoặc thư mục rỗng, cần quyền `WRITE`. | SHOULD |
 | FR-2.6 | `FS_RENAME` | `RNFR`+`RNTO` | Đổi tên trong cùng thư mục, cần quyền `WRITE`. | SHOULD |
+| FR-2.7 | `FS_COPY` | *(Mở rộng)* | Sao chép tệp (streaming 64 KB + `.part`) hoặc thư mục đệ quy Zero-Leak sang đích mới; hỗ trợ `"conflict": "fail" \| "rename" \| "overwrite"`. Cần `READ` trên nguồn và `WRITE` trên thư mục cha đích (+ `WRITE` cây đích nếu ghi đè). | SHOULD |
+| FR-2.8 | `FS_MOVE` | `RNFR`+`RNTO` | Di chuyển tệp hoặc thư mục xuyên thư mục kèm đồng bộ metadata quyền; hỗ trợ `"conflict": "fail" \| "rename" \| "overwrite"`. Cần `WRITE` trên nguồn và thư mục cha đích (+ `WRITE` cây đích nếu ghi đè). | SHOULD |
 
 **Quy tắc chung:** client chỉ thấy **đường dẫn ảo** bắt đầu bằng `/`. Server ánh xạ `/` → `./storage/server_root`. Mọi đường dẫn sau khi chuẩn hóa nằm ngoài thư mục này đều bị từ chối (`403`).
 
@@ -233,24 +232,23 @@ sequenceDiagram
 ### FR-6 Phân quyền kiểu Linux (R6)
 
 **Mô hình dữ liệu:** mỗi file/thư mục có:
-* `owner` — người tạo/tải lên.
-* `group` — nhóm của chủ sở hữu. Mặc định mỗi user có **nhóm riêng** (mã nhóm = mã user); Admin có thể chuyển user vào nhóm chung.
+* `owner` — người tạo/tải lên (các thư mục khung hệ thống `/`, `/home`, `/groups`, `/groups/group_<gid>` mang `owner_id = 0` — `system`).
+* `group` — nhóm của chủ sở hữu. Mặc định mỗi user có **nhóm riêng** (mã nhóm = mã user); cấu hình nhóm chung trên server (`users.json` / hàm nội bộ `fsp_user_set_group`) tự kích hoạt không gian làm việc nhóm `/groups/group_<gid>`.
 * `perm` — 9 bit chia 3 bộ **Chủ / Nhóm / Người khác**, mỗi bộ 3 bit: `r` (4: xem, tải về), `w` (2: tải lên, tạo, xóa, đổi tên), `s` (1: đổi quyền/chia sẻ). Bit `s` thay cho bit `x` của Linux vì hệ thống không có khái niệm "thực thi". Ví dụ `0640` = `rw- r-- ---`.
 * `level` — mức chia sẻ: `PRIVATE`, `SHARED`, `PUBLIC`.
 * `share_list` — danh sách người được chia sẻ kèm quyền (`r`/`w`/`s`). Giao diện nhập theo **username**, server lưu theo mã user.
 
-**Thuật toán kiểm tra quyền `can_access(user, path, action)`:**
+**Thuật toán kiểm tra quyền `can_access(user, path, action)` (7 bước 0–6):**
 
 | Bước | Điều kiện | Kết quả |
 |:-:|:---|:---|
-| 0 | Đường dẫn chưa có bản ghi quyền, hoặc user không tồn tại | **Từ chối** |
-| 1 | Người dùng là Admin | Cho phép |
-| 2 | Người dùng là chủ sở hữu | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
-| 3 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm/Người khác) |
-| 4 | Cùng nhóm với chủ sở hữu **và** bit tương ứng của bộ **Nhóm** bật | Cho phép |
-| 5 | `level = PUBLIC` **và** `action = READ` | Cho phép |
-| 6 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | Cho phép |
-| 7 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
+| 0 | Đường dẫn chưa có bản ghi quyền, `user_id == 0` (`system`), hoặc user không tồn tại | **Từ chối** |
+| 1 | Người dùng là chủ sở hữu (`owner`) | `READ`, `SHARE`: luôn cho phép · `WRITE`: theo bit `w` của bộ **Chủ** |
+| 2 | `level = PRIVATE` | **Từ chối** (bỏ qua mọi bit Nhóm/Người khác) |
+| 3 | Cùng nhóm với chủ sở hữu (`group_id != 0`) **và** bit tương ứng của bộ **Nhóm** bật | Cho phép |
+| 4 | `level = PUBLIC` **và** `action = READ` | Cho phép |
+| 5 | `level = SHARED` **và** người dùng có trong `share_list` với quyền tương ứng | Cho phép |
+| 6 | Mọi trường hợp còn lại | **Từ chối** (`403`) |
 
 > Bộ bit **Người khác** không được dùng để cấp quyền: người ngoài nhóm chỉ được truy cập qua mức `PUBLIC` (chỉ đọc) hoặc qua `share_list`.
 
@@ -258,11 +256,11 @@ sequenceDiagram
 |:---|:---|:-:|
 | FR-6.1 | Áp dụng `can_access` cho **mọi** thao tác FR-2 → FR-5. | MUST |
 | FR-6.2 | File/thư mục mới: chủ sở hữu = người tạo, `perm` = `0644` (file) / `0755` (thư mục), `level = PRIVATE`. Mỗi file/thư mục tạo ra (kể cả từng file trong thư mục được upload) đều phải có bản ghi quyền. | MUST |
-| FR-6.3 | `PERM_GET` xem quyền; `PERM_SET` đổi `perm`, `level`, thêm/xóa người trong `share_list` (cần quyền `SHARE`). | MUST |
-| FR-6.4 | `PERM_SET` trên thư mục có tùy chọn **"áp dụng cho toàn bộ bên trong"** (đệ quy) để chia sẻ cả thư mục trong một thao tác. | MUST |
+| FR-6.3 | `PERM_GET` xem quyền (cần `READ` hoặc `SHARE`); `PERM_SET` đổi `perm`, `level`, thêm/xóa người trong `share_list` (cần quyền `SHARE`, chuẩn hóa đường dẫn ảo theo `cwd`). Mỗi yêu cầu được áp dụng trọn vẹn (nguyên tử) hoặc không áp dụng. Tối đa 32 người mỗi đường dẫn, vượt quá → `413` ([ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). | MUST |
+| FR-6.4 | `PERM_SET` trên thư mục có tùy chọn **"áp dụng cho toàn bộ bên trong"** (đệ quy) để chia sẻ cả thư mục trong một thao tác; chỉ áp dụng cho mục con mà người gọi có quyền `SHARE` (không leo thang quyền sang tệp của người dùng khác). | MUST |
 | FR-6.5 | Dữ liệu quyền lưu bền vững (`permissions.json`), còn nguyên sau khi khởi động lại server. | MUST |
-| FR-6.6 | Đổi chủ sở hữu (`chown`) và đổi nhóm của user — chỉ Admin. | COULD *(M2 đã có)* |
-| FR-6.7 | Mục mới tạo trong thư mục đã chia sẻ tự thừa hưởng `level` và `share_list` của thư mục cha. | COULD |
+| FR-6.6 | Đổi chủ sở hữu (`chown`) và đổi nhóm của user (hàm nội bộ phía server, không phơi qua giao thức client). | COULD *(M2 nội bộ)* |
+| FR-6.7 | Mục mới tạo trong thư mục đã chia sẻ (`SHARED`/`PUBLIC`, trừ container hệ thống) tự thừa hưởng `group_id`, `level`, bit nhóm và `share_list` của thư mục cha. | COULD *(Đã cài)* |
 
 > **Đơn giản hóa có chủ đích (khác Linux thật):** chỉ kiểm tra quyền trên chính file/thư mục được truy cập, không kiểm tra dây chuyền các thư mục cha.
 
@@ -274,15 +272,15 @@ sequenceDiagram
 | FR-7.3 | Upload/Download bằng nút bấm hoặc menu chuột phải. | MUST |
 | FR-7.4 | Bảng hàng đợi truyền: tên file, hướng, thanh tiến trình %, trạng thái. | MUST |
 | FR-7.5 | Hộp thoại tìm kiếm có nút Download trên kết quả. | MUST |
-| FR-7.6 | Hộp thoại phân quyền (ô tick r/w/s, chọn mức chia sẻ, danh sách chia sẻ). | MUST |
-| FR-7.7 | Vùng nhật ký hiển thị lệnh đã gửi và kết quả/lỗi. | SHOULD |
+| FR-7.6 | Hộp thoại phân quyền kiểu Google Drive (mức chia sẻ Riêng tư/Chia sẻ/Công khai kèm mô tả động, khóa chỉ đọc cho chủ sở hữu, danh sách chia sẻ theo dropdown vai trò `Viewer`/`Editor`, áp dụng đệ quy). | MUST |
+| FR-7.7 | Vùng nhật ký hiển thị lệnh đã gửi và kết quả/lỗi; hộp thoại cây thư mục đích (**Folder Picker** lazy-load kèm **`+ New Folder`**) và hộp thoại xử lý trùng tên (**Keep Both / Overwrite / Cancel**) cho Copy/Move. | SHOULD |
 | FR-7.8 | Kéo-thả file giữa 2 ngăn. | COULD |
 
 ---
 
-## 5. YÊU CẦU PHI CHỨC NĂNG CHÍNH THỨC (27 NFR — 20 MUST + 7 SHOULD)
+## 5. YÊU CẦU PHI CHỨC NĂNG CHÍNH THỨC (28 NFR — 20 MUST + 8 SHOULD)
 
-Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân bổ theo từng UC xem tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)):
+Dự án chốt bộ **28 NFR chính thức** (chi tiết phân tích & phân bổ theo từng UC xem tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)):
 
 ### 5.1 Bộ 20 Yêu cầu Lõi Bắt buộc (`MUST`)
 
@@ -299,24 +297,25 @@ Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân b�
 | `NFR-D1` | Tin cậy | Client ngắt đột ngột / gửi rác không làm sập server; cleanup hook hủy phiên & xóa `.part` trong < 1s | Tắt client giữa chừng, server vẫn phục vụ client khác | `UC03`, `UC08`–`UC11` |
 | `NFR-D2` | Tin cậy | Bỏ qua `SIGPIPE` (`SIG_IGN`) và bật `SO_REUSEADDR` để restart nhanh trên cổng `8088` | Tắt/bật lại server liên tiếp trên `:8088` | `UC01`–`UC03`, `UC08`, `UC09` |
 | `NFR-E1` | Bảo mật | Cô lập sandbox 100% trong `./storage/server_root`, chặn `../` và symlink qua `realpath()` (`403`) | Probe 5 (`../../../../etc/passwd`, `cd ../../..`) | `UC04`–`UC13` |
-| `NFR-E2` | Bảo mật | Fail-Closed: thiếu/sai token → `401`; 8 bước `can_access` (0–7) → `403`; tìm kiếm & tải thư mục Zero-Leak | Probe 2 + Probe 3 + test search/download thư mục | `UC02`–`UC13` |
+| `NFR-E2` | Bảo mật | Fail-Closed: thiếu/sai token → `401`; 7 bước `can_access` (0–6) → `403`; Strict Owner Authority; tìm kiếm & tải thư mục Zero-Leak | Probe 2 + Probe 3 + test search/download thư mục | `UC02`–`UC13` |
 | `NFR-E3` | Bảo mật | Mật khẩu lưu dạng `SHA-256` + 16 byte salt ngẫu nhiên, so sánh constant-time | Kiểm tra `users.json` chỉ lưu `salt_hex` & `password_hash` | `UC01`, `UC02` |
 | `NFR-F1` | Giao diện | Luồng GTK 3 tách biệt luồng mạng (`pthread` + `g_idle_add()`); Local pane mượt khi tải 500 MB | Thao tác ngăn Local khi đang tải 500 MB | `UC04`–`UC13` |
-| `NFR-F2` | Giao diện | Lỗi (`400`, `401`, `403`, `404`, `409`) hiển thị thông điệp tiếng Việt dễ hiểu, không chỉ mã số | Kiểm tra các luồng lỗi trên GUI | `UC01`–`UC13` |
+| `NFR-F2` | Giao diện | Lỗi (`400`, `401`, `403`, `404`, `409`, `413`) hiển thị thông điệp đồng nhất 100% tiếng Anh (mặc định) hoặc tiếng Việt (chuyển đổi trực tiếp qua `fsp_i18n`), không trộn lẫn ngôn ngữ và không chỉ mã số | Kiểm tra luồng lỗi EN/VI trên `test_gui_login`, `test_gui_main`, `test_client_cli` và GUI | `UC01`–`UC13` |
 | `NFR-F3` | Giao diện | Vô hiệu hóa nút gửi lệnh mạng khi đang chờ phản hồi để chống bấm lặp | Bấm đúp Login / Register / Save Perm | `UC01`, `UC02`, `UC06`, `UC12`, `UC13` |
 | `NFR-G1` | Mã nguồn | Test headless CTest chạy sạch 0 leak / 0 UB dưới ASan + UBSan *(không ép ASan lên GTK GUI)* | `ctest --output-on-failure` với `-fsanitize=address,undefined` | `UC01`–`UC13` |
 | `NFR-G2` | Mã nguồn | Biên dịch sạch với `-std=c11 -Wall -Wextra -Wpedantic` và chuẩn `clang-format` | GitHub Actions `code-formatting` + `build-and-test` | `UC01`–`UC13` |
 | `NFR-G3` | Mã nguồn | Tầng mạng 100% chỉ dùng POSIX `<sys/socket.h>`, `<netinet/in.h>`, `<arpa/inet.h>`, `<pthread.h>` | Kiểm tra `CMakeLists.txt` & `#include` | `UC01`–`UC13` |
 | `NFR-H1` | Môi trường | Build và chạy kiểm thử tái lập 1 lệnh qua CMake ≥ 3.16 trên Linux / WSL2 | `cmake -B build -S . && cmake --build build && ctest` | `UC01`–`UC13` |
 
-### 5.2 Bộ 7 Yêu cầu Bổ trợ Chính thức (`SHOULD`)
+### 5.2 Bộ 8 Yêu cầu Bổ trợ Chính thức (`SHOULD`)
 
 | Mã NFR | Nhóm | Yêu cầu chi tiết | Cách kiểm chứng | UC liên quan |
 |:---|:---|:---|:---|:---|
 | `NFR-A5` | Toàn vẹn | Ghi nguyên tử `users.json` & `permissions.json` qua `.tmp + rename()` *(M2 đã có)* | Kiểm tra code & test restart server | `UC01`, `UC06`, `UC07`, `UC08`, `UC10`, `UC13` |
 | `NFR-B3` | Hiệu năng | Lệnh điều khiển & `SEARCH_QUERY` (≤ 100 kết quả) phản hồi ≤ 1 giây trên LAN (kho test < 1.000 file) | Đo thời gian qua CLI / log | `UC04`–`UC07`, `UC12`, `UC13` |
 | `NFR-C3` | Đồng thời | Các test đa luồng chạy sạch dưới ThreadSanitizer (`-fsanitize=thread`) *(M1 đã pass)* | Build TSan chạy `ctest` ra 0 data race | `UC01`, `UC02`, `UC08`, `UC09`, `UC13` |
-| `NFR-D3` | Tin cậy | Hỗ trợ `PING`/`PONG` & `SO_RCVTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`) thu hồi kết nối treo | Mở kết nối `nc` im lặng > 30s → tự đóng | `UC03`, `UC08`, `UC09` |
+| `NFR-D3` | Tin cậy | Hỗ trợ `PING`/`PONG` & đặt cả `SO_RCVTIMEO` lẫn `SO_SNDTIMEO` (`FSP_SOCKET_TIMEOUT_S = 30s`) thu hồi kết nối treo / slow-reader | `test_idle_recv_timeout`, `test_send_timeout_closes_slow_reader` | `UC03`, `UC08`, `UC09` |
+| `NFR-D4` | Tin cậy | **Client Resilience & Active-Standby Failover (Mode 2):** Heartbeat `PING`/`PONG` (`10s`), auto-reconnect backoff mũ có chặn trên (`0.5s→4s`, tối đa 4 vòng), xoay vòng endpoint dự phòng (`--backup`, tối đa 4), tự Re-Auth + phục hồi `cwd` (`secure_zero()` khi thoát/`401`, không retry lệnh ghi/truyền file và dừng ngay khi `401`), kết hợp khóa độc quyền POSIX `fcntl(F_SETLK)` trên `storage/.fsp_server.lock` chống split-brain; đạt **`RTO ≤ 5s`** (LAN/loopback) & **`RPO = 0`** (dữ liệu đã commit). *(Xem [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md), [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))* | `fsp_test_client_net`, `fsp_test_gui_main` & `test_storage_lock_prevents_split_brain` (`fsp_test_network_core`) | `UC02`–`UC09`, `UC12`, `UC13` |
 | `NFR-E4` | Bảo mật | Khóa 5 phút sau 5 lần sai mật khẩu, token TTL 30 phút, chặn `\u0000` JSON *(M1 & M2 đã có)* | `test_auth_permissions`, `test_json` | `UC01`, `UC02`, `UC12` |
 | `NFR-F4` | Giao diện | Thanh tiến trình `%` cập nhật theo chunk 64 KB & vùng nhật ký lệnh kiểu FileZilla | Quan sát hàng đợi & vùng nhật ký GTK | `UC04`–`UC13` |
 | `NFR-H2` | Môi trường | Kèm `fsp_client_cli` chạy độc lập X11 phục vụ test E2E và demo dự phòng terminal | Chạy kịch bản test bằng CLI client | `UC01`–`UC13` |
@@ -326,7 +325,9 @@ Dự án chốt bộ **27 NFR chính thức** (chi tiết phân tích & phân b�
 ### 5.3 Giới hạn đã biết & Các mục Chủ động Loại bỏ (Anti-Illusion Scope Boundary)
 * **Không mã hóa đường truyền** (không TLS/AES): mật khẩu và dữ liệu đi dạng rõ trên LAN; hướng mở rộng là bọc TLS.
 * **Không hỗ trợ truyền tiếp (resume)** khi mất kết nối — truyền lại từ đầu.
-* **Không nhận chỉ tiêu "ảo" ngoài thực tế đồ án** (`NFR-A6`, `B4`, `C4`, `D4`, `E5`, `F5`, `G4`, `H3` trong [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)): không ép `RAM ≤ 50 MB` cả tiến trình GTK, không ép `≥ 50` kết nối/`epoll`, không ép file demo `≥ 2 GB`, không chạy ASan lên `libgtk3`, không hỗ trợ WinSock/Web/Mobile.
+* **Không cam kết SLA uptime 99.9%/năm & không hỗ trợ Active-Active Multi-Master Replication:** `NFR-D4` chỉ áp dụng mô hình **Active-Standby** dùng chung kho lưu trữ bền vững (`RTO ≤ 5s`, `RPO = 0` cho thao tác đã commit). Trên `fsp_client_cli`, `--backup` hỗ trợ chọn endpoint dự phòng tại lúc kết nối; tự động kết nối lại giữa phiên (Chế độ 2) áp dụng cho `fsp_client_gui` (`client_net`).
+* **Giới hạn hiển thị phía Client & Ngăn Local:** Ngăn Local trên GUI chỉ phục vụ duyệt thư mục và Upload (`UC08`, `UC10`, không hỗ trợ sửa/xóa file cục bộ hay kéo-thả); các giới hạn tĩnh phía client (`ls`/`CMD_LIST` ≤ 256 mục, `gui_local_list_dir`/manifest tải thư mục ≤ 1024 mục, hàng đợi truyền `64` dòng) được ghi nhận rõ trong [SDD.md §7.4](SDD.md#74-giới-hạn-đã-biết-phía-client-rà-soát-đợt-2-m4).
+* **Không nhận chỉ tiêu "ảo" ngoài thực tế đồ án** (`NFR-A6`, `B4`, `C4`, `E5`, `F5`, `G4`, `H3` trong [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md)): không ép `RAM ≤ 50 MB` cả tiến trình GTK, không ép `≥ 50` kết nối/`epoll`, không ép file demo `≥ 2 GB`, không chạy ASan lên `libgtk3`, không hỗ trợ WinSock/Web/Mobile.
 
 ---
 
@@ -360,7 +361,7 @@ Bố cục tham chiếu trực tiếp từ FileZilla Client để người dùng
 | BaoCao/        --                  | BaoCao/     --         rwsr-s   SHR  |
 | slide.pptx     2.1 MB              | data.zip    40 MB      rw-r--   PRV  |
 | ...                                | ...                                  |
-|              [ Upload → ]          | [ ← Download ] [Thư mục mới] [Quyền] |
+|              [ Upload → ]          | [← Download][Thư mục mới][Đổi tên][Sao chép][Di chuyển][Xóa][Quyền] |
 |--------------------------------------------------------------------------|
 | HÀNG ĐỢI TRUYỀN                                                          |
 | ↑ slide.pptx   [██████████░░░░░░] 62%   Đang truyền                      |
@@ -368,23 +369,24 @@ Bố cục tham chiếu trực tiếp từ FileZilla Client để người dùng
 +--------------------------------------------------------------------------+
 ```
 
-### 6.3 Hộp thoại phân quyền
+### 6.3 Hộp thoại phân quyền (kiểu Google Drive)
 ```
-+----------------------------------------------+
-| Quyền: /home/an/BaoCao       Chủ sở hữu: an  |
-|----------------------------------------------|
-|            Đọc(r)   Ghi(w)   Chia sẻ(s)      |
-|  Chủ        [x]      [x]       [x]           |
-|  Nhóm       [x]      [ ]       [ ]           |
-|  Người khác [ ]      [ ]       [ ]           |
-|----------------------------------------------|
++---------------------------------------------------+
+| Đường dẫn: /home/an/BaoCao   (Chủ sở hữu: an)     |
+|---------------------------------------------------|
 |  Mức chia sẻ: ( ) Riêng tư (•) Chia sẻ ( ) Công khai |
-|  Chia sẻ với: binh (r--)  [Xóa]              |
-|               [ username ] [r][w][s] [Thêm]  |
-|  [x] Áp dụng cho toàn bộ bên trong thư mục   |
-|                         [ Lưu ]  [ Hủy ]     |
-+----------------------------------------------+
+|  "Chỉ những người trong danh sách bên dưới..."    |
+|  [ ] Bảo vệ chỉ đọc (chặn tự sửa hoặc xóa nhầm)   |
+|  -------------------------------------------------|
+|  Chia sẻ đích danh (hiện khi chọn mức Chia sẻ):   |
+|    binh    Người xem (Đọc)               [ Xóa ]  |
+|    [ username ] [ Người xem (Đọc) ▾ ]    [ Thêm ] |
+|  [x] Áp dụng cho toàn bộ bên trong thư mục        |
+|                             [ Lưu ]  [ Hủy ]      |
++---------------------------------------------------+
 ```
+
+*(Khi thao tác **Sao chép / Di chuyển**, hệ thống mở **Hộp thoại Cây thư mục Đích (`Folder Picker`)** nạp lazy-load tuân thủ quyền `READ`, hỗ trợ nút **`+ Thư mục mới`** tạo thư mục trực tiếp trong cây và hiện hộp thoại xác nhận **Tạo bản sao khác tên (`Keep Both`) / Ghi đè (`Overwrite`) / Hủy** khi đích trùng tên `409 Conflict`.)*
 
 ### 6.4 Hộp thoại tìm kiếm
 ```
@@ -455,14 +457,14 @@ flowchart TB
 | Module | File C | Hàm chính | Phụ trách |
 |:---|:---|:---|:-:|
 | Socket & Frame | `fsp_socket.c`, `fsp_packet.c`, `fsp_crc32.c`, `fsp_json.c` | `send_exact`, `recv_exact`, `fsp_send_frame`, `fsp_recv_frame`, `fsp_crc32` | M1 |
-| Server core | `server_main.c`, `fsp_server.c`, `fsp_dispatcher.c` | `fsp_server_create/run`, `client_thread`, `dispatcher_register/handle` | M1 |
-| Người dùng & Phiên | `fsp_user.c`, `fsp_session.c`, `fsp_sha256.c`, `fsp_auth_handler.c` | `fsp_user_register`, `fsp_user_verify_login`, `fsp_session_create/validate/destroy` | M2 |
-| Phân quyền | `fsp_perm.c` | `fsp_can_access`, `fsp_perm_get_meta`, `fsp_perm_set_recursive`, `fsp_perm_grant/revoke` | M2 |
-| File hệ thống ảo | `fsp_vfs.c` | `vfs_resolve`, `vfs_list`, `vfs_mkdir`, `vfs_delete`, `vfs_rename` | M3 |
+| Server core | `server_main.c`, `fsp_server.c`, `fsp_dispatcher.c` | `fsp_server_create/run`, `fsp_server_acquire_storage_lock`, `client_thread`, `dispatcher_register/handle` | M1 |
+| Người dùng & Phiên | `fsp_user.c`, `fsp_session.c`, `fsp_sha256.c`, `fsp_auth_handler.c` | `fsp_user_register`, `fsp_user_verify_login`, `fsp_session_create/validate/destroy`, `fsp_session_set_max_per_user` | M2 |
+| Phân quyền | `fsp_perm.c` | `fsp_can_access`, `fsp_perm_get_meta`, `fsp_perm_update`, `fsp_perm_set_recursive`, `fsp_perm_grant/revoke` | M2 |
+| File hệ thống ảo | `fsp_vfs.c` | `fsp_vfs_normalize_virtual`, `vfs_resolve`, `vfs_list`, `vfs_mkdir`, `vfs_delete`, `vfs_rename` | M3 |
 | Truyền dữ liệu | `fsp_transfer.c` | `transfer_upload_begin/chunk/finish`, `transfer_send_file`, `manifest_build/apply` | M3 |
 | Tìm kiếm | `fsp_search.c` | `search_by_name(user, keyword, ext, results, max)` | M3 |
-| Client API & GUI | `fsp_client_api.c`, `client_net.c`, `gui_login.c`, `gui_main.c`, `gui_dialogs.c` | `fsp_client_*`, `client_net_start/post`, `on_result_idle` | M4 |
-| CLI test client | `cli_main.c` | Lệnh `login`, `ls`, `cd`, `put`, `get`, `find`, `chmod` | M4 (+ cả nhóm test) |
+| Client SDK, i18n & GUI | `fsp_client_api.c`, `fsp_i18n.c`, `client_net.c`, `gui_login_logic.c`, `gui_main_logic.c`, `gui_login.c`, `gui_main.c`, `gui_dialogs.c` | `fsp_client_*`, `fsp_i18n_tr/format_error`, `client_net_start/post/set_endpoints`, `gui_net_dispatch` (`g_idle_add`) | M4 |
+| CLI test client | `cli_cmd.c`, `cli_main.c` | 22 lệnh (`register`, `login`, `ls`, `cd`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`...) + `--backup`/`--lang` | M4 (+ cả nhóm test) |
 
 **Lưu trữ trên server:**
 ```
@@ -470,6 +472,7 @@ storage/server_root/
   home/an/...               ← file thật của người dùng
 storage/users.json          ← JSON-lines: id, username, full_name, salt, password_hash, group_id, created_at
 storage/permissions.json    ← JSON-lines: path, owner_id, group_id, perm_bits, sharing_level, acl
+storage/.fsp_server.lock    ← khóa độc quyền POSIX fcntl(F_SETLK) chống chạy 2 server split-brain
 ```
 
 ---
@@ -483,7 +486,7 @@ storage/permissions.json    ← JSON-lines: path, owner_id, group_id, perm_bits,
 | R3 | UC08–09 | FR-3 | `NFR-A1–A5, B1–B2, C1–C3, D1–D3, E1–E2, F1–F4, G1–G3, H1–H2` | M3 + M1 | Lật 1 bit chunk → sai CRC32, xóa `.part` (Probe 4); file 500 MB khớp `sha256sum` & RAM O(1) |
 | R4 | UC10–11 | FR-4 | `NFR-A1–A5, B1–B2, C1–C2, D1, E1–E2, F1–F4, G1–G3, H1–H2` | M3 | Thư mục 3 cấp, 20 file → `diff -r` khớp; lọc `READ` + báo `skipped` |
 | R5 | UC12 | FR-5 | `NFR-A4, B2–B3, C2, E1–E2, E4, F1–F4, G1–G3, H1–H2` | M3 + M2 | File `PRIVATE` người khác không xuất hiện (`[]`), giới hạn ≤ 100 kết quả |
-| R6 | UC13 | FR-6 | `NFR-A4/A5, B3, C2–C3, E1–E2, F1–F4, G1–G3, H1–H2` | M2 | Đủ 8 bước `0–7` của `can_access`; `PRIVATE` + `0666` vẫn `403` (Probe 3) |
+| R6 | UC13 | FR-6 | `NFR-A4/A5, B3, C2–C3, E1–E2, F1–F4, G1–G3, H1–H2` | M2 | Đủ 7 bước `0–6` của `can_access`; `PRIVATE` + `0666` vẫn `403` (Probe 3) |
 | R7 | Tất cả | FR-7 | `NFR-F1–F4, G2–G3, H1–H2` | M4 | GUI không treo khi truyền 500 MB; thông báo lỗi rõ nghĩa |
 | (Nền tảng) | — | — | `NFR-A4, B2, C1–C3, D1–D3, G1–G3, H1` | M1 | 2 frame dính tách đúng (Probe 1); ≥ 5 client đồng thời; ASan/UBSan sạch (Probe 6) |
 
@@ -495,3 +498,5 @@ storage/permissions.json    ← JSON-lines: path, owner_id, group_id, perm_bits,
 |:---:|:---|:---|
 | `3.0` | Thu gọn phạm vi 2 tuần (500 MB, ≥ 5 client, 1 thread/client, bỏ regex, bảng quyền 0–7, 3 tác nhân). | Khả thi và đo kiểm chứng được 100% khi bảo vệ đồ án. |
 | `3.1` | Chốt bộ **13 Use Case chính thức (v1.0)** tại `docs/uc-details/` + [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md); thay thế NFR-1..8 bằng **27 NFR chính thức** (20 Core MUST + 7 Stretch SHOULD) tại [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md); loại bỏ 8 NFR ảo tưởng. | Đồng bộ trực tiếp SRS ↔ 13 UC ↔ 27 NFR ↔ SDD để đội ngũ thi công không lệch mục tiêu. |
+| `3.2` | Chính thức hóa **`NFR-D4`** lên mức **SHOULD** (**28 NFR** = 20 MUST + 8 SHOULD) theo [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md): Client Keepalive (`PING`/`PONG` 10s), Bounded Auto-Reconnect (Chế độ 2 Re-Auth + CWD Restore + `secure_zero`), Active-Standby Failover (`--backup`, `RTO ≤ 5s`, `RPO = 0`); giữ rõ loại bỏ SLA 99.9%/năm & Active-Active. | Khắc phục lỗi cắt phiên nhàn rỗi 30s ở `client_net` và nâng độ chịu lỗi thực tế trên C11/POSIX không đổi `FSPProtocol.h`. |
+| `3.3` | Đồng bộ [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) và hiện trạng M4 trên `develop`: trần PA1 8 phiên/user (`409`), siết `ctx->token` binding, đăng ký username không phân biệt hoa/thường (`409`), `PERM_*` chuẩn hóa đường dẫn ảo + `fsp_perm_update()` nguyên tử + chặn leo thang `SHARE` đệ quy + ACL full `413`, khóa `storage/.fsp_server.lock` chống split-brain, và song ngữ `fsp_i18n` EN (mặc định) / VI (`NFR-F2`). | Đồng bộ hóa SSOT `SRS.md` với toàn bộ gia cố Wave 2–3 và kiểm thử thực tế trước Đợt 2 Red-Team. |

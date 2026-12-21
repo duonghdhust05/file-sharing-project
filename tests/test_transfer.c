@@ -786,6 +786,126 @@ static int test_adversarial_multichunk_and_download_edges(void) {
     return 0;
 }
 
+/* @covers: UC08, FR-3.1, NFR-A2, NFR-A3, NFR-G1, NFR-G6 */
+static int test_nfr_g6_chunk_boundary_fuzz(void) {
+    char id[65];
+    uint8_t* data = calloc(1, 65536);
+    uint8_t* payload = calloc(1, 88 + 65537);
+    CHECK(data != NULL && payload != NULL, "allocate fuzz buffers");
+    memset(data, 0x33, 65536);
+
+    /* 1. Chunk sai thứ tự (gửi chunk_index=1 trước chunk_index=0) -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_ooo.bin", 2u * 65536u, id) == 0, "begin out-of-order upload");
+    make_chunk(payload, id, 1, 2, data, 65536);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 && no_partial("fuzz_ooo.bin") == 0,
+          "out-of-order chunk_index rejected 400 and unlinks .part");
+
+    /* 2. Chunk trùng lặp (gửi chunk_index=0 hai lần liên tiếp) -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_dup.bin", 2u * 65536u, id) == 0, "begin duplicate-chunk upload");
+    make_chunk(payload, id, 0, 2, data, 65536);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) == 0,
+          "send valid chunk 0");
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65536) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 && no_partial("fuzz_dup.bin") == 0,
+          "duplicate chunk_index rejected 400 and unlinks .part");
+
+    /* 3. chunk_size == 0 -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_zero.bin", 16u, id) == 0, "begin zero-size chunk upload");
+    make_chunk(payload, id, 0, 1, data, 0);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 && no_partial("fuzz_zero.bin") == 0,
+          "chunk_size=0 rejected 400 and unlinks .part");
+
+    /* 4. chunk_size == 65537 (> 64 KB) -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_over64k.bin", 2u * 65536u, id) == 0, "begin >64KB chunk upload");
+    make_chunk(payload, id, 0, 2, data, 65536);
+    uint32_t over = htonl(65537u);
+    memcpy(payload + 80, &over, 4);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 65537) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 &&
+              no_partial("fuzz_over64k.bin") == 0,
+          "chunk_size=65537 rejected 400 and unlinks .part");
+
+    /* 5. payload_len lệch 88 + chunk_size (thiếu byte & dư byte) -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_short.bin", 16u, id) == 0, "begin short payload_len upload");
+    make_chunk(payload, id, 0, 1, data, 16);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 10) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 &&
+              no_partial("fuzz_short.bin") == 0,
+          "short payload_len (< 88 + chunk_size) rejected 400 and unlinks .part");
+
+    CHECK(begin(&alice, "fuzz_extra.bin", 16u, id) == 0, "begin extra payload_len upload");
+    make_chunk(payload, id, 0, 1, data, 16);
+    payload[88 + 16] = 0xFF;
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 17) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 &&
+              no_partial("fuzz_extra.bin") == 0,
+          "trailing payload_len (> 88 + chunk_size) rejected 400 and unlinks .part");
+
+    /* 6. Sai transfer_id & header chunk cắt cụt < 88B -> 400 + xóa .part */
+    CHECK(begin(&alice, "fuzz_badid.bin", 16u, id) == 0, "begin bad transfer_id upload");
+    char wrong_id[65];
+    snprintf(wrong_id, sizeof(wrong_id), "%s", id);
+    wrong_id[0] = (wrong_id[0] == 'a') ? 'b' : 'a';
+    make_chunk(payload, wrong_id, 0, 1, data, 16);
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 88 + 16) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 &&
+              no_partial("fuzz_badid.bin") == 0,
+          "wrong transfer_id rejected 400 and unlinks .part");
+
+    CHECK(begin(&alice, "fuzz_trunchdr.bin", 16u, id) == 0, "begin truncated chunk hdr upload");
+    CHECK(fsp_send_frame(alice.fd, FSP_MSG_FILE_CHUNK, "FILE_CHUNK", payload, 40) == 0 &&
+              response(&alice, "FILE_CHUNK", 400, NULL, 0) == 0 &&
+              no_partial("fuzz_trunchdr.bin") == 0,
+          "truncated <88B chunk header rejected 400 and unlinks .part");
+
+    free(data);
+    free(payload);
+    CHECK_NO_PART_FILES("storage/server_root/home/alice");
+    return 0;
+}
+
+/* @covers: UC08, UC09, UC13, FR-6.7, NFR-E2 */
+static int test_group_workspace_upload_inheritance(void) {
+    CHECK(fsp_user_set_group(bob_id, alice_id) == 200, "move bob into alice group");
+    char gpath[FSP_PATH_MAX] = {0};
+    CHECK(fsp_vfs_prepare_group_workspace(alice_id, gpath) == 200 && gpath[0] != '\0',
+          "prepare group workspace for alice/bob");
+
+    char remote_file[FSP_PATH_MAX] = {0};
+    snprintf(remote_file, sizeof(remote_file), "/groups/group_%u/team_doc.bin", alice_id);
+    CHECK(create_source("gw_src.bin", 4096) == 0, "create source for group upload");
+    CHECK(upload_source(&alice, remote_file, "gw_src.bin", 4096) == 0,
+          "alice uploads into group workspace");
+
+    fsp_path_meta_t meta;
+    CHECK(fsp_perm_get_meta(remote_file, &meta) == 0 && meta.group_id == alice_id &&
+              meta.sharing_level == FSP_LEVEL_SHARED && (meta.perm_bits & 0070u) == 0070u,
+          "uploaded file inherits group workspace group_id, SHARED, and group bits");
+
+    CHECK(download_to(&bob, remote_file, "gw_dst.bin", 4096) == 0 &&
+              compare_files("gw_src.bin", "gw_dst.bin") == 0,
+          "bob immediately downloads alice's uploaded file in group workspace");
+
+    /* Outsider is denied 403 */
+    uint32_t outsider_id = 0;
+    CHECK(fsp_user_register("outsider_gw", "password123", NULL, &outsider_id) == 201,
+          "register outsider");
+    test_client outsider = {.fd = -1};
+    CHECK(connect_client(&outsider, "outsider_gw") == 0, "login outsider");
+    CHECK(request(&outsider, FSP_EV_FILE_DOWNLOAD_REQ, remote_file, NULL, 0, 403, NULL, 0) == 0,
+          "outsider denied 403 downloading from group workspace");
+    CHECK(request(&outsider, FSP_EV_AUTH_LOGOUT, NULL, NULL, 0, 200, NULL, 0) == 0,
+          "logout outsider");
+    close_client(&outsider);
+
+    CHECK(fsp_user_set_group(bob_id, bob_id) == 200, "restore bob group");
+    unlink("gw_src.bin");
+    unlink("gw_dst.bin");
+    return 0;
+}
+
 static int run_tests(int large) {
     if (large) {
         struct rusage before, after;
@@ -813,6 +933,8 @@ static int run_tests(int large) {
     RUN_TEST(test_disconnect_logout_and_outer_crc, count);
     RUN_TEST(test_concurrent_transfers, count);
     RUN_TEST(test_adversarial_multichunk_and_download_edges, count);
+    RUN_TEST(test_nfr_g6_chunk_boundary_fuzz, count);
+    RUN_TEST(test_group_workspace_upload_inheritance, count);
     CHECK_NO_PART_FILES("storage/server_root/home/alice");
     printf("M3.3: %d integration test groups passed\n", count);
     return 0;

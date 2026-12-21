@@ -1,6 +1,7 @@
 #include "server/fsp_server.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -31,6 +32,8 @@ struct fsp_server {
     uint16_t port;
     atomic_int stop; /* lock-free: ghi được từ signal handler */
     atomic_int recv_timeout_ms;
+    atomic_int send_timeout_ms;
+    atomic_int max_clients;
     int verbose;
 
     pthread_mutex_t lock; /* bảo vệ danh sách client + bộ đếm */
@@ -40,6 +43,15 @@ struct fsp_server {
     uint64_t next_conn_id;
     uint64_t accepted;
 };
+
+static void set_socket_timeout_ms(int fd, int optname, int timeout_ms) {
+    if (timeout_ms <= 0)
+        return;
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    (void)setsockopt(fd, SOL_SOCKET, optname, &tv, sizeof(tv));
+}
 
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
@@ -122,6 +134,8 @@ fsp_server_t *fsp_server_create(uint16_t port, int backlog) {
     s->port = fsp_local_port(s->listen_fd);
     atomic_init(&s->stop, 0);
     atomic_init(&s->recv_timeout_ms, (int)(FSP_SOCKET_TIMEOUT_S * 1000u));
+    atomic_init(&s->send_timeout_ms, (int)(FSP_SOCKET_TIMEOUT_S * 1000u));
+    atomic_init(&s->max_clients, FSP_MAX_CLIENTS);
     s->verbose = 1;
     s->next_conn_id = 1;
     pthread_mutex_init(&s->lock, NULL);
@@ -141,6 +155,16 @@ void fsp_server_set_verbose(fsp_server_t *server, int verbose) {
 void fsp_server_set_recv_timeout_ms(fsp_server_t *server, int timeout_ms) {
     if (server)
         atomic_store(&server->recv_timeout_ms, timeout_ms);
+}
+
+void fsp_server_set_send_timeout_ms(fsp_server_t *server, int timeout_ms) {
+    if (server)
+        atomic_store(&server->send_timeout_ms, timeout_ms);
+}
+
+void fsp_server_set_max_clients(fsp_server_t *server, int max_clients) {
+    if (server)
+        atomic_store(&server->max_clients, (max_clients > 0) ? max_clients : FSP_MAX_CLIENTS);
 }
 
 void fsp_server_request_stop(fsp_server_t *server) {
@@ -181,13 +205,21 @@ int fsp_server_run(fsp_server_t *s) {
             continue;
         }
 
-        int timeout_ms = atomic_load(&s->recv_timeout_ms);
-        if (timeout_ms > 0) {
-            struct timeval tv;
-            tv.tv_sec = timeout_ms / 1000;
-            tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
-            (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        int max_clients = atomic_load(&s->max_clients);
+        if (max_clients > 0) {
+            pthread_mutex_lock(&s->lock);
+            int cur_active = s->active;
+            pthread_mutex_unlock(&s->lock);
+            if (cur_active >= max_clients) {
+                if (s->verbose)
+                    printf("[server] rejected client: max_clients=%d reached\n", max_clients);
+                fsp_close(cfd);
+                continue;
+            }
         }
+
+        set_socket_timeout_ms(cfd, SO_RCVTIMEO, atomic_load(&s->recv_timeout_ms));
+        set_socket_timeout_ms(cfd, SO_SNDTIMEO, atomic_load(&s->send_timeout_ms));
 
         client_node_t *node = (client_node_t *)calloc(1, sizeof(*node));
         if (!node) {
@@ -201,6 +233,12 @@ int fsp_server_run(fsp_server_t *s) {
         fsp_peer_address(cfd, node->ctx.peer, sizeof(node->ctx.peer));
 
         pthread_mutex_lock(&s->lock);
+        if (max_clients > 0 && s->active >= max_clients) {
+            pthread_mutex_unlock(&s->lock);
+            fsp_close(cfd);
+            free(node);
+            continue;
+        }
         node->ctx.conn_id = s->next_conn_id++;
         node->next = s->clients;
         if (s->clients)
@@ -246,4 +284,36 @@ void fsp_server_destroy(fsp_server_t *s) {
     pthread_cond_destroy(&s->all_gone);
     pthread_mutex_destroy(&s->lock);
     free(s);
+}
+
+int fsp_server_acquire_storage_lock(const char *lock_path) {
+    if (!lock_path || lock_path[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    fl.l_start = 0;
+    fl.l_len = 0;
+
+    while (fcntl(fd, F_SETLK, &fl) != 0) {
+        if (errno == EINTR)
+            continue;
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    return fd;
+}
+
+void fsp_server_release_storage_lock(int lock_fd) {
+    if (lock_fd >= 0)
+        close(lock_fd);
 }

@@ -17,10 +17,10 @@ Scan workspace customization surfaces:
 1. **Always-on Rules (`AGENTS.md`, `CLAUDE.md`):**
    - Check byte size (Antigravity per-file cap is 24 KB; keep `AGENTS.md` concise and free of duplicated skill prose).
    - Confirm `CLAUDE.md` stays a thin pointer to `AGENTS.md`.
-2. **Skills (`.agents/skills/*/SKILL.md`):**
+2. **Skills & Agents (`.agents/skills/*/SKILL.md`, `.agents/agents/*.md`):**
    - Count lines and words per `SKILL.md` and inspect YAML `description` length.
-   - Flag: `SKILL.md` > 200 lines (move bulky tables/examples into `references/`), `description` > 40 words (injected into every turn).
-   - Detect overlapping skills or leftover deprecated `.agents/workflows/` files.
+   - Flag: `SKILL.md` > 200 lines (move bulky tables/checklists into `references/`), `description` > 40 words (injected into every turn).
+   - Detect overlapping skills, contradictory agent instructions, or leftover deprecated `.agents/workflows/` files.
 3. **MCP Servers (if configured):**
    - Flag unused servers or servers wrapping simple CLI tools (`git`, `gh`, `cmake`, `ctest`).
 
@@ -29,7 +29,7 @@ Scan workspace customization surfaces:
 | Bucket | Criteria | Action |
 | :--- | :--- | :--- |
 | **Always needed** | Core project rules in `AGENTS.md` or active C11/FSP skills | Keep concise |
-| **On-demand** | Specialized skills (`adversarial-tdd`, `pr`, `session-checkout`, `architecture-decision-records`) | Keep lazy-loaded in `.agents/skills/` with tight descriptions |
+| **On-demand** | Specialized skills (`adversarial-tdd`, `tdd-refactor`, `pr`, `session-checkout`, `architecture-decision-records`) | Keep lazy-loaded in `.agents/skills/` with tight descriptions |
 | **Redundant / Irrelevant** | Duplicate prose between `AGENTS.md` and skills, or non-C11/wrong-stack instructions | Prune or merge |
 
 ## Phase 3: Report

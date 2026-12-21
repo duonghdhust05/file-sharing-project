@@ -34,6 +34,8 @@ typedef enum {
     CMD_MKDIR,
     CMD_DELETE,
     CMD_RENAME,
+    CMD_COPY,
+    CMD_MOVE,
     CMD_UPLOAD,
     CMD_DOWNLOAD,
     CMD_UPLOAD_DIR,
@@ -53,18 +55,51 @@ typedef struct {
     char arg3[64];  /* level: PRIVATE / SHARED / PUBLIC */
     uint16_t port;
     uint8_t perm_mask; /* FSP_ACCESS_READ | WRITE | SHARE cho CMD_PERM_GRANT */
+    bool set_perm_bits;
+    uint16_t perm_bits; /* Tùy chọn cho CMD_PERM_GRANT để đồng bộ perm_bits nguyên tử */
     bool recursive;
+    fsp_conflict_mode_t conflict_mode; /* Dùng cho CMD_COPY / CMD_MOVE */
 } client_cmd_t;
 
-typedef enum { CLIENT_EV_RESULT = 0, CLIENT_EV_PROGRESS = 1 } client_net_event_type_t;
+#define FSP_MAX_ENDPOINTS 4
+
+typedef struct {
+    char host[256];
+    uint16_t port;
+} client_net_endpoint_t;
+
+typedef struct {
+    bool enabled; /* Bật/tắt keepalive + auto-reconnect (mặc định true) */
+    uint32_t heartbeat_ms; /* Chu kỳ PING giữ kết nối khi rỗi (0 = tắt; mặc định 10000 ms) */
+    uint32_t base_backoff_ms; /* Độ trễ backoff khởi điểm (mặc định 500 ms) */
+    uint32_t max_backoff_ms;  /* Trần backoff mũ (mặc định 4000 ms) */
+    uint32_t max_retries; /* Số vòng thử lại tối đa (0 = không tự nối lại; mặc định 4) */
+    uint32_t io_timeout_ms; /* Ngưỡng SO_RCVTIMEO/SO_SNDTIMEO client (0 = OS mặc định; 30000) */
+} client_net_resilience_cfg_t;
+
+typedef enum {
+    CLIENT_EV_RESULT = 0,
+    CLIENT_EV_PROGRESS = 1,
+    CLIENT_EV_CONN_STATE = 2
+} client_net_event_type_t;
+
+typedef enum {
+    CLIENT_CONN_NONE = 0,
+    CLIENT_CONN_RECONNECTING = 1,
+    CLIENT_CONN_RECONNECTED = 2,
+    CLIENT_CONN_DISCONNECTED = 3,
+    CLIENT_CONN_AUTH_FAILED = 4
+} client_conn_state_t;
 
 typedef struct {
     client_net_event_type_t ev_type;
     client_cmd_type_t cmd_type;
     uint64_t req_id;
     int status;
+    uint32_t user_id;
     char message[256];
     char path[512];
+    char group_workspace[512];
     fsp_dir_entry_t *dir_entries;
     size_t dir_count;
     fsp_search_entry_t *search_entries;
@@ -74,6 +109,11 @@ typedef struct {
     size_t bytes_done;
     size_t bytes_total;
     int percent;
+    client_conn_state_t conn_state;
+    uint32_t retry_attempt;
+    uint32_t retry_max;
+    char endpoint_host[256];
+    uint16_t endpoint_port;
 } client_net_event_t;
 
 /**
@@ -83,6 +123,25 @@ typedef struct {
 typedef void (*client_net_dispatch_fn)(client_net_event_t *ev, void *ui_ctx);
 
 typedef struct client_net client_net_t;
+
+/** Trả về cấu hình resilience mặc định theo NFR-D4 (heartbeat 10s, backoff 0.5..4s, 4 lần). */
+client_net_resilience_cfg_t client_net_default_resilience(void);
+
+/** Cấu hình chính sách keepalive/reconnect (thread-safe). Trả 0 nếu hợp lệ, -1 nếu sai. */
+int client_net_set_resilience(client_net_t *net, const client_net_resilience_cfg_t *cfg);
+
+/**
+ * Đặt danh sách endpoint Active-Standby (tối đa FSP_MAX_ENDPOINTS, thread-safe).
+ * Trả 0 nếu hợp lệ, -1 nếu tham số rỗng/vượt giới hạn/host lỗi/port == 0.
+ */
+int client_net_set_endpoints(client_net_t *net, const client_net_endpoint_t *endpoints,
+                             size_t count);
+
+/**
+ * Parse chuỗi "host:port" (VD cờ --backup) vào endpoint.
+ * Trả 0 nếu hợp lệ, -1 nếu sai định dạng, chứa khoảng trắng hoặc port ngoài [1..65535].
+ */
+int client_net_parse_endpoint(const char *spec, client_net_endpoint_t *out);
 
 /** Khởi động worker thread mạng; trả NULL nếu dispatch_fn == NULL hoặc lỗi tài nguyên. */
 client_net_t *client_net_start(client_net_dispatch_fn dispatch_fn, void *ui_ctx);

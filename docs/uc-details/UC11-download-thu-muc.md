@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu .VFS & Transfer)`  
 > **Yêu cầu gốc:** `R4 .Folder Upload/Download)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .FR-4.1–4.4, FR-3, FR-6.1, NFR-1), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-4.1–4.4, FR-3, FR-6.1, NFR-1), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `FOLDER_DOWNLOAD_REQ` .`FSP_EV_FOLDER_DOWNLOAD_REQ`) + chuỗi `UC09` |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_transfer.c` .`manifest_build`, `manifest_apply`), `fsp_perm.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Cho phép người dùng tải trọn bộ thư mục từ server về máy cục bộ, đồng thời **lọc theo quyền `READ`** trên từng mục con để không rò rỉ file `PRIVATE` bên trong một thư mục được chia sẻ .FR-4.3).
@@ -41,7 +41,7 @@ flowchart LR
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `FOLDER_DOWNLOAD_REQ` | Thư mục nguồn & mục con | `User`, `Admin` | `READ` trên thư mục gốc; lọc `READ` trên từng mục con | Cấm đưa mục không có quyền `READ` vào manifest |
+| `FOLDER_DOWNLOAD_REQ` | Thư mục nguồn & mục con | `User` | `READ` trên thư mục gốc; lọc `READ` trên từng mục con | Cấm đưa mục không có quyền `READ` vào manifest |
 
 ---
 

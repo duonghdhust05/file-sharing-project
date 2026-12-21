@@ -80,7 +80,7 @@ static gboolean on_login_delete_event(GtkWidget *widget, GdkEvent *event, gpoint
     (void)event;
     fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
     if (app) {
-        app->closing = true;
+        atomic_store(&app->closing, true);
     }
     gtk_main_quit();
     return TRUE;
@@ -183,7 +183,7 @@ void gui_login_create(fsp_gui_app_t *app) {
     app->entry_pass = gtk_entry_new();
     gtk_entry_set_visibility(GTK_ENTRY(app->entry_pass), FALSE);
     gtk_entry_set_invisible_char(GTK_ENTRY(app->entry_pass), '*');
-    gtk_entry_set_max_length(GTK_ENTRY(app->entry_pass), 127);
+    gtk_entry_set_max_length(GTK_ENTRY(app->entry_pass), 128);
     gtk_widget_set_hexpand(app->entry_pass, TRUE);
 
     gtk_grid_attach(GTK_GRID(grid), app->login_lbl_pass, 0, 3, 1, 1);
@@ -271,8 +271,9 @@ void gui_login_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
             gui_login_set_busy(app, false);
             gtk_entry_set_text(GTK_ENTRY(app->entry_pass), "");
             gtk_widget_hide(app->login_window);
-            gui_main_show_session(app, app->login_state.username, app->login_state.host,
-                                  app->login_state.port, ev->path[0] ? ev->path : "/");
+            gui_main_show_session(app, ev->user_id, app->login_state.username,
+                                  app->login_state.host, app->login_state.port,
+                                  ev->path[0] ? ev->path : "/", ev->group_workspace);
             return;
 
         case GUI_LOGIN_OUTCOME_ERROR:

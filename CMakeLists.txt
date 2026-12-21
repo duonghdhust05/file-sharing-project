@@ -28,7 +28,7 @@ add_library(fsp_common STATIC
 target_include_directories(fsp_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fsp_common PUBLIC Threads::Threads)
 
-# Server core (M1-M3): dispatcher + server + auth/user/perm + VFS + Transfer.
+# Server core (M1-M3): dispatcher + server + auth/user/perm + VFS/Transfer/Search.
 add_library(fsp_server_core STATIC
     src/server/fsp_dispatcher.c
     src/server/fsp_server.c
@@ -38,6 +38,7 @@ add_library(fsp_server_core STATIC
     src/server/fsp_auth_handler.c
     src/server/fsp_vfs.c
     src/server/fsp_transfer.c
+    src/server/fsp_search.c
 )
 target_link_libraries(fsp_server_core PUBLIC fsp_common)
 
@@ -60,7 +61,7 @@ target_include_directories(fsp_cli_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inclu
 target_link_libraries(fsp_cli_core PUBLIC fsp_client_api)
 
 add_executable(fsp_client_cli src/client_cli/cli_main.c)
-target_link_libraries(fsp_client_cli PRIVATE fsp_cli_core)
+target_link_libraries(fsp_client_cli PRIVATE fsp_cli_core fsp_client_net)
 
 # Client Multi-threaded Network Layer (M4.2 - NFR-F1): pthread + callback seam cho GTK g_idle_add
 add_library(fsp_client_net STATIC
@@ -103,6 +104,16 @@ endif()
 # Kiểm thử CTest
 # ---------------------------------------------------------------------------
 enable_testing()
+
+add_executable(fsp_test_search tests/test_search.c)
+target_link_libraries(fsp_test_search PRIVATE fsp_server_core)
+add_test(NAME FSP_M3_Search COMMAND fsp_test_search)
+set_tests_properties(FSP_M3_Search PROPERTIES TIMEOUT 120)
+
+add_executable(fsp_test_folder_transfer tests/test_folder_transfer.c)
+target_link_libraries(fsp_test_folder_transfer PRIVATE fsp_server_core)
+add_test(NAME FSP_M3_Folder_Transfer COMMAND fsp_test_folder_transfer)
+set_tests_properties(FSP_M3_Folder_Transfer PROPERTIES TIMEOUT 120)
 
 add_executable(fsp_test_vfs tests/test_vfs.c)
 target_link_libraries(fsp_test_vfs PRIVATE fsp_server_core)

@@ -266,6 +266,96 @@ static int test_prepare_home_creates_missing_storage(void) {
     return 0;
 }
 
+/* @covers: UC04, UC05, UC06, NFR-E1, NFR-G1, NFR-G6 */
+static int test_nfr_g6_vfs_boundary_and_control_char_fuzz(void) {
+    char vpath[FSP_PATH_MAX], disk[PATH_MAX];
+    int rc = 0;
+
+    /* 1. Đường dẫn ảo biên đúng 511B gồm các thành phần <= 100B (< NAME_MAX=255),
+     *    512B & 1024B bị từ chối 400 BAD_REQUEST */
+    char seg[101];
+    memset(seg, 'd', 100);
+    seg[100] = '\0';
+    char pdir[FSP_PATH_MAX] = "/home/an";
+    char ddirs[4][PATH_MAX];
+    int created_depth = 0;
+    char ddir[PATH_MAX] = "storage/server_root/home/an";
+    for (int depth = 0; depth < 4; ++depth) {
+        size_t pl = strlen(pdir), dl = strlen(ddir);
+        snprintf(pdir + pl, sizeof(pdir) - pl, "/%s", seg);
+        snprintf(ddir + dl, sizeof(ddir) - dl, "/%s", seg);
+        snprintf(ddirs[depth], sizeof(ddirs[depth]), "%s", ddir);
+        if (mkdir(ddir, 0755) != 0) {
+            fprintf(stderr, "[FAIL] create nested dir depth %d\n", depth);
+            rc = 1;
+            goto cleanup;
+        }
+        created_depth = depth + 1;
+    }
+    /* pdir = 8 + 4*101 = 412B -> thêm '/' + 98B leaf = đúng 511B */
+    char leaf98[99];
+    memset(leaf98, 'f', 98);
+    leaf98[98] = '\0';
+    char p511[FSP_PATH_MAX];
+    int n511 = snprintf(p511, sizeof(p511), "%s/%s", pdir, leaf98);
+    if (n511 != 511 || strlen(p511) != 511u ||
+        vfs_resolve("/", p511, false, vpath, sizeof(vpath), disk, sizeof(disk)) != FSP_STATUS_OK ||
+        strlen(vpath) != 511u || strcmp(vpath, p511) != 0) {
+        fprintf(stderr, "[FAIL] 511B multi-component virtual path resolution\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    char p512[513];
+    p512[0] = '/';
+    memset(p512 + 1, 'a', 511);
+    p512[512] = '\0';
+    if (vfs_resolve("/", p512, false, vpath, sizeof(vpath), disk, sizeof(disk)) !=
+        FSP_STATUS_BAD_REQUEST) {
+        fprintf(stderr, "[FAIL] 512B virtual path rejected with 400\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    char p1024[1025];
+    p1024[0] = '/';
+    memset(p1024 + 1, 'b', 1023);
+    p1024[1024] = '\0';
+    if (vfs_resolve("/", p1024, false, vpath, sizeof(vpath), disk, sizeof(disk)) !=
+        FSP_STATUS_BAD_REQUEST) {
+        fprintf(stderr, "[FAIL] 1024B virtual path rejected with 400\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* 2. Ký tự điều khiển (\t, \n, \r, \x01, \x7f) bị chặn ngay tại vfs_resolve() */
+    const char* bad_ctrl[] = {
+        "/home/an/bad\tname.txt", "/home/an/bad\nname.txt", "/home/an/bad\rname.txt",
+        "/home/an/bad\x01name",   "/home/an/bad\x7fname",
+    };
+    for (size_t i = 0; i < sizeof(bad_ctrl) / sizeof(bad_ctrl[0]); ++i) {
+        if (vfs_resolve("/", bad_ctrl[i], false, vpath, sizeof(vpath), disk, sizeof(disk)) !=
+            FSP_STATUS_BAD_REQUEST) {
+            fprintf(stderr, "[FAIL] vfs_resolve rejects control chars in input #%zu\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+    }
+    if (vfs_resolve("/home/an\tbad", "file.txt", false, vpath, sizeof(vpath), disk, sizeof(disk)) !=
+        FSP_STATUS_BAD_REQUEST) {
+        fprintf(stderr, "[FAIL] vfs_resolve rejects control chars in cwd\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    for (int d = created_depth - 1; d >= 0; --d) {
+        if (rmdir(ddirs[d]) != 0)
+            rc = 1;
+    }
+    return rc;
+}
+
 static int run_tests(void) {
     int fds_before = fsp_test_count_open_fds();
     int count = 0;
@@ -274,6 +364,7 @@ static int run_tests(void) {
     RUN_TEST(test_buffer_bounds, count);
     RUN_TEST(test_missing_root, count);
     RUN_TEST(test_prepare_home_creates_missing_storage, count);
+    RUN_TEST(test_nfr_g6_vfs_boundary_and_control_char_fuzz, count);
     CHECK_NO_FD_LEAK(fds_before);
     printf("VFS: %d test groups passed\n", count);
     return 0;

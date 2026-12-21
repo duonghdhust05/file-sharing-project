@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu .VFS & Transfer)`  
 > **Yêu cầu gốc:** `R2 .File Management Commands — similar to FTP LIST)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .FR-2.1, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-2.1, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `DIR_LIST` .`FSP_EV_DIR_LIST`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_resolve`, `vfs_list`), `fsp_perm.c` .`perm_can_access`), `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Hiển thị danh sách file và thư mục con trên server .ngăn Remote) kèm đầy đủ metadata về quyền kiểu Linux và mức chia sẻ để người dùng thao tác tương tự FileZilla.
@@ -34,7 +34,7 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `DIR_LIST` | Thư mục trên server | `User`, `Admin` | Vượt qua `can_access.user, path, FSP_ACCESS_READ)` | Cấm liệt kê ngoài `./storage/server_root`; từ chối `403` nếu không có quyền `READ` |
+| `DIR_LIST` | Thư mục trên server | `User` | Vượt qua `can_access.user, path, FSP_ACCESS_READ)` | Cấm liệt kê ngoài `./storage/server_root`; từ chối `403` nếu không có quyền `READ` |
 
 ---
 

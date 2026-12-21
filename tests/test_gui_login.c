@@ -484,6 +484,121 @@ static int test_i18n_dictionary_and_login_english(void) {
                                 "Tai khoan bi tam khoa do dang nhap sai qua 5 lan", err,
                                 sizeof(err), FSP_LANG_EN);
     CHECK(strstr(err, "locked") != NULL, "EN lockout error message");
+
+    /* Slice 1 (PA1): 409 on LOGIN must explain concurrent session cap (not file exists) */
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_CONFLICT, NULL, err, sizeof(err),
+                                FSP_LANG_EN);
+    CHECK(strstr(err, "409") != NULL && strstr(err, "session") != NULL &&
+              strstr(err, "directory") == NULL,
+          "EN login 409 explains concurrent session limit");
+    gui_login_format_error_lang(CMD_LOGIN, FSP_STATUS_CONFLICT, NULL, err, sizeof(err),
+                                FSP_LANG_VI);
+    CHECK(strstr(err, "409") != NULL && strstr(err, "phiên") != NULL &&
+              strstr(err, "thư mục") == NULL,
+          "VI login 409 explains concurrent session limit");
+
+    /* Verify FSP_ERR_CTX_TRANSFER and timeout error localization (EN & VI) */
+    fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_TRANSFER, FSP_STATUS_CONFLICT, NULL, err,
+                          sizeof(err));
+    CHECK(strstr(err, "409") != NULL && strstr(err, "tồn tại") != NULL, "VI transfer 409 message");
+    fsp_i18n_format_error(FSP_LANG_EN, FSP_ERR_CTX_TRANSFER, FSP_STATUS_PAYLOAD_TOO_LARGE, NULL,
+                          err, sizeof(err));
+    CHECK(strstr(err, "413") != NULL && strstr(err, "manifest") != NULL, "EN transfer 413 message");
+    fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_GENERAL, -1, "socket timed out", err,
+                          sizeof(err));
+    CHECK(strstr(err, "Hết thời gian chờ") != NULL, "VI timeout message");
+    return 0;
+}
+
+/* @covers: UC01, UC02, FR-1.1, NFR-E3b, NFR-F2 */
+static int test_password_128_boundary_and_i18n(void) {
+    uint16_t port = 0;
+    char err[GUI_MSG_MAX];
+    char pw128[129];
+    memset(pw128, 'p', 127);
+    pw128[127] = '9';
+    pw128[128] = '\0';
+
+    char pw129[130];
+    memset(pw129, 'p', 129);
+    pw129[129] = '\0';
+
+    /* Đúng 128 ký tự phải hợp lệ cho cả Register và Login (SRS FR-1.1: 6-128) */
+    CHECK(gui_login_validate_input_lang(GUI_AUTH_REGISTER, "127.0.0.1", "8088", "alice_128", pw128,
+                                        &port, err, sizeof(err), FSP_LANG_EN),
+          "register accepts 128-char password");
+    CHECK(gui_login_validate_input_lang(GUI_AUTH_LOGIN, "127.0.0.1", "8088", "alice_128", pw128,
+                                        &port, err, sizeof(err), FSP_LANG_EN),
+          "login accepts 128-char password");
+
+    gui_login_state_t st;
+    gui_login_state_init(&st);
+    CHECK(
+        gui_login_begin_request(&st, GUI_AUTH_REGISTER, "127.0.0.1", 8088, "alice_128", pw128, 42u),
+        "begin_request accepts 128-char password");
+    CHECK(strcmp(st.password, pw128) == 0, "state preserves all 128 password chars");
+
+    /* 129 ký tự bị từ chối ở cả validate và begin_request */
+    CHECK(!gui_login_validate_input_lang(GUI_AUTH_REGISTER, "127.0.0.1", "8088", "alice_128", pw129,
+                                         &port, err, sizeof(err), FSP_LANG_EN),
+          "register rejects 129-char password");
+    CHECK(strstr(err, "128") != NULL && strstr(err, "127") == NULL,
+          "EN validation message aligns with FR-1.1 6-128");
+    CHECK(!gui_login_validate_input_lang(GUI_AUTH_LOGIN, "127.0.0.1", "8088", "alice_128", pw129,
+                                         &port, err, sizeof(err), FSP_LANG_VI),
+          "login rejects 129-char password");
+
+    gui_login_state_init(&st);
+    CHECK(!gui_login_begin_request(&st, GUI_AUTH_LOGIN, "127.0.0.1", 8088, "alice_128", pw129, 43u),
+          "begin_request rejects 129-char password");
+
+    /* Chuỗi i18n EN & VI đồng bộ 6-128 */
+    CHECK(strstr(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_VAL_BAD_REG_PASS), "128") != NULL,
+          "VI validation dict mentions 128");
+    fsp_i18n_format_error(FSP_LANG_EN, FSP_ERR_CTX_REGISTER, 400, NULL, err, sizeof(err));
+    CHECK(strstr(err, "6-128") != NULL, "EN register 400 mentions 6-128");
+    fsp_i18n_format_error(FSP_LANG_VI, FSP_ERR_CTX_REGISTER, 400, NULL, err, sizeof(err));
+    CHECK(strstr(err, "6-128") != NULL, "VI register 400 mentions 6-128");
+    return 0;
+}
+
+/* @covers: UC01, UC02, NFR-E3 */
+static int test_m4_slice3_password_buffer_fully_zeroed(void) {
+    gui_login_state_t st;
+    gui_login_state_init(&st);
+
+    char pw128[129];
+    memset(pw128, 'Z', 128);
+    pw128[128] = '\0';
+
+    CHECK(gui_login_begin_request(&st, GUI_AUTH_LOGIN, "127.0.0.1", 8088, "alice", pw128, 70u),
+          "begin login with 128-char password");
+
+    client_net_event_t ev;
+    client_cmd_t next_cmd;
+    char msg[GUI_MSG_MAX];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_CONNECT;
+    ev.req_id = 70u;
+    ev.status = 0;
+    CHECK(gui_login_handle_event(&st, &ev, &next_cmd, msg, sizeof(msg)) ==
+              GUI_LOGIN_OUTCOME_SEND_AUTH,
+          "connect ok -> send auth");
+    gui_login_set_auth_req_id(&st, 71u);
+
+    /* Fail with 401 -> every byte of st.password must be zeroed */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LOGIN;
+    ev.req_id = 71u;
+    ev.status = FSP_STATUS_UNAUTHORIZED;
+    CHECK(gui_login_handle_event(&st, &ev, &next_cmd, msg, sizeof(msg)) == GUI_LOGIN_OUTCOME_ERROR,
+          "401 login -> ERROR");
+
+    for (size_t i = 0; i < sizeof(st.password); ++i) {
+        CHECK(st.password[i] == '\0', "every byte of login password buffer wiped to 0");
+    }
     return 0;
 }
 
@@ -496,6 +611,8 @@ int main(void) {
     RUN_TEST(test_login_state_machine_and_double_submit, passed);
     RUN_TEST(test_login_integration_with_server, passed);
     RUN_TEST(test_i18n_dictionary_and_login_english, passed);
+    RUN_TEST(test_password_128_boundary_and_i18n, passed);
+    RUN_TEST(test_m4_slice3_password_buffer_fully_zeroed, passed);
 
     printf("\n=== ALL %d GUI LOGIN TESTS PASSED ===\n", passed);
     return 0;

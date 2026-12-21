@@ -35,7 +35,7 @@ Verify `.scratch/` is listed in `.gitignore`, then write or update `.scratch/che
 - **Dead Ends / Rejected Approaches (DO NOT RETRY):**
   - <what was tried, why it failed, and constraint discovered>
 - **Next Atomic Tasks:**
-  1. <sharpest next step>
+  1. <sharpest next step — include any deferred `Đề xuất test bổ sung` edge cases from `tdd-refactor` reports for the next RED cycle>
 ```
 
 ## 3. Output Factual Daily Report

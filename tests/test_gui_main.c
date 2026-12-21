@@ -428,6 +428,16 @@ static int test_i18n_english_errors_log_and_queue(void) {
               strstr(msg, "Permission denied") == NULL,
           "VI 403 error has zero English mixing");
 
+    /* Slice M4-2 (RT-M4-05b): FSP_ERR_CTX_PERM 413 must explain 32-user ACL cap in EN & VI */
+    gui_main_format_error_lang(CMD_PERM_GRANT, FSP_STATUS_PAYLOAD_TOO_LARGE,
+                               "Share list full (max 32)", msg, sizeof(msg), FSP_LANG_EN);
+    CHECK(strstr(msg, "413") != NULL && strstr(msg, "32") != NULL,
+          "EN 413 perm error explains 32-user share limit");
+    gui_main_format_error_lang(CMD_PERM_GRANT, FSP_STATUS_PAYLOAD_TOO_LARGE,
+                               "Share list full (max 32)", msg, sizeof(msg), FSP_LANG_VI);
+    CHECK(strstr(msg, "413") != NULL && strstr(msg, "32") != NULL && strstr(msg, "chia sẻ") != NULL,
+          "VI 413 perm error explains 32-user share limit");
+
     client_net_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.ev_type = CLIENT_EV_RESULT;
@@ -458,6 +468,288 @@ static int test_i18n_english_errors_log_and_queue(void) {
     return 0;
 }
 
+/* @covers: UC02, UC03, NFR-D4, NFR-F1, NFR-F2, NFR-F4 */
+static int test_nfr_d4_conn_state_events_and_i18n(void) {
+    /* Kiem tra toan ven tu dien EN/VI cho moi khoa i18n */
+    for (size_t i = 0; i < fsp_i18n_count(); ++i) {
+        const char *en = fsp_i18n_tr(FSP_LANG_EN, (fsp_msg_id_t)i);
+        const char *vi = fsp_i18n_tr(FSP_LANG_VI, (fsp_msg_id_t)i);
+        CHECK(en != NULL && en[0] != '\0', "moi khoa i18n EN phai co gia tri");
+        CHECK(vi != NULL && vi[0] != '\0', "moi khoa i18n VI phai co gia tri");
+    }
+
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+    CHECK(gui_main_begin_nav(&st, CMD_LIST, 55), "lock nav_busy");
+    CHECK(gui_main_begin_op(&st, 66), "lock op_busy");
+
+    client_net_event_t ev;
+    char msg[256];
+    char log_line[512];
+
+    /* 1. CLIENT_CONN_RECONNECTING khong duoc mo khoa nav_busy/op_busy */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_RECONNECTING;
+    ev.retry_attempt = 2u;
+    ev.retry_max = 4u;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_RECONNECTING,
+          "RECONNECTING outcome");
+    CHECK(st.nav_busy && st.op_busy, "RECONNECTING khong pha vo nav_busy/op_busy");
+    CHECK(strstr(msg, "2/4") != NULL && strstr(msg, "127.0.0.1:8089") != NULL &&
+              strstr(msg, "Reconnecting") != NULL,
+          "EN reconnecting banner");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_RECONNECTING,
+          "VI RECONNECTING outcome");
+    CHECK(strstr(msg, "2/4") != NULL && strstr(msg, "127.0.0.1:8089") != NULL &&
+              strstr(msg, "kết nối lại") != NULL,
+          "VI reconnecting banner");
+
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "RECONNECT") != NULL && strstr(log_line, "127.0.0.1:8089") != NULL,
+          "RECONNECTING log line");
+
+    /* 2. CLIENT_CONN_RECONNECTED cap nhat remote_cwd & format log EN/VI */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_RECONNECTED;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/docs");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_RECONNECTED,
+          "RECONNECTED outcome");
+    CHECK(strcmp(st.remote_cwd, "/home/an/docs") == 0, "RECONNECTED cap nhat remote_cwd");
+    CHECK(st.nav_busy && st.op_busy, "RECONNECTED khong mo khoa nham busy");
+
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "127.0.0.1:8089") != NULL && strstr(log_line, "/home/an/docs") != NULL,
+          "EN RECONNECTED log line");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_VI);
+    CHECK(strstr(log_line, "127.0.0.1:8089") != NULL && strstr(log_line, "/home/an/docs") != NULL &&
+              strstr(log_line, "kết nối lại") != NULL,
+          "VI RECONNECTED log line");
+
+    /* 3. CLIENT_CONN_AUTH_FAILED giai phong busy va bao loi 401 ro nghia */
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_AUTH_FAILED;
+    snprintf(ev.endpoint_host, sizeof(ev.endpoint_host), "127.0.0.1");
+    ev.endpoint_port = 8089u;
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "AUTH_FAILED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(!st.nav_busy && !st.op_busy, "AUTH_FAILED giai phong busy");
+    CHECK(strstr(msg, "401") != NULL, "EN AUTH_FAILED co ma 401");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "VI AUTH_FAILED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(strstr(msg, "401") != NULL && strstr(msg, "Xác thực") != NULL, "VI AUTH_FAILED sach VI");
+
+    /* 4. CLIENT_CONN_DISCONNECTED giai phong busy va bao mat ket noi */
+    CHECK(gui_main_begin_nav(&st, CMD_CD, 77), "re-lock nav_busy");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_CONN_STATE;
+    ev.conn_state = CLIENT_CONN_DISCONNECTED;
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_EN) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "DISCONNECTED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(!st.nav_busy && !st.op_busy, "DISCONNECTED giai phong busy");
+    CHECK(strstr(msg, "Connection lost") != NULL, "EN DISCONNECTED message");
+
+    CHECK(gui_main_handle_event_lang(&st, &ev, msg, sizeof(msg), FSP_LANG_VI) ==
+              GUI_MAIN_EV_CONN_LOST,
+          "VI DISCONNECTED -> GUI_MAIN_EV_CONN_LOST");
+    CHECK(strstr(msg, "Mất kết nối") != NULL, "VI DISCONNECTED message");
+
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Slice M4-3 (RT-M4-06c, RT-M4-05a): Reset pending reqs on logout & local dir i18n
+ * @covers: UC03, NFR-F2, NFR-F3
+ * ------------------------------------------------------------------------- */
+static int test_m4_slice3_reset_pending_blocks_stale_responses(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp/local", "/home/an");
+
+    /* NULL safety */
+    gui_main_state_reset_pending(NULL);
+
+    CHECK(gui_main_begin_nav(&st, CMD_LIST, 41), "lock nav_busy with LIST req 41");
+    CHECK(gui_main_begin_op(&st, 42), "lock op_busy with UPLOAD req 42");
+
+    /* Simulate logout / session expired clearing in-flight req_ids */
+    gui_main_state_reset_pending(&st);
+    CHECK(!st.nav_busy && !st.op_busy, "reset_pending clears nav_busy and op_busy");
+    CHECK(st.list_req_id == 0 && st.cd_req_id == 0 && st.op_req_id == 0,
+          "reset_pending zeroes all pending req_ids");
+    CHECK(strcmp(st.local_cwd, "/tmp/local") == 0 && strcmp(st.remote_cwd, "/home/an") == 0,
+          "reset_pending preserves local_cwd and remote_cwd");
+
+    /* Late responses from pre-logout commands must be ignored (GUI_MAIN_EV_NONE) */
+    client_net_event_t ev;
+    char err[256];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_LIST;
+    ev.req_id = 41;
+    ev.status = FSP_STATUS_INTERNAL_SERVER_ERROR;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) == GUI_MAIN_EV_NONE,
+          "late pre-logout LIST error ignored");
+
+    ev.cmd_type = CMD_UPLOAD;
+    ev.req_id = 42;
+    ev.status = FSP_STATUS_FORBIDDEN;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) == GUI_MAIN_EV_NONE,
+          "late pre-logout UPLOAD error ignored");
+
+    /* Verify local-dir error i18n keys exist cleanly in EN & VI (RT-M4-05a) */
+    const char *en_title = fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE);
+    const char *en_body = fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_DLG_LOCAL_DIR_ERR);
+    const char *vi_title = fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_DLG_LOCAL_DIR_ERR_TITLE);
+    CHECK(strstr(en_title, "Lỗi") == NULL && strstr(en_body, "Thư mục") == NULL,
+          "EN local dir error keys contain zero Vietnamese");
+    CHECK(strstr(vi_title, "cục bộ") != NULL, "VI local dir error title populated");
+
+    return 0;
+}
+
+/* @covers: UC02, UC04, FR-6.7, NFR-F2 */
+static int test_gui_main_workspace_shortcuts(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+    CHECK(strcmp(st.remote_home, "/home/an") == 0, "default remote_home mirrors initial cwd");
+    CHECK(!gui_main_has_group_workspace(&st), "solo user has no group workspace initially");
+
+    gui_main_state_set_workspaces(&st, "/home/an", "/groups/group_2");
+    CHECK(gui_main_has_group_workspace(&st), "group workspace detected when non-empty");
+    CHECK(strcmp(st.remote_group, "/groups/group_2") == 0, "group workspace path stored");
+
+    gui_main_state_set_workspaces(&st, "/home/an", "");
+    CHECK(!gui_main_has_group_workspace(&st), "empty group clears group workspace");
+
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_HOME), "Home") == 0, "EN Home label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_GROUP), "Group") == 0, "EN Group label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_HOME), "Cá nhân") == 0, "VI Home label");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_GROUP), "Nhóm") == 0, "VI Group label");
+    return 0;
+}
+
+/* @covers: UC09, NFR-F2, NFR-F4 */
+static int test_gui_main_copy_and_move_events(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+
+    client_net_event_t ev;
+    char err[256];
+    char log_line[256];
+
+    CHECK(gui_main_begin_op(&st, 81), "begin COPY op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_COPY;
+    ev.req_id = 81;
+    ev.status = FSP_STATUS_CREATED;
+    ev.skipped = 2;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) ==
+              GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+          "CMD_COPY 201 triggers remote refresh");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "COPY") != NULL && strstr(log_line, "skipped 2") != NULL,
+          "EN COPY log includes skipped count");
+
+    CHECK(gui_main_begin_op(&st, 82), "begin MOVE op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_MOVE;
+    ev.req_id = 82;
+    ev.status = FSP_STATUS_OK;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_VI) ==
+              GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+          "CMD_MOVE 200 triggers remote refresh");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_VI);
+    CHECK(strstr(log_line, "MOVE") != NULL && strstr(log_line, "200 OK") != NULL,
+          "VI MOVE log includes MOVE 200 OK");
+
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_COPY), "Copy") == 0, "EN Copy button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_MOVE), "Move") == 0, "EN Move button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_COPY), "Sao chép") == 0, "VI Copy button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_MOVE), "Di chuyển") == 0, "VI Move button");
+    return 0;
+}
+
+/* @covers: UC09, NFR-F2, NFR-F4 */
+static int test_gui_picker_validation_and_conflict_i18n(void) {
+    CHECK(gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs"), "exact match");
+    CHECK(gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs/sub/a"),
+          "descendant match");
+    CHECK(!gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs2"),
+          "sibling prefix must NOT match");
+    CHECK(gui_path_is_same_or_descendant("/", "/home/an"), "root is ancestor of all");
+
+    char full[GUI_PATH_MAX];
+    bool same = false;
+
+    /* Valid move to another folder */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an/archive", "a.txt", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_OK &&
+              strcmp(full, "/home/an/archive/a.txt") == 0 && !same,
+          "valid move to archive");
+
+    /* Move to same location rejected */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "a.txt", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SAME_LOCATION &&
+              same,
+          "move to exact same location rejected");
+
+    /* Copy to same location allowed with same_path=true (so UI disables Overwrite -> Keep Both) */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "a.txt", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_OK &&
+              same && strcmp(full, "/home/an/a.txt") == 0,
+          "copy to same location allowed with same_path=true");
+
+    /* Directory into its own subtree rejected for both move & copy */
+    CHECK(gui_picker_validate_dest("/home/an/docs", true, "/home/an/docs/sub", "docs", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SELF_SUBTREE,
+          "move dir into own subtree rejected");
+    CHECK(gui_picker_validate_dest("/home/an/docs", true, "/home/an/docs", "subcopy", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SELF_SUBTREE,
+          "copy dir into itself rejected");
+
+    /* Invalid names rejected */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "bad/name", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          "slash in name rejected");
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "..", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          "dotdot name rejected");
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "tmp.part", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          ".part name rejected");
+
+    /* Resolved path displayed in COPY/MOVE log lines */
+    client_net_event_t ev;
+    char log_line[512];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_COPY;
+    ev.status = FSP_STATUS_CREATED;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/a (1).txt");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "/home/an/a (1).txt") != NULL, "COPY log includes resolved dest path");
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -470,6 +762,11 @@ int main(void) {
     RUN_TEST(test_perm_dialog_bit_mapping_and_level, passed);
     RUN_TEST(test_search_input_normalization, passed);
     RUN_TEST(test_i18n_english_errors_log_and_queue, passed);
+    RUN_TEST(test_nfr_d4_conn_state_events_and_i18n, passed);
+    RUN_TEST(test_m4_slice3_reset_pending_blocks_stale_responses, passed);
+    RUN_TEST(test_gui_main_workspace_shortcuts, passed);
+    RUN_TEST(test_gui_main_copy_and_move_events, passed);
+    RUN_TEST(test_gui_picker_validation_and_conflict_i18n, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

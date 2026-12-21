@@ -3,6 +3,7 @@
  * client là socket TCP thật. Bao gồm Probe 1 qua mạng thật và NFR-3 (>= 5 client đồng thời).
  */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -61,6 +63,25 @@ static int h_chunk(client_ctx_t *ctx, const fsp_frame_t *req) {
     return fsp_send_response(ctx->fd, req->event, FSP_STATUS_OK, fields, NULL);
 }
 
+/* FLOOD: liên tục gửi frame 64 KB về phía client chậm đọc để kiểm thử SO_SNDTIMEO */
+static int h_flood(client_ctx_t *ctx, const fsp_frame_t *req) {
+    (void)req;
+    uint8_t *block = (uint8_t *)malloc(FSP_DEFAULT_CHUNK_SIZE);
+    if (!block)
+        return -1;
+    memset(block, 'F', FSP_DEFAULT_CHUNK_SIZE);
+    int rc = 0;
+    for (int i = 0; i < 512; ++i) {
+        if (fsp_send_frame(ctx->fd, FSP_MSG_EVENT_RESP, "FLOOD", block, FSP_DEFAULT_CHUNK_SIZE) !=
+            0) {
+            rc = -1;
+            break;
+        }
+    }
+    free(block);
+    return rc;
+}
+
 static void on_disconnect(client_ctx_t *ctx) {
     (void)ctx;
     atomic_fetch_add(&g_cleanups, 1);
@@ -82,7 +103,8 @@ static void *run_server(void *arg) {
 static int start_server(running_server_t *rs, int with_chunk_handler) {
     dispatcher_reset();
     if (dispatcher_register("ECHO", h_echo) != 0 || dispatcher_register("WHOAMI", h_whoami) != 0 ||
-        dispatcher_register("BYE", h_bye) != 0 || dispatcher_register_cleanup(on_disconnect) != 0)
+        dispatcher_register("BYE", h_bye) != 0 || dispatcher_register("FLOOD", h_flood) != 0 ||
+        dispatcher_register_cleanup(on_disconnect) != 0)
         return -1;
     if (with_chunk_handler && dispatcher_register_chunk(h_chunk) != 0)
         return -1;
@@ -447,10 +469,233 @@ static int test_idle_recv_timeout(void) {
     return 0;
 }
 
+static int wait_until_active(fsp_server_t *server, int expected, int timeout_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += 5) {
+        if (fsp_server_active_clients(server) == expected)
+            return 1;
+        sleep_ms(5);
+    }
+    return fsp_server_active_clients(server) == expected;
+}
+
+/* @covers: NFR-C1, NFR-C2d, NFR-D1 */
+static int test_max_clients_cap(void) {
+    int fds_before = fsp_test_count_open_fds();
+    running_server_t rs;
+    CHECK(start_server(&rs, 0) == 0, "start server for max_clients test");
+    fsp_server_set_max_clients(rs.server, 3);
+
+    int fds[3] = {-1, -1, -1};
+    int extra = -1, repl = -1;
+    int rc = 0;
+
+    for (int i = 0; i < 3; ++i) {
+        fds[i] = connect_to(&rs);
+        if (fds[i] < 0 || echo_roundtrip(fds[i], "slot") != 0) {
+            fprintf(stderr, "[FAIL] initial client %d connect/echo\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+    }
+    if (fsp_server_active_clients(rs.server) != 3) {
+        fprintf(stderr, "[FAIL] active clients expected 3\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Kết nối thứ 4 vượt ngưỡng -> server đóng ngay fail-closed, không tăng active/accepted */
+    extra = connect_to(&rs);
+    if (extra < 0 || !peer_closed(extra, 1500)) {
+        fprintf(stderr, "[FAIL] 4th client exceeding max_clients=3 must be closed immediately\n");
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_close(extra);
+    extra = -1;
+
+    if (fsp_server_active_clients(rs.server) != 3 || fsp_server_total_accepted(rs.server) != 3u) {
+        fprintf(stderr, "[FAIL] active/accepted must stay capped at 3\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (echo_roundtrip(fds[0], "existing client healthy") != 0) {
+        fprintf(stderr, "[FAIL] existing client must remain unaffected\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Đóng 1 client -> nhả slot -> kết nối mới được phục vụ bình thường */
+    fsp_close(fds[2]);
+    fds[2] = -1;
+    if (!wait_until_active(rs.server, 2, 1500)) {
+        fprintf(stderr, "[FAIL] active clients dropped to 2 after disconnect\n");
+        rc = 1;
+        goto cleanup;
+    }
+    repl = connect_to(&rs);
+    if (repl < 0 || echo_roundtrip(repl, "slot reclaimed") != 0) {
+        fprintf(stderr, "[FAIL] replacement client accepted once slot freed\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    for (int i = 0; i < 3; ++i)
+        fsp_close(fds[i]);
+    fsp_close(extra);
+    fsp_close(repl);
+    stop_server(&rs);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
+/* @covers: UC03, NFR-D3b, NFR-D1 */
+static int test_send_timeout_closes_slow_reader(void) {
+    int fds_before = fsp_test_count_open_fds();
+    running_server_t rs;
+    CHECK(start_server(&rs, 0) == 0, "start server for send timeout test");
+    fsp_server_set_recv_timeout_ms(rs.server, 5000);
+    fsp_server_set_send_timeout_ms(rs.server, 150);
+
+    int fd = connect_to(&rs);
+    int rc = 0;
+    if (fd < 0) {
+        rc = 1;
+        goto cleanup;
+    }
+    int small_rcv = 4096;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
+
+    /* Gửi yêu cầu FLOOD rồi KHÔNG đọc -> bộ đệm TCP đầy -> server phải ngắt theo SO_SNDTIMEO */
+    if (fsp_send_frame(fd, FSP_MSG_EVENT_REQ, "FLOOD", "{}", 2) != 0) {
+        fprintf(stderr, "[FAIL] send FLOOD request\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (!wait_until_cleanups(1, 2000)) {
+        fprintf(stderr, "[FAIL] slow reader was not closed by SO_SNDTIMEO within 2s\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (!wait_until_active(rs.server, 0, 1000)) {
+        fprintf(stderr, "[FAIL] active client thread did not exit after SO_SNDTIMEO\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    /* Đóng fd client trước stop_server để không treo nếu RED chưa đặt SO_SNDTIMEO */
+    fsp_close(fd);
+    stop_server(&rs);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
+/* Chống Active-Active split-brain trên cùng storage/ bằng khóa POSIX fcntl (Slice 4)
+ * @covers: NFR-A5, NFR-C2, NFR-D2 */
+static int test_storage_lock_prevents_split_brain(void) {
+    int fds_before = fsp_test_count_open_fds();
+    int rc = 0;
+    int lock_fd = -1;
+    char tmp_dir[] = "/tmp/fsp_s4_lock_XXXXXX";
+    char lock_path[256] = {0};
+
+    if (fsp_server_acquire_storage_lock(NULL) != -1 || fsp_server_acquire_storage_lock("") != -1) {
+        fprintf(stderr, "[FAIL] invalid lock_path must fail closed\n");
+        return 1;
+    }
+    fsp_server_release_storage_lock(-1);
+
+    if (mkdtemp(tmp_dir) == NULL) {
+        fprintf(stderr, "[FAIL] mkdtemp failed\n");
+        return 1;
+    }
+    snprintf(lock_path, sizeof(lock_path), "%s/.fsp_server.lock", tmp_dir);
+
+    /* Tiến trình 1 giữ khóa thành công */
+    lock_fd = fsp_server_acquire_storage_lock(lock_path);
+    if (lock_fd < 0) {
+        fprintf(stderr, "[FAIL] primary process failed to acquire storage lock (errno=%d)\n",
+                errno);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tiến trình 2 (fork) cố giành cùng khóa -> PHẢI bị chặn với EACCES/EAGAIN */
+    pid_t p1 = fork();
+    if (p1 < 0) {
+        fprintf(stderr, "[FAIL] fork child 1 failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (p1 == 0) {
+        int cfd = fsp_server_acquire_storage_lock(lock_path);
+        if (cfd >= 0) {
+            fsp_server_release_storage_lock(cfd);
+            _exit(2);
+        }
+        int err = errno;
+        _exit((err == EACCES || err == EAGAIN) ? 0 : 3);
+    }
+    int wstatus = 0;
+    if (waitpid(p1, &wstatus, 0) < 0 || !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "[FAIL] second server process was not blocked by storage lock (exit=%d)\n",
+                WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Tiến trình 1 nhả khóa -> tiến trình con Cold-Standby lấy khóa thành công rồi thoát đột ngột
+     */
+    fsp_server_release_storage_lock(lock_fd);
+    lock_fd = -1;
+
+    pid_t p2 = fork();
+    if (p2 < 0) {
+        fprintf(stderr, "[FAIL] fork child 2 failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (p2 == 0) {
+        int cfd = fsp_server_acquire_storage_lock(lock_path);
+        if (cfd < 0)
+            _exit(4);
+        /* Không gọi release: kiểm chứng OS tự thu hồi khóa khi tiến trình kết thúc/crash */
+        _exit(0);
+    }
+    wstatus = 0;
+    if (waitpid(p2, &wstatus, 0) < 0 || !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "[FAIL] standby process could not acquire released lock (exit=%d)\n",
+                WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Sau khi con thoát mà không nhả thủ công, tiến trình mới phải lấy lại khóa ngay */
+    lock_fd = fsp_server_acquire_storage_lock(lock_path);
+    if (lock_fd < 0) {
+        fprintf(stderr, "[FAIL] lock not auto-released by OS on process exit\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    fsp_server_release_storage_lock(lock_fd);
+    if (lock_path[0])
+        unlink(lock_path);
+    rmdir(tmp_dir);
+    if (rc == 0)
+        CHECK_NO_FD_LEAK(fds_before);
+    return rc;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
     printf("=== M1 NETWORK CORE INTEGRATION TESTS (C11, real TCP) ===\n");
+    RUN_TEST(test_storage_lock_prevents_split_brain, passed);
     RUN_TEST(test_request_response_and_unknown_event, passed);
     RUN_TEST(test_ping_pong, passed);
     RUN_TEST(test_sticky_500_frames_over_tcp, passed);
@@ -460,6 +705,8 @@ int main(void) {
     RUN_TEST(test_handler_can_close_and_type_routing, passed);
     RUN_TEST(test_shutdown_with_idle_clients, passed);
     RUN_TEST(test_idle_recv_timeout, passed);
+    RUN_TEST(test_max_clients_cap, passed);
+    RUN_TEST(test_send_timeout_closes_slow_reader, passed);
     printf("ALL NETWORK CORE TESTS PASSED (%d/%d)\n", passed, passed);
     dispatcher_reset();
     return 0;

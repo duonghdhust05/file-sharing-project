@@ -15,10 +15,11 @@ Use manual `/compact` at clean phase boundaries so plans, protocol invariants, a
 
 | Phase Transition | Run `/compact`? | What to Preserve |
 | :--- | :---: | :--- |
-| After `plan-drift` reconnaissance -> before coding | **Yes** | Approved Micro-Plan, impacted files, `@covers` targets, Call-Graph callers |
-| After Gate 1 RED (`adversarial-tdd`) -> before implementing | **Optional** | Failing test names, expected status codes, `FSPProtocol.h` constraints |
+| After `plan-drift` (Contract & Slices approved) -> before RED | **Yes** | Locked Contract/Invariants, vertical slice list, `@covers` targets, Call-Graph callers |
+| After Phase 1 RED (`adversarial-tdd`) -> before Minimum GREEN | **Optional** | Slice RED test names, edge cases added, expected status codes, `FSPProtocol.h` constraints |
+| After Phase 2 Minimum GREEN -> before `tdd-refactor` | **Recommended** | Baseline GREEN pass count, locked Contract/Schema, fresh Reviewer & Architect mindset |
 | Mid-debugging an ASan/TSan or socket bug | **No** | Keep active stack traces, error logs, and hypotheses until fixed |
-| After `preflight-audit` passes -> before starting next UC/module | **Yes** | Run `session-checkout` first if wrapping up, then `/compact` for a clean slate |
+| After `tdd-refactor` + `preflight-audit` -> before next slice/UC | **Yes** | Deferred `Đề xuất test bổ sung` from Refactor Report (save via `session-checkout` first if wrapping up) |
 | Switching between unrelated modules (e.g., M2 auth -> M3 VFS) | **Yes** | Clear previous module's file reads to free context |
 
 ## Good Practice

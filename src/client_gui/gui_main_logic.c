@@ -38,6 +38,34 @@ void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char
              (local_cwd && local_cwd[0] != '\0') ? local_cwd : "/");
     snprintf(st->remote_cwd, sizeof(st->remote_cwd), "%s",
              (remote_cwd && remote_cwd[0] != '\0') ? remote_cwd : "/");
+    snprintf(st->remote_home, sizeof(st->remote_home), "%s", st->remote_cwd);
+    st->remote_group[0] = '\0';
+}
+
+void gui_main_state_set_workspaces(gui_main_state_t *st, const char *home_dir,
+                                   const char *group_dir) {
+    if (!st)
+        return;
+    if (home_dir && home_dir[0] != '\0')
+        snprintf(st->remote_home, sizeof(st->remote_home), "%s", home_dir);
+    if (group_dir && group_dir[0] != '\0')
+        snprintf(st->remote_group, sizeof(st->remote_group), "%s", group_dir);
+    else
+        st->remote_group[0] = '\0';
+}
+
+bool gui_main_has_group_workspace(const gui_main_state_t *st) {
+    return st != NULL && st->remote_group[0] != '\0';
+}
+
+void gui_main_state_reset_pending(gui_main_state_t *st) {
+    if (!st)
+        return;
+    st->nav_busy = false;
+    st->op_busy = false;
+    st->list_req_id = 0;
+    st->cd_req_id = 0;
+    st->op_req_id = 0;
 }
 
 bool gui_main_begin_nav(gui_main_state_t *st, client_cmd_type_t cmd_type, uint64_t req_id) {
@@ -68,7 +96,50 @@ gui_main_outcome_t gui_main_handle_event_lang(gui_main_state_t *st, const client
                                               char *out_err, size_t out_err_size, fsp_lang_t lang) {
     if (out_err && out_err_size > 0)
         out_err[0] = '\0';
-    if (!st || !ev || ev->ev_type != CLIENT_EV_RESULT)
+    if (!st || !ev)
+        return GUI_MAIN_EV_NONE;
+
+    if (ev->ev_type == CLIENT_EV_CONN_STATE) {
+        switch (ev->conn_state) {
+            case CLIENT_CONN_RECONNECTING:
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size,
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTING_HEADER_FMT),
+                             ev->retry_attempt, ev->retry_max,
+                             ev->endpoint_host[0] ? ev->endpoint_host : "?",
+                             (unsigned)ev->endpoint_port);
+                }
+                return GUI_MAIN_EV_RECONNECTING;
+
+            case CLIENT_CONN_RECONNECTED:
+                if (ev->path[0] != '\0') {
+                    snprintf(st->remote_cwd, sizeof(st->remote_cwd), "%s", ev->path);
+                }
+                return GUI_MAIN_EV_RECONNECTED;
+
+            case CLIENT_CONN_AUTH_FAILED:
+                gui_main_state_reset_pending(st);
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size, "%s",
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_AUTH_FAILED_ERR));
+                }
+                return GUI_MAIN_EV_CONN_LOST;
+
+            case CLIENT_CONN_DISCONNECTED:
+                gui_main_state_reset_pending(st);
+                if (out_err && out_err_size > 0) {
+                    snprintf(out_err, out_err_size, "%s",
+                             fsp_i18n_tr(lang, FSP_MSG_CONN_DISCONNECTED_ERR));
+                }
+                return GUI_MAIN_EV_CONN_LOST;
+
+            case CLIENT_CONN_NONE:
+            default:
+                return GUI_MAIN_EV_NONE;
+        }
+    }
+
+    if (ev->ev_type != CLIENT_EV_RESULT)
         return GUI_MAIN_EV_NONE;
 
     bool matched_list = (st->list_req_id != 0 && ev->req_id == st->list_req_id);
@@ -251,6 +322,66 @@ void gui_path_basename(const char *path, char *out, size_t out_size) {
     snprintf(out, out_size, "%s", slash ? (slash + 1) : tmp);
 }
 
+static void trim_trailing_slashes(const char *in, char *out, size_t out_size) {
+    snprintf(out, out_size, "%s", (in && in[0]) ? in : "/");
+    size_t len = strlen(out);
+    while (len > 1 && out[len - 1] == '/') {
+        out[--len] = '\0';
+    }
+}
+
+bool gui_path_is_same_or_descendant(const char *parent, const char *candidate) {
+    if (!parent || !candidate || parent[0] == '\0' || candidate[0] == '\0')
+        return false;
+    char p[GUI_PATH_MAX], c[GUI_PATH_MAX];
+    trim_trailing_slashes(parent, p, sizeof(p));
+    trim_trailing_slashes(candidate, c, sizeof(c));
+    if (strcmp(p, "/") == 0)
+        return c[0] == '/';
+    size_t plen = strlen(p);
+    return strncmp(c, p, plen) == 0 && (c[plen] == '\0' || c[plen] == '/');
+}
+
+gui_picker_check_t gui_picker_validate_dest(const char *src_path, bool src_is_dir,
+                                            const char *dest_dir, const char *dest_name,
+                                            bool is_move, char *out_full_dest, size_t out_size,
+                                            bool *out_same_path) {
+    if (out_full_dest && out_size > 0)
+        out_full_dest[0] = '\0';
+    if (out_same_path)
+        *out_same_path = false;
+    if (!src_path || !dest_dir || !dest_name || dest_name[0] == '\0')
+        return GUI_PICKER_ERR_INVALID_NAME;
+
+    size_t nlen = strlen(dest_name);
+    if (strcmp(dest_name, ".") == 0 || strcmp(dest_name, "..") == 0 ||
+        strchr(dest_name, '/') != NULL || strchr(dest_name, '\\') != NULL) {
+        return GUI_PICKER_ERR_INVALID_NAME;
+    }
+    if (nlen >= 5 && strcmp(dest_name + nlen - 5, ".part") == 0) {
+        return GUI_PICKER_ERR_INVALID_NAME;
+    }
+
+    char clean_src[GUI_PATH_MAX], clean_dir[GUI_PATH_MAX], joined[GUI_PATH_MAX * 2];
+    trim_trailing_slashes(src_path, clean_src, sizeof(clean_src));
+    trim_trailing_slashes(dest_dir, clean_dir, sizeof(clean_dir));
+    gui_path_join(clean_dir, dest_name, joined, sizeof(joined));
+    if (strlen(joined) >= GUI_PATH_MAX)
+        return GUI_PICKER_ERR_INVALID_NAME;
+    if (out_full_dest && out_size > 0)
+        snprintf(out_full_dest, out_size, "%s", joined);
+
+    bool same = (strcmp(clean_src, joined) == 0);
+    if (out_same_path)
+        *out_same_path = same;
+
+    if (src_is_dir && !same && gui_path_is_same_or_descendant(clean_src, joined))
+        return GUI_PICKER_ERR_SELF_SUBTREE;
+    if (is_move && same)
+        return GUI_PICKER_ERR_SAME_LOCATION;
+    return GUI_PICKER_OK;
+}
+
 void gui_format_size(bool is_dir, uint64_t size, char *out, size_t out_size) {
     if (!out || out_size == 0)
         return;
@@ -331,6 +462,10 @@ static const char *cmd_label(client_cmd_type_t t) {
             return "DELETE";
         case CMD_RENAME:
             return "RENAME";
+        case CMD_COPY:
+            return "COPY";
+        case CMD_MOVE:
+            return "MOVE";
         case CMD_UPLOAD:
             return "UPLOAD";
         case CMD_DOWNLOAD:
@@ -365,6 +500,32 @@ void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t ou
         return;
     }
 
+    if (ev->ev_type == CLIENT_EV_CONN_STATE) {
+        const char *host = ev->endpoint_host[0] ? ev->endpoint_host : "?";
+        switch (ev->conn_state) {
+            case CLIENT_CONN_RECONNECTING:
+                snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTING_LOG_FMT),
+                         ev->retry_attempt, ev->retry_max, host, (unsigned)ev->endpoint_port);
+                return;
+            case CLIENT_CONN_RECONNECTED:
+                snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_CONN_RECONNECTED_LOG_FMT), host,
+                         (unsigned)ev->endpoint_port, ev->path[0] ? ev->path : "/");
+                return;
+            case CLIENT_CONN_AUTH_FAILED:
+                snprintf(out, out_size, "> RECONNECT ... %s",
+                         fsp_i18n_tr(lang, FSP_MSG_CONN_AUTH_FAILED_ERR));
+                return;
+            case CLIENT_CONN_DISCONNECTED:
+                snprintf(out, out_size, "> RECONNECT ... %s",
+                         fsp_i18n_tr(lang, FSP_MSG_CONN_DISCONNECTED_ERR));
+                return;
+            case CLIENT_CONN_NONE:
+            default:
+                out[0] = '\0';
+                return;
+        }
+    }
+
     const char *label = cmd_label(ev->cmd_type);
     bool ok = (ev->status == (int)FSP_STATUS_OK || ev->status == (int)FSP_STATUS_CREATED ||
                ev->status == 0);
@@ -375,9 +536,14 @@ void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t ou
         } else if (ev->cmd_type == CMD_SEARCH) {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_SEARCH_OK_FMT), label, ev->status,
                      ev->search_count);
-        } else if (ev->cmd_type == CMD_DOWNLOAD_DIR && ev->skipped > 0) {
+        } else if ((ev->cmd_type == CMD_DOWNLOAD_DIR || ev->cmd_type == CMD_COPY) &&
+                   ev->skipped > 0) {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_DL_DIR_SKIP_FMT), label,
                      ev->status, ev->skipped);
+        } else if ((ev->cmd_type == CMD_COPY || ev->cmd_type == CMD_MOVE) && ev->path[0] != '\0') {
+            char tagged[GUI_PATH_MAX + 16];
+            snprintf(tagged, sizeof(tagged), "%s %s", label, ev->path);
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_OK_FMT), tagged, ev->status);
         } else {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_OK_FMT), label, ev->status);
         }

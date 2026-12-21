@@ -61,6 +61,8 @@ typedef struct {
     uint64_t op_req_id;
     char local_cwd[GUI_PATH_MAX];
     char remote_cwd[GUI_PATH_MAX];
+    char remote_home[GUI_PATH_MAX];
+    char remote_group[GUI_PATH_MAX];
 } gui_main_state_t;
 
 typedef enum {
@@ -70,11 +72,27 @@ typedef enum {
     GUI_MAIN_EV_REMOTE_CD_OK,
     GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
     GUI_MAIN_EV_OP_OK_REFRESH_LOCAL,
-    GUI_MAIN_EV_ERROR
+    GUI_MAIN_EV_ERROR,
+    GUI_MAIN_EV_RECONNECTING,
+    GUI_MAIN_EV_RECONNECTED,
+    GUI_MAIN_EV_CONN_LOST
 } gui_main_outcome_t;
 
 /** Khởi tạo trạng thái màn hình chính (không bận, local_cwd & remote_cwd hợp lệ). */
 void gui_main_state_init(gui_main_state_t *st, const char *local_cwd, const char *remote_cwd);
+
+/** Lưu đường dẫn thư mục cá nhân (Home) và không gian nhóm (Group Workspace, rỗng nếu không có). */
+void gui_main_state_set_workspaces(gui_main_state_t *st, const char *home_dir,
+                                   const char *group_dir);
+
+/** Kiểm tra tài khoản hiện tại có không gian làm việc chung của nhóm hay không. */
+bool gui_main_has_group_workspace(const gui_main_state_t *st);
+
+/**
+ * Xóa toàn bộ yêu cầu đang chờ (nav_busy/op_busy và list/cd/op req_id) khi đăng xuất hoặc
+ * hết phiên để chặn phản hồi cũ bật hộp thoại lỗi trên cửa sổ đã ẩn (UC03, NFR-F3).
+ */
+void gui_main_state_reset_pending(gui_main_state_t *st);
 
 /**
  * Đánh dấu bắt đầu thao tác điều hướng Remote (LIST/CD) để khóa nút chống bấm lặp (NFR-F3).
@@ -114,6 +132,25 @@ void gui_path_join(const char *base, const char *name, char *out, size_t out_siz
 
 /** Lấy tên thành phần cuối của path ("/a/b.txt" -> "b.txt", "/" -> "/"). */
 void gui_path_basename(const char *path, char *out, size_t out_size);
+
+/** Kiểm tra candidate có trùng hoặc nằm bên trong cây thư mục parent hay không. */
+bool gui_path_is_same_or_descendant(const char *parent, const char *candidate);
+
+typedef enum {
+    GUI_PICKER_OK = 0,
+    GUI_PICKER_ERR_INVALID_NAME = 1,
+    GUI_PICKER_ERR_SELF_SUBTREE = 2,
+    GUI_PICKER_ERR_SAME_LOCATION = 3
+} gui_picker_check_t;
+
+/**
+ * Kiểm tra đường dẫn đích hợp lệ trong hộp thoại Folder Picker (Copy / Move).
+ * Ghép dest_dir + dest_name vào out_full_dest; đặt *out_same_path = true nếu src == dst.
+ */
+gui_picker_check_t gui_picker_validate_dest(const char *src_path, bool src_is_dir,
+                                            const char *dest_dir, const char *dest_name,
+                                            bool is_move, char *out_full_dest, size_t out_size,
+                                            bool *out_same_path);
 
 /** Định dạng kích thước hiển thị ("--" cho thư mục, "B", "KB", "MB", "GB"). */
 void gui_format_size(bool is_dir, uint64_t size, char *out, size_t out_size);

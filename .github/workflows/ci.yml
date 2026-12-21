@@ -44,6 +44,11 @@ jobs:
           find include src tests -type f \( -name "*.h" -o -name "*.c" \) -exec clang-format --dry-run --Werror {} +
           echo "Code formatting check passed."
 
+      - name: Verify Living Docs Governance
+        run: |
+          echo "Checking canonical docs, relative links, @covers traceability, and NFR-G3..."
+          python3 scripts/check_docs_governance.py
+
   # =========================================================================
   # 2. Build (C11 + POSIX) & Automated Test Execution
   # =========================================================================

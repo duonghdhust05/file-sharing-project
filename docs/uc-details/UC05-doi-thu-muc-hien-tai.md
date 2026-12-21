@@ -3,7 +3,7 @@
 > **Trạng thái:** `v1.0 Chính thức .Baseline) — Đã tích hợp 27 NFR chuẩn hóa`  
 > **Phân hệ trực thuộc:** `M3 — Hệ thống tệp ảo & Truyền dữ liệu .VFS & Transfer)`  
 > **Yêu cầu gốc:** `R2 .File Management Commands — similar to FTP CWD, PWD)` · **Ưu tiên:** `MUST`  
-> **Tài liệu căn cứ:** [SRS.md].../SRS.md) .FR-2.2, FR-2.3, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h].../../include/common/FSPProtocol.h), [AGENTS.md].../../AGENTS.md)
+> **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) .FR-2.2, FR-2.3, FR-6.1, FR-7.2, NFR-5), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | **Sự kiện FSP** | `DIR_CHANGE` .`FSP_EV_DIR_CHANGE`), `DIR_PWD` .`FSP_EV_DIR_PWD`) |
 | **Mức ưu tiên** | `MUST` |
 | **Module / File C dự kiến** | `fsp_vfs.c` .`vfs_resolve`), `fsp_session.c`, `gui_main.c` |
-| **Tác nhân chính** | Người dùng .`User`), Quản trị viên .`Admin`) |
+| **Tác nhân chính** | Người dùng (`User`) |
 
 ##### 1.1. Mục đích Thực chất
 - Duy trì và điều hướng vị trí thư mục làm việc hiện tại .`cwd`) của phiên trên server, hỗ trợ đường dẫn tuyệt đối, tương đối và `..` giống lệnh `CWD`/`PWD` của FTP.
@@ -35,8 +35,8 @@
 
 | Hành động | Đối tượng | Ai được phép | Điều kiện .`can_access`) | Ràng buộc cấm |
 | :--- | :--- | :--- | :--- | :--- |
-| `DIR_CHANGE` | Thư mục đích | `User`, `Admin` | `can_access.user, target_path, FSP_ACCESS_READ)` | Cấm thoát khỏi `/` ảo .`./storage/server_root`) |
-| `DIR_PWD` | Phiên hiện tại | `User`, `Admin` | `token` hợp lệ | Không tiết lộ đường dẫn thật trên hệ điều hành server |
+| `DIR_CHANGE` | Thư mục đích | `User` | `can_access.user, target_path, FSP_ACCESS_READ)` | Cấm thoát khỏi `/` ảo .`./storage/server_root`) |
+| `DIR_PWD` | Phiên hiện tại | `User` | `token` hợp lệ | Không tiết lộ đường dẫn thật trên hệ điều hành server |
 
 ---
 

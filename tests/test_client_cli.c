@@ -168,6 +168,28 @@ static void *peer_cli_fs_server(void *arg) {
         fsp_frame_free(&req);
     }
 
+    /* 2b. mv cross-dir (FS_MOVE) & cp (FS_COPY) */
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_MOVE) == 0) {
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_MOVE, FSP_STATUS_OK, "\"path\":\"/home/an/sub/a.txt\"",
+                          NULL);
+    }
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_COPY) == 0) {
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_COPY, FSP_STATUS_CREATED,
+                          "\"path\":\"/home/an/sub/copy.txt\",\"copied\":2,\"skipped\":1", NULL);
+    }
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_COPY) == 0) {
+        char cf[32] = {0};
+        if (req.payload)
+            (void)fsp_json_get_str((const char *)req.payload, "conflict", cf, sizeof(cf));
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_COPY,
+                          strcmp(cf, "rename") == 0 ? FSP_STATUS_CREATED : FSP_STATUS_BAD_REQUEST,
+                          "\"path\":\"/home/an/sub/copy (1).txt\",\"copied\":1,\"skipped\":0",
+                          NULL);
+    }
+
     /* 3. put src.bin -> /home/an/src.bin */
     if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FILE_UPLOAD_REQ) == 0) {
         fsp_frame_free(&req);
@@ -329,6 +351,29 @@ static int test_tier2_cli_fs_transfer_search_wire(void) {
           "mv -> FSP_CLI_OK");
 
     reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "mv /home/an/a.txt /home/an/sub/a.txt", out, err) == FSP_CLI_OK,
+          "mv cross-dir -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/a.txt") != NULL, "mv cross-dir prints dest path");
+
+    reset_stream(out);
+    CHECK(
+        fsp_cli_exec_line(&cli, "cp /home/an/a.txt /home/an/sub/copy.txt", out, err) == FSP_CLI_OK,
+        "cp -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/copy.txt") != NULL && strstr(out_buf, "2") != NULL &&
+              strstr(out_buf, "1") != NULL,
+          "cp prints dest path and copied/skipped counts");
+
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "cp --rename /home/an/a.txt /home/an/sub/copy.txt", out, err) ==
+              FSP_CLI_OK,
+          "cp --rename -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/copy (1).txt") != NULL,
+          "cp --rename prints server-resolved auto-suffixed path");
+
+    reset_stream(out);
     snprintf(cmd, sizeof(cmd), "put \"%s\" /home/an/src.bin", src_path);
     CHECK(fsp_cli_exec_line(&cli, cmd, out, err) == FSP_CLI_OK, "put -> FSP_CLI_OK");
     read_stream(out, out_buf, sizeof(out_buf));
@@ -464,6 +509,19 @@ static int test_tier3_cli_loopback_auth_and_perm(void) {
     CHECK(fsp_cli_exec_line(&cli, "unshare /home/cliuser/doc.txt clibinh", out, err) == FSP_CLI_OK,
           "unshare -> FSP_CLI_OK");
 
+    /* Slice 2: CLI relative paths for chmod / share / getperm */
+    CHECK(fsp_cli_exec_line(&cli, "chmod doc.txt 0644 PUBLIC", out, err) == FSP_CLI_OK,
+          "chmod relative path -> FSP_CLI_OK");
+    CHECK(fsp_cli_exec_line(&cli, "share ./doc.txt clibinh r", out, err) == FSP_CLI_OK,
+          "share relative path -> FSP_CLI_OK");
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "getperm doc.txt", out, err) == FSP_CLI_OK,
+          "getperm relative path -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "0644") != NULL && strstr(out_buf, "PUBLIC") != NULL &&
+              strstr(out_buf, "clibinh") != NULL,
+          "getperm relative path shows 0644, PUBLIC, clibinh");
+
     CHECK(fsp_cli_exec_line(&cli, "logout", out, err) == FSP_CLI_OK, "logout -> FSP_CLI_OK");
     CHECK(!cli.is_logged_in, "sau logout is_logged_in phai false");
 
@@ -498,7 +556,8 @@ static int test_cli_language_switching(void) {
     CHECK(fsp_cli_exec_line(NULL, "help", out, err) == FSP_CLI_OK, "help in VI");
     char buf[2048];
     read_stream(out, buf, sizeof(buf));
-    CHECK(strstr(buf, "Danh sach lenh") != NULL, "VI help printed");
+    CHECK(strstr(buf, "Danh sách lệnh") != NULL && strstr(buf, "đích danh") != NULL,
+          "VI help printed with proper Vietnamese spelling");
 
     CHECK(fsp_cli_exec_line(NULL, "lang jp", out, err) == FSP_CLI_ERR, "invalid lang fails");
 
@@ -515,6 +574,122 @@ static int test_cli_language_switching(void) {
     return 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * Slice M4-2 (RT-M4-04): CLI chmod preserves sharing_level & cd prints resolved cwd
+ * @covers: UC04, UC13, FR-2.2, FR-6.4, NFR-H2
+ * ------------------------------------------------------------------------- */
+static void *peer_cd_resolved(void *arg) {
+    int fd = *(int *)arg;
+    fsp_frame_t req;
+    if (fsp_recv_frame(fd, &req) == 0) {
+        if (strcmp(req.event, FSP_EV_DIR_CHANGE) == 0) {
+            fsp_send_response(fd, req.event, FSP_STATUS_OK, "\"path\":\"/home/an\"", NULL);
+        }
+        fsp_frame_free(&req);
+    }
+    return NULL;
+}
+
+static int test_m4_slice2_chmod_preserves_level_and_cd_prints_resolved(void) {
+    int fds_before = fsp_test_count_open_fds();
+    char tmp_dir[] = "/tmp/fsp_cli_s2_XXXXXX";
+    CHECK(mkdtemp(tmp_dir) != NULL, "mkdtemp s2");
+
+    /* 1. CLI cd .. must print resolved cli->current_dir (/home/an), not raw '..' */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair cd");
+    pthread_t cd_th;
+    CHECK(pthread_create(&cd_th, NULL, peer_cd_resolved, &sv[1]) == 0, "peer cd");
+
+    fsp_client_t cli;
+    fsp_client_init(&cli);
+    cli.fd = sv[0];
+    cli.is_connected = true;
+    snprintf(cli.token, sizeof(cli.token), "tok-cd");
+    snprintf(cli.current_dir, sizeof(cli.current_dir), "/home/an/sub");
+
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    CHECK(out != NULL && err != NULL, "tmpfile out/err");
+
+    char out_buf[1024];
+    CHECK(fsp_cli_exec_line(&cli, "cd ..", out, err) == FSP_CLI_OK, "cd .. -> OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an") != NULL && strstr(out_buf, "..") == NULL,
+          "cd .. must display resolved path /home/an, not raw '..'");
+
+    fsp_client_disconnect(&cli);
+    pthread_join(cd_th, NULL);
+    close(sv[1]);
+
+    /* 2. CLI chmod <path> <mode> (omitting [level]) must NOT downgrade SHARED to PRIVATE */
+    char users_path[256], perm_path[256];
+    snprintf(users_path, sizeof(users_path), "%s/users.json", tmp_dir);
+    snprintf(perm_path, sizeof(perm_path), "%s/permissions.json", tmp_dir);
+    CHECK(fsp_user_db_init(users_path) == 0, "init user db s2");
+    CHECK(fsp_session_init() == 0, "init session s2");
+    CHECK(fsp_perm_db_init(perm_path) == 0, "init perm db s2");
+
+    dispatcher_reset();
+    fsp_auth_register_handlers();
+    fsp_server_t *srv = fsp_server_create(0, 8);
+    CHECK(srv != NULL, "create server s2");
+    fsp_server_set_verbose(srv, 0);
+    pthread_t srv_th;
+    CHECK(pthread_create(&srv_th, NULL, run_real_server, srv) == 0, "run server s2");
+
+    fsp_client_init(&cli);
+    CHECK(fsp_client_connect(&cli, "127.0.0.1", fsp_server_port(srv)) == 0, "connect s2");
+    CHECK(fsp_cli_exec_line(&cli, "register s2user pass1234", out, err) == FSP_CLI_OK, "reg s2");
+    CHECK(fsp_cli_exec_line(&cli, "login s2user pass1234", out, err) == FSP_CLI_OK, "login s2");
+
+    fsp_user_t u;
+    CHECK(fsp_user_find_by_name("s2user", &u) == 0, "find s2user");
+    CHECK(fsp_perm_register("/home/s2user/shared.txt", u.id, 0644, FSP_LEVEL_SHARED) ==
+              FSP_STATUS_CREATED,
+          "register SHARED file");
+
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "chmod /home/s2user/shared.txt 0640", out, err) == FSP_CLI_OK,
+          "chmod without level -> OK");
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "getperm /home/s2user/shared.txt", out, err) == FSP_CLI_OK,
+          "getperm after chmod -> OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "0640") != NULL && strstr(out_buf, "SHARED") != NULL,
+          "chmod omitting [level] must preserve SHARED instead of clobbering to PRIVATE");
+
+    /* Also verify direct SDK call with level == NULL preserves PUBLIC */
+    CHECK(fsp_client_set_perm(&cli, "/home/s2user/shared.txt", "0644", "PUBLIC", false) ==
+              FSP_STATUS_OK,
+          "set PUBLIC");
+    CHECK(
+        fsp_client_set_perm(&cli, "/home/s2user/shared.txt", "0600", NULL, false) == FSP_STATUS_OK,
+        "set_perm level=NULL -> 200");
+    fsp_perm_info_t info;
+    CHECK(fsp_client_get_perm(&cli, "/home/s2user/shared.txt", &info) == FSP_STATUS_OK &&
+              info.perm_bits == 0600u && info.sharing_level == FSP_LEVEL_PUBLIC,
+          "SDK set_perm(level=NULL) preserves PUBLIC");
+
+    (void)fsp_client_logout(&cli);
+    fsp_client_disconnect(&cli);
+    fclose(out);
+    fclose(err);
+
+    fsp_server_request_stop(srv);
+    pthread_join(srv_th, NULL);
+    fsp_server_destroy(srv);
+    fsp_perm_db_destroy();
+    fsp_session_destroy_all();
+    fsp_user_db_destroy();
+
+    unlink(users_path);
+    unlink(perm_path);
+    rmdir(tmp_dir);
+    CHECK_NO_FD_LEAK(fds_before);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int passed = 0;
@@ -523,6 +698,7 @@ int main(void) {
     RUN_TEST(test_tier2_cli_fs_transfer_search_wire, passed);
     RUN_TEST(test_tier3_cli_loopback_auth_and_perm, passed);
     RUN_TEST(test_cli_language_switching, passed);
+    RUN_TEST(test_m4_slice2_chmod_preserves_level_and_cd_prints_resolved, passed);
 
     printf("\n=== ALL %d CLI CLIENT TESTS PASSED ===\n", passed);
     return 0;

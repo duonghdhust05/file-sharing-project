@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "client/client_net.h"
 #include "client/fsp_cli.h"
 #include "client/fsp_client_api.h"
 #include "client/fsp_i18n.h"
@@ -17,6 +18,8 @@ int main(int argc, char **argv) {
     const char *host = "127.0.0.1";
     uint16_t port = (uint16_t)FSP_DEFAULT_SERVER_PORT;
     int pos_idx = 0;
+    client_net_endpoint_t backups[FSP_MAX_ENDPOINTS];
+    size_t backup_count = 0;
 
     fsp_cli_set_lang(FSP_LANG_EN);
 
@@ -34,6 +37,16 @@ int main(int argc, char **argv) {
                 return 1;
             }
             port = (uint16_t)p;
+        } else if ((strcmp(argv[i], "--backup") == 0 && i + 1 < argc) ||
+                   strncmp(argv[i], "--backup=", 9) == 0) {
+            const char *spec = (argv[i][8] == '=') ? (argv[i] + 9) : argv[++i];
+            client_net_endpoint_t ep;
+            if (backup_count + 1u >= FSP_MAX_ENDPOINTS ||
+                client_net_parse_endpoint(spec, &ep) != 0) {
+                fprintf(stderr, fsp_i18n_tr(fsp_cli_get_lang(), FSP_MSG_CLI_BAD_BACKUP_FMT), spec);
+                return 1;
+            }
+            backups[backup_count++] = ep;
         } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
             fsp_lang_t parsed = FSP_LANG_EN;
             const char *val = argv[++i];
@@ -64,7 +77,18 @@ int main(int argc, char **argv) {
 
     fsp_client_t cli;
     fsp_client_init(&cli);
-    if (fsp_client_connect(&cli, host, port) != 0) {
+
+    const char *active_host = host;
+    uint16_t active_port = port;
+    int connected = (fsp_client_connect(&cli, host, port) == 0);
+    for (size_t b = 0; !connected && b < backup_count; ++b) {
+        if (fsp_client_connect(&cli, backups[b].host, backups[b].port) == 0) {
+            active_host = backups[b].host;
+            active_port = backups[b].port;
+            connected = 1;
+        }
+    }
+    if (!connected) {
         char err_msg[256];
         fsp_i18n_format_error(fsp_cli_get_lang(), FSP_ERR_CTX_CONNECT, -1, cli.last_error, err_msg,
                               sizeof(err_msg));
@@ -74,7 +98,8 @@ int main(int argc, char **argv) {
 
     int interactive = isatty(STDIN_FILENO);
     if (interactive) {
-        printf(fsp_i18n_tr(fsp_cli_get_lang(), FSP_MSG_CLI_BANNER_FMT), host, (unsigned)port);
+        printf(fsp_i18n_tr(fsp_cli_get_lang(), FSP_MSG_CLI_BANNER_FMT), active_host,
+               (unsigned)active_port);
     }
 
     char line[2048];

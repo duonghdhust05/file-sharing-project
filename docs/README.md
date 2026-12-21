@@ -12,22 +12,23 @@ Bộ tài liệu dự án được tổ chức theo cấp bậc chặt chẽ. Đ
 
 ```mermaid
 flowchart TD
-    A["1. docs/README.md<br><i>(Bạn đang đọc ở đây - Bản đồ & Bàn giao)</i>"] --> B["2. docs/pdf-document/SRS.md (v3.1)<br><i>(Nguồn sự thật duy nhất: Yêu cầu & Use Case)</i>"]
+    A["1. docs/README.md<br><i>(Bạn đang đọc ở đây - Bản đồ & Bàn giao)</i>"] --> B["2. docs/pdf-document/SRS.md (v3.4)<br><i>(Nguồn sự thật duy nhất: Yêu cầu & Use Case)</i>"]
     B --> C["3. docs/archive/LEARNING-ROADMAP.md<br><i>(Kiến thức nền, 6 nguyên tắc cứng & Ôn vấn đáp)</i>"]
-    C --> D["4. docs/WBS.md (v2.1)<br><i>(Checklist nhiệm vụ cá nhân & Mốc demo)</i>"]
-    C --> E["5. docs/pdf-document/SDD.md (v2.1)<br><i>(Thiết kế kỹ thuật: Cấu trúc hàm, frame, luồng)</i>"]
-    E --> F["6. AGENTS.md & docs/TDD/*<br><i>(Quy chuẩn code sạch, chống nuốt lỗi, 6 Probes)</i>"]
+    C --> D["4. docs/WBS.md (v2.3)<br><i>(Checklist nhiệm vụ, Wave 1–3 & Kế hoạch 2 Đợt chốt dự án)</i>"]
+    C --> E["5. docs/pdf-document/SDD.md (v2.3)<br><i>(Thiết kế kỹ thuật: Cấu trúc hàm, frame, luồng)</i>"]
+    E --> F["6. AGENTS.md, docs/adrs/* & docs/TDD/*<br><i>(Contract-First TDD, tdd-refactor A–F, ADR-0001/0002, 6 Probes)</i>"]
 ```
 
 | Thứ tự đọc | Tập tin | Mục đích & Nội dung chính | Đối tượng cần đọc |
 |:---:|:---|:---|:---:|
 | **1** | [docs/README.md](README.md) *(file này)* | Lộ trình đọc, phân công tóm tắt, nguyên tắc phối hợp | **Cả 4 thành viên** |
-| **2** | [docs/pdf-document/SRS.md](pdf-document/SRS.md) *(v3.1)* | **Nguồn sự thật:** 7 yêu cầu gốc, phần mềm tham chiếu FileZilla, 13 use case, 27 NFR, bảng quyền bước 0–7 | **Cả 4 thành viên** (Bắt buộc) |
+| **2** | [docs/pdf-document/SRS.md](pdf-document/SRS.md) *(v3.4)* | **Nguồn sự thật:** 7 yêu cầu gốc, phần mềm tham chiếu FileZilla, 13 use case, 28 NFR, bảng quyền 7 bước 0–6 | **Cả 4 thành viên** (Bắt buộc) |
 | **3** | [docs/archive/LEARNING-ROADMAP.md](archive/LEARNING-ROADMAP.md) | 6 nguyên tắc kỹ thuật cứng, lộ trình tự học của từng người, kế hoạch 2 tuần, 11 câu hỏi giảng viên hay vặn | **Cả 4 thành viên** (Bắt buộc) |
-| **4** | [docs/WBS.md](WBS.md) *(v2.1)* | Checklist từng đầu việc nhỏ, phân rã công việc chi tiết theo từng ngày | **Cả 4 thành viên** |
-| **5** | [docs/pdf-document/SDD.md](pdf-document/SDD.md) *(v2.1)* | Thiết kế chi tiết hàm, struct, bảng sự kiện FSP, sơ đồ sequence diagram | Đọc kỹ chương module của mình |
-| **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", ma trận 6 Probes đối kháng, chuẩn ASan/TSan | Khi bắt đầu viết mã & test |
-| **7** | [docs/uc-details/UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) & [uc-details/](uc-details/README.md) | Checklist tiến độ 13 Use Case chính thức & đặc tả chi tiết từng UC | **Cả 4 thành viên** |
+| **4** | [docs/WBS.md](WBS.md) *(v2.3)* | Checklist nhiệm vụ M1–M4, Wave 1–3 & **Kế hoạch 2 Đợt Đồng bộ + Red-Team (§6)** | **Cả 4 thành viên** |
+| **5** | [docs/pdf-document/SDD.md](pdf-document/SDD.md) *(v2.3)* | Thiết kế chi tiết hàm, struct, bảng sự kiện FSP, kiến trúc M1–M4 & quyết định chốt (§9) | Đọc kỹ chương module của mình |
+| **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", chu trình TDD (`plan-drift` → `adversarial-tdd` → `tdd-refactor` chuẩn A–F → `preflight-audit` + `check_docs_governance.py`), 6 Probes, ASan/TSan | Khi bắt đầu viết mã & test |
+| **7** | [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) · [ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](uc-details/README.md) | Tiến độ 13 UC, 28 NFR + Bản đồ Khái niệm + Quyết định kiến trúc & quy chuẩn Red-Team UC v2.0 | **Cả 4 thành viên** |
+| **8** | [CHECKPOINT-DEMO-GUIDE.md](CHECKPOINT-DEMO-GUIDE.md) | Sổ tay chạy Demo trực tiếp (13/13 UC + Failover + Multi-User QA + Slide & Speak Notes) | **Cả 4 thành viên** (Trước bảo vệ) |
 
 ---
 
@@ -80,7 +81,7 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 
 ### 👨‍💻 THÀNH VIÊN 2: BÙI ĐỨC HIẾU (M2) — XÁC THỰC, PHIÊN & PHÂN QUYỀN
 > **Nhánh Git:** `feat/m2-auth-permissions`  
-> **Mục tiêu:** Quản lý tài khoản, mã hóa Salted SHA-256, Session Token, thuật toán kiểm tra quyền `can_access` (bước 0–7) và các lệnh `PERM_GET`/`PERM_SET` đệ quy.
+> **Mục tiêu:** Quản lý tài khoản, mã hóa Salted SHA-256, Session Token, thuật toán kiểm tra quyền `can_access` (7 bước 0–6) và các lệnh `PERM_GET`/`PERM_SET` đệ quy.
 
 #### 1. Tài liệu bắt buộc đọc theo thứ tự:
 1. [docs/SRS.md](pdf-document/SRS.md) Mục FR-1 (Quản lý User) và FR-6 (Phân quyền Linux 9-bit + Sharing Level).
@@ -90,25 +91,25 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 5. [docs/WBS.md](WBS.md) Mục Checklist M2.
 
 #### 2. Danh sách tập tin phụ trách:
-* Header: `include/server/fsp_sha256.h`, `include/server/fsp_user.h`, `include/server/fsp_session.h`, `include/server/fsp_perm.h`
-* Mã nguồn: `src/common/fsp_sha256.c`, `src/server/fsp_user.c`, `src/server/fsp_session.c`, `src/server/fsp_perm.c`
-* Test: `tests/test_auth.c`, `tests/test_perm.c`
+* Header: `include/common/fsp_sha256.h`, `include/server/fsp_user.h`, `include/server/fsp_session.h`, `include/server/fsp_perm.h`, `include/server/fsp_auth_handler.h`
+* Mã nguồn: `src/common/fsp_sha256.c`, `src/server/fsp_user.c`, `src/server/fsp_session.c`, `src/server/fsp_perm.c`, `src/server/fsp_auth_handler.c`
+* Test: `tests/test_auth_permissions.c`
 
 #### 3. Sản phẩm bàn giao (Expected Outputs):
 * Module User (`fsp_user.c`):
-  - Đăng ký tài khoản (User đầu tiên tự động thành Admin `id = 1`), sinh Salt 16 bytes ngẫu nhiên từ `/dev/urandom`.
+  - Đăng ký tài khoản (mọi tài khoản bình đẳng `id >= 1`, không có vai trò Admin đặc quyền), sinh Salt 16 bytes ngẫu nhiên từ `/dev/urandom`.
   - Băm Salted SHA-256 không dùng OpenSSL, so khớp mật khẩu thời gian hằng.
   - Lưu bền vững vào `storage/users.json` (ghi file tạm `.tmp` rồi `rename`).
 * Module Session (`fsp_session.c`):
   - Sinh token ngẫu nhiên 32 bytes (64 hex). Quản lý bảng phiên trong RAM có `pthread_mutex_t`.
-  - Cung cấp `session_lookup(token, &user_id)` trả về `-1` (401) nếu sai/hết hạn.
+  - Cung cấp `fsp_session_validate(token, &out_session)` trả về `-1` (`401`) nếu sai/hết hạn.
 * Module Permission (`fsp_perm.c`):
-  - Cài đặt hàm `perm_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng bước 0–7** trong SRS FR-6.
-  - Cung cấp `perm_register()`, `perm_unregister()`, `perm_rename()`.
-  - Cung cấp `perm_set()` hỗ trợ cờ `recursive=true` để chia sẻ cả cây thư mục cho user khác trong 1 thao tác.
+  - Cài đặt hàm `fsp_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng 7 bước 0–6** trong SRS FR-6.
+  - Cung cấp `fsp_perm_register()`, `fsp_perm_remove()`, `fsp_perm_remove_subtree()`, `fsp_perm_rename()`.
+  - Cung cấp `fsp_perm_set_recursive()` hỗ trợ cờ `recursive=true` để chia sẻ cả cây thư mục cho user khác trong 1 thao tác.
 * **Tiêu chí nghiệm thu:**
   - Vượt qua **Probe 2**: Token rỗng, token giả, token đã logout đều bị trả về `401`.
-  - Vượt qua **Probe 3**: Mỗi bước 0–7 có ít nhất 1 test case; file `PRIVATE` có bit `0666` vẫn chặn đứng người ngoài (`403`).
+  - Vượt qua **Probe 3**: Mỗi bước 0–6 có ít nhất 1 test case; file `PRIVATE` có bit `0666` vẫn chặn đứng người ngoài (`403`).
 
 ---
 
@@ -157,23 +158,21 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 4. [docs/WBS.md](WBS.md) Mục Checklist M4.
 
 #### 2. Danh sách tập tin phụ trách:
-* Header: `include/client/client_net.h`, `include/client/gui.h`
-* Mã nguồn: `src/client_net.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_dialogs.c`, `src/client_cli/cli_main.c`
-* Test: Kịch bản test tích hợp qua CLI, test giao diện GTK đa luồng
+* Header: `include/client/fsp_client_api.h`, `include/client/fsp_i18n.h`, `include/client/fsp_cli.h`, `include/client/client_net.h`, `include/client/gui_login_logic.h`, `include/client/gui_main_logic.h`, `include/client/gui.h`
+* Mã nguồn: `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c`, `src/client_cli/cli_cmd.c`, `src/client_cli/cli_main.c`, `src/client_net.c`, `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_main_logic.c`, `src/client_gui/gui_main.c`, `src/client_gui/gui_login.c`, `src/client_gui/gui_dialogs.c`
+* Test: `tests/test_client_api.c`, `tests/test_client_cli.c`, `tests/test_client_net.c`, `tests/test_gui_login.c`, `tests/test_gui_main.c`, `tests/test_concurrency.c`
 
 #### 3. Sản phẩm bàn giao (Expected Outputs):
-* CLI Test Client (`src/client_cli/cli_main.c`):
-  - Xong sớm vào **Ngày 4–5** để M2 và M3 có công cụ test server thật qua mạng mà không cần chờ GUI.
-  - Hỗ trợ đầy đủ các lệnh: `login`, `ls`, `cd`, `mkdir`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`.
-* Luồng mạng Client (`client_net.c`):
-  - Hàng đợi lệnh an toàn luồng (`pthread_mutex_t` + `pthread_cond_t`).
-  - Gửi lệnh và nhận dữ liệu trên thread riêng; gửi cập nhật giao diện về luồng GTK độc quyền qua `g_idle_add()`.
-* Desktop GUI GTK 3 (`src/client_gui/*`):
-  - Màn hình Đăng nhập/Đăng ký trực quan.
-  - Màn hình chính 2 ngăn (Local bên trái, Remote bên phải), thanh đường dẫn, nút lên thư mục cha.
-  - Bảng hàng đợi truyền hiển thị phần trăm tiến độ mượt mà (`GtkProgressBar`).
-  - Hộp thoại Phân quyền trực quan (lưới tick `r/w/s`, chọn mức chia sẻ, thêm user).
-  - Hộp thoại Tìm kiếm hiển thị kết quả và nút Download trực tiếp.
+* Client SDK & i18n (`fsp_client_api.c`, `fsp_i18n.c`):
+  - Giao tiếp đầy đủ 13 UC, fail-closed với `mode` octal sai, song ngữ EN (mặc định) / VI 100% không trộn ngôn ngữ.
+* CLI Test Client (`fsp_client_cli` — `NFR-H2`):
+  - Không phụ thuộc X11/GTK; hỗ trợ 22 lệnh (`register`, `login`, `logout`, `ping`, `pwd`, `ls`, `cd`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit`) cùng cờ `--host`, `--port`, `--backup`, `--lang`.
+* Luồng mạng & Resilience (`client_net.c` — `NFR-F1`, `NFR-D4`):
+  - Hàng đợi FIFO an toàn luồng (`pthread_mutex_t` + `pthread_cond_t` `CLOCK_MONOTONIC`), đẩy cập nhật về GTK độc quyền qua `g_idle_add()`.
+  - Keepalive `PING`/`PONG` 10s, auto-reconnect Mode 2 (`0.5s→4s` jitter, `--backup` Active-Standby failover, `secure_zero()` khi đăng xuất/`401`).
+* Desktop GUI GTK 3 & Sans-IO Logic (`src/client_gui/*`):
+  - Tách `gui_login_logic` & `gui_main_logic` để test headless dưới ASan+UBSan & TSan.
+  - Màn hình Đăng nhập/Đăng ký, Màn hình chính 2 ngăn Local/Remote, `COMMAND LOG`, `TRANSFER QUEUE` (`GtkCellRendererProgress`), Hộp thoại Phân quyền (`r/w/s`, `Private/Shared/Public`, `share_list`, đệ quy), Hộp thoại Tìm kiếm (có Download trực tiếp), chuyển đổi `EN ↔ VI` tức thì.
 * **Tiêu chí nghiệm thu:**
   - Vượt qua **Probe 6**: GUI hoàn toàn không bị đơ (vẫn bấm nút, cuộn danh sách mượt mà) trong lúc đang download file lớn 500 MB.
   - Chạy thành công toàn bộ kịch bản E2E trong SRS §3.4 (An tải thư mục lên $\to$ chia sẻ cho Bình $\to$ Bình tìm thấy và tải về $\to$ Chi tìm không thấy).
@@ -208,5 +207,5 @@ Trước khi bước vào buổi bảo vệ đồ án, từng thành viên tự 
 
 ---
 
-> 🚀 **HÀNH ĐỘNG NGAY BÂY GIỜ:**  
-> Mỗi thành viên chuyển sang nhánh `feat/*` của mình, đọc kỹ tài liệu được chỉ định và bắt đầu triển khai các công việc của **Ngày 1–2**!
+> 🚀 **HÀNH ĐỘNG HIỆN TẠI (CHỐT DỰ ÁN 2 ĐỢT):**  
+> Thực hiện theo [docs/WBS.md §6](WBS.md) (Đợt 1 đồng bộ tài liệu trên nhánh `docs/wave1-m<1..4>-sync`, Đợt 2 phản biện chéo Red-Team 7 trục theo [docs/uc-details/README.md](uc-details/README.md)) và chạy `python3 scripts/check_docs_governance.py` trước mọi PR!
