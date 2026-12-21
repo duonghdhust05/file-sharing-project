@@ -1,7 +1,7 @@
 # BẢN ĐẶC TẢ YÊU CẦU PHẦN MỀM (SRS)
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Phiên bản:** 3.3 (Baseline chốt hiện trạng `develop` — Đồng bộ 13 Use Case, FR-1..FR-7, 28 NFR chính thức, ADR-0001 & ADR-0002)
+* **Phiên bản:** 3.4 (Baseline chốt hiện trạng `develop` — Đồng bộ 13 Use Case, FR-1..FR-7 gồm `FS_COPY`/`FS_MOVE` + conflict modes, giao diện Phân quyền kiểu Google Drive & Folder Picker, 28 NFR chính thức, ADR-0001 & ADR-0002)
 * **Công nghệ:** C11, POSIX TCP Socket (`<sys/socket.h>`), `pthread`, GTK 3, CMake
 * **Môi trường chạy:** Server trên Linux/WSL2; Client GUI trên Linux/WSL2 có GTK 3 (+ CLI test client)
 * **Tài liệu đi kèm:** [LEARNING-ROADMAP.md](../archive/LEARNING-ROADMAP.md) · [SDD.md](SDD.md) · [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](../uc-details/README.md)
@@ -143,9 +143,9 @@ flowchart LR
 #### UC13 — Đặt quyền và mức chia sẻ
 | Mục | Nội dung |
 |:---|:---|
-| Tác nhân | Người dùng (chủ sở hữu hoặc người có quyền `SHARE`) |
-| Luồng chính | 1. Chuột phải file/thư mục ở ngăn Remote → "Quyền…" → 2. Client gửi `PERM_GET`, hiện hộp thoại → 3. Người dùng tick các ô r/w/s, chọn mức Riêng tư / Chia sẻ / Công khai, thêm username vào danh sách chia sẻ → 4. Client gửi `PERM_SET` → 5. Server kiểm tra quyền `SHARE`, lưu lại |
-| Luồng lỗi | 5a. Không có quyền `SHARE` → `403` · 3a. Username không tồn tại → `404` |
+| Tác nhân | Người dùng (chủ sở hữu đổi `perm_bits`/`level` & quản lý `share_list`; người có quyền `SHARE` quản lý `share_list`) |
+| Luồng chính | 1. Chọn file/thư mục ở ngăn Remote → bấm **[Quyền]** → 2. Client gửi `PERM_GET`, hiện hộp thoại kiểu Google Drive → 3. Chủ sở hữu chọn mức Riêng tư / Chia sẻ / Công khai, tùy chọn khóa chỉ đọc (`Read-only protection`), thêm username theo vai trò (`Viewer` / `Editor`) khi ở mức Chia sẻ, tùy chọn áp dụng đệ quy (mặc định bật cho thư mục) → 4. Client gửi `PERM_SET` nguyên tử → 5. Server kiểm tra quyền `SHARE` & Strict Owner Authority, lưu lại |
+| Luồng lỗi | 5a. Không có quyền `SHARE` / không phải chủ sở hữu đổi mức → `403` · 3a. Username không tồn tại → `404` · 5b. Quá 32 user ACL → `413` |
 
 ### 3.4 Luồng nghiệp vụ mẫu (End-to-End)
 **Kịch bản "Chia sẻ tài liệu cho bạn cùng nhóm":** An tải thư mục `BaoCao/` lên → đặt mức *Chia sẻ* cho Bình với quyền đọc → Bình đăng nhập, tìm "BaoCao" → thấy và tải về. Chi (không được chia sẻ) tìm cùng từ khóa → không thấy gì.
@@ -197,6 +197,8 @@ sequenceDiagram
 | FR-2.4 | `DIR_MKDIR` | `MKD` | Tạo thư mục mới, cần quyền `WRITE` trên thư mục cha. | MUST |
 | FR-2.5 | `FS_DELETE` | `DELE` / `RMD` | Xóa file hoặc thư mục rỗng, cần quyền `WRITE`. | SHOULD |
 | FR-2.6 | `FS_RENAME` | `RNFR`+`RNTO` | Đổi tên trong cùng thư mục, cần quyền `WRITE`. | SHOULD |
+| FR-2.7 | `FS_COPY` | *(Mở rộng)* | Sao chép tệp (streaming 64 KB + `.part`) hoặc thư mục đệ quy Zero-Leak sang đích mới; hỗ trợ `"conflict": "fail" \| "rename" \| "overwrite"`. Cần `READ` trên nguồn và `WRITE` trên thư mục cha đích (+ `WRITE` cây đích nếu ghi đè). | SHOULD |
+| FR-2.8 | `FS_MOVE` | `RNFR`+`RNTO` | Di chuyển tệp hoặc thư mục xuyên thư mục kèm đồng bộ metadata quyền; hỗ trợ `"conflict": "fail" \| "rename" \| "overwrite"`. Cần `WRITE` trên nguồn và thư mục cha đích (+ `WRITE` cây đích nếu ghi đè). | SHOULD |
 
 **Quy tắc chung:** client chỉ thấy **đường dẫn ảo** bắt đầu bằng `/`. Server ánh xạ `/` → `./storage/server_root`. Mọi đường dẫn sau khi chuẩn hóa nằm ngoài thư mục này đều bị từ chối (`403`).
 
@@ -270,8 +272,8 @@ sequenceDiagram
 | FR-7.3 | Upload/Download bằng nút bấm hoặc menu chuột phải. | MUST |
 | FR-7.4 | Bảng hàng đợi truyền: tên file, hướng, thanh tiến trình %, trạng thái. | MUST |
 | FR-7.5 | Hộp thoại tìm kiếm có nút Download trên kết quả. | MUST |
-| FR-7.6 | Hộp thoại phân quyền (ô tick r/w/s, chọn mức chia sẻ, danh sách chia sẻ). | MUST |
-| FR-7.7 | Vùng nhật ký hiển thị lệnh đã gửi và kết quả/lỗi. | SHOULD |
+| FR-7.6 | Hộp thoại phân quyền kiểu Google Drive (mức chia sẻ Riêng tư/Chia sẻ/Công khai kèm mô tả động, khóa chỉ đọc cho chủ sở hữu, danh sách chia sẻ theo dropdown vai trò `Viewer`/`Editor`, áp dụng đệ quy). | MUST |
+| FR-7.7 | Vùng nhật ký hiển thị lệnh đã gửi và kết quả/lỗi; hộp thoại cây thư mục đích (**Folder Picker** lazy-load kèm **`+ New Folder`**) và hộp thoại xử lý trùng tên (**Keep Both / Overwrite / Cancel**) cho Copy/Move. | SHOULD |
 | FR-7.8 | Kéo-thả file giữa 2 ngăn. | COULD |
 
 ---
@@ -359,7 +361,7 @@ Bố cục tham chiếu trực tiếp từ FileZilla Client để người dùng
 | BaoCao/        --                  | BaoCao/     --         rwsr-s   SHR  |
 | slide.pptx     2.1 MB              | data.zip    40 MB      rw-r--   PRV  |
 | ...                                | ...                                  |
-|              [ Upload → ]          | [ ← Download ] [Thư mục mới] [Quyền] |
+|              [ Upload → ]          | [← Download][Thư mục mới][Đổi tên][Sao chép][Di chuyển][Xóa][Quyền] |
 |--------------------------------------------------------------------------|
 | HÀNG ĐỢI TRUYỀN                                                          |
 | ↑ slide.pptx   [██████████░░░░░░] 62%   Đang truyền                      |
@@ -367,23 +369,24 @@ Bố cục tham chiếu trực tiếp từ FileZilla Client để người dùng
 +--------------------------------------------------------------------------+
 ```
 
-### 6.3 Hộp thoại phân quyền
+### 6.3 Hộp thoại phân quyền (kiểu Google Drive)
 ```
-+----------------------------------------------+
-| Quyền: /home/an/BaoCao       Chủ sở hữu: an  |
-|----------------------------------------------|
-|            Đọc(r)   Ghi(w)   Chia sẻ(s)      |
-|  Chủ        [x]      [x]       [x]           |
-|  Nhóm       [x]      [ ]       [ ]           |
-|  Người khác [ ]      [ ]       [ ]           |
-|----------------------------------------------|
++---------------------------------------------------+
+| Đường dẫn: /home/an/BaoCao   (Chủ sở hữu: an)     |
+|---------------------------------------------------|
 |  Mức chia sẻ: ( ) Riêng tư (•) Chia sẻ ( ) Công khai |
-|  Chia sẻ với: binh (r--)  [Xóa]              |
-|               [ username ] [r][w][s] [Thêm]  |
-|  [x] Áp dụng cho toàn bộ bên trong thư mục   |
-|                         [ Lưu ]  [ Hủy ]     |
-+----------------------------------------------+
+|  "Chỉ những người trong danh sách bên dưới..."    |
+|  [ ] Bảo vệ chỉ đọc (chặn tự sửa hoặc xóa nhầm)   |
+|  -------------------------------------------------|
+|  Chia sẻ đích danh (hiện khi chọn mức Chia sẻ):   |
+|    binh    Người xem (Đọc)               [ Xóa ]  |
+|    [ username ] [ Người xem (Đọc) ▾ ]    [ Thêm ] |
+|  [x] Áp dụng cho toàn bộ bên trong thư mục        |
+|                             [ Lưu ]  [ Hủy ]      |
++---------------------------------------------------+
 ```
+
+*(Khi thao tác **Sao chép / Di chuyển**, hệ thống mở **Hộp thoại Cây thư mục Đích (`Folder Picker`)** nạp lazy-load tuân thủ quyền `READ`, hỗ trợ nút **`+ Thư mục mới`** tạo thư mục trực tiếp trong cây và hiện hộp thoại xác nhận **Tạo bản sao khác tên (`Keep Both`) / Ghi đè (`Overwrite`) / Hủy** khi đích trùng tên `409 Conflict`.)*
 
 ### 6.4 Hộp thoại tìm kiếm
 ```

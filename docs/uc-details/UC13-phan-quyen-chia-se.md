@@ -1,6 +1,6 @@
 ### [UC13] Xem / đặt quyền và mức chia sẻ (Permissions & Sharing Management)
 
-> **Trạng thái:** `v1.5 As-Built — 28 NFR` (đồng bộ theo `src/` + [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md))  
+> **Trạng thái:** `v1.6 As-Built — 28 NFR` (đồng bộ theo `src/`, [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md) & giao diện Phân quyền kiểu Google Drive)  
 > **Phân hệ trực thuộc:** `M2 — Quản lý người dùng, Phiên & Phân quyền (Auth & Permissions)`  
 > **Yêu cầu gốc:** `R6 (Permission Management — similar to Linux)` · **Ưu tiên:** `MUST`  
 > **Tài liệu căn cứ:** [SRS.md](../pdf-document/SRS.md) (UC13 §3.3, FR-6.1–6.7, FR-7.6), [FSPProtocol.h](../../include/common/FSPProtocol.h), [AGENTS.md](../../AGENTS.md)
@@ -108,8 +108,8 @@ stateDiagram-v2
 - **Bước 1 (Client UI):** Người dùng chọn file/thư mục ở ngăn Remote và mở **Quyền…**.
 - **Bước 2 (Client Net):** Gửi `PERM_GET` kèm `token` và `path`.
 - **Bước 3 (Server Perm):** Xác thực `token` (khớp `ctx->token`), chuẩn hóa `path` bằng `fsp_vfs_normalize_virtual()` theo `cwd` của phiên (chỉ xử lý chuỗi, không truy cập đĩa), lấy bản ghi bằng `fsp_perm_get_meta`, kiểm tra quyền `READ` hoặc `SHARE`, đổi `user_id` sang `username` và trả `200 OK`.
-- **Bước 4 (Client UI):** Mở **Hộp thoại phân quyền** (SRS §6.3, FR-7.6) với ma trận `r`/`w`/`s`, radio `Riêng tư`/`Chia sẻ`/`Công khai`, danh sách `share_list` và checkbox *"Áp dụng cho toàn bộ bên trong thư mục"*.
-- **Bước 5 (Client Net):** Bấm **[ Lưu ]** → gửi `PERM_SET` với `perm_bits`, `level`, `recursive`. Thêm hoặc xóa một người trong danh sách được gửi **ngay** thành yêu cầu `PERM_SET` riêng (`grant_user` + `grant_mask`, hoặc `revoke_user`), không chờ bấm Lưu.
+- **Bước 4 (Client UI):** Mở **Hộp thoại phân quyền kiểu Google Drive** (SRS §6.3, FR-7.6) với 3 mức `Riêng tư`/`Chia sẻ`/`Công khai` kèm nhãn mô tả động, checkbox `Bảo vệ chỉ đọc` (Owner-only bits `0600`/`0700` hoặc `0400`/`0500`, xóa sạch `0077` chống lộ quyền nhóm), khung `Chia sẻ đích danh` (chỉ hiện khi chọn `Chia sẻ`) dùng dropdown vai trò (`Viewer (Read)` / `Editor (Read & Write)`), và checkbox *"Áp dụng cho toàn bộ bên trong thư mục"* (mặc định bật cho thư mục).
+- **Bước 5 (Client Net):** Bấm **[ Lưu ]** → gửi `PERM_SET` với `perm_bits`, `level`, `recursive`. Bấm **[ Thêm ]** trong danh sách chia sẻ gửi **ngay** yêu cầu nguyên tử `fsp_client_grant_perm_ex` (đồng thời đặt `level="SHARED"`, cập nhật `perm_bits` Owner-only, cấp `grant_user` + `grant_mask`, kèm `recursive`), không cần bấm Lưu trước. Bấm **[ Xóa ]** gửi `revoke_user` ngay.
 - **Bước 6 (Server Check):** Theo thứ tự: `token` (`401`) → `path` (`400`/`403`) → có bản ghi quyền (`404`) → quyền `SHARE` (`403`) → giá trị các trường (`400`) → `grant_user`/`revoke_user` tồn tại (`404`).
 - **Bước 7 (Server Save):** `fsp_perm_update()` giữ `g_perm_lock` một lần, kiểm tra lại quyền `SHARE`, áp dụng grant → revoke → `perm` → `level` → đệ quy, rồi ghi `storage/permissions.json` một lần (`.tmp` → `fsync` → `rename`). Thứ tự khóa: `g_perm_lock` → `g_user_lock`.
 - **Bước 8 (Server & Client):** Trả `200 OK`; client đóng hộp thoại khi Lưu và làm mới ngăn Remote (`UC04`).
@@ -253,7 +253,11 @@ erDiagram
 ---
 
 #### 11. Yêu cầu Hành vi Giao diện GTK & CLI
-- **GTK (`gui_dialogs.c`):** Hộp thoại phân quyền (SRS §6.3, FR-7.6) với các ô tick `r`/`w`/`s`, radio mức chia sẻ, ô thêm/xóa `username` + quyền `r`/`w`/`s`, checkbox đệ quy.
+- **GTK (`gui_dialogs.c`):** Hộp thoại phân quyền tối giản kiểu Google Drive (SRS §6.3, FR-7.6):
+  - Radio chọn mức `Private` / `Shared` / `Public` kèm dòng giải thích động; khung `Shared with` tự ẩn khi không chọn `Shared`.
+  - Checkbox `Read-only protection` cho chủ sở hữu (tự sinh Owner-only bits `0600`/`0700` hoặc `0400`/`0500`, xóa bit Group/Others `0077` để tránh lọt quyền chia sẻ theo nhóm).
+  - Dropdown vai trò (`Viewer (Read)` / `Editor (Read & Write)`) thay cho 3 ô tick rời; nút **Add** gọi nguyên tử `fsp_client_grant_perm_ex` (`level="SHARED"` + `perm_bits` + `grant` + `recursive`); checkbox đệ quy mặc định bật với thư mục.
+  - Người chỉ có quyền `READ` (không phải owner và `can_share == false`) chỉ xem được thông tin quyền ở chế độ chỉ đọc, không thể bấm Lưu/Thêm/Xóa.
 - **Chống bấm đúp:** `perm_set_req_id` khác 0 thì các nút Lưu/Thêm/Xóa bị khóa (`perm_set_busy`); kết quả chỉ được nhận nếu `req_id` khớp. Trong lúc chờ `PERM_GET`, `perm_get_req_id` khóa nút Quyền.
 - **Đa ngôn ngữ:** nhãn và thông báo lấy từ `fsp_i18n`, mặc định tiếng Anh, tùy chọn tiếng Việt.
 - **CLI:**

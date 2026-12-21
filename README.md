@@ -16,7 +16,7 @@ Dự án xây dựng một hệ thống chia sẻ tệp tin trực tuyến hoàn
 * **Cơ chế Điều phối Sự kiện (Event Dispatcher)**: Định tuyến gói tin theo tên sự kiện (`AUTH_LOGIN`, `DIR_LIST`, `FILE_UPLOAD_REQ`...) qua bảng con trỏ hàm C.
 * **Hệ thống Quản lý Người dùng & Phân quyền POSIX/Linux**: Đăng ký, đăng nhập bảo mật (Salted SHA-256 + CSPRNG salt), phân quyền 9-bit Owner-Group-Others ($rwsrwsrws$) kết hợp mức độ chia sẻ Private / Shared (với `share_list`) / Public.
 * **Truyền Tệp & Thư mục Khối lớn**: Chunking $64\text{ KB}$ kèm header nhị phân 88-byte, kiểm tra CRC32 từng chunk (file tạm `.part`), truyền bằng bộ đệm cố định không làm RAM tăng theo kích thước file, hỗ trợ truyền đệ quy cả cây thư mục qua Manifest.
-* **Giao diện Trực quan (Desktop GUI)**: Ứng dụng Desktop viết bằng **C11 + GTK 3** bố cục 2 ngăn (Local/Remote) giống FileZilla, tách biệt luồng giao diện (UI Thread) và luồng mạng (Worker Thread qua `pthread` + `g_idle_add`), dùng chung 100% thư viện C socket & framing với Server.
+* **Giao diện Trực quan (Desktop GUI)**: Ứng dụng Desktop viết bằng **C11 + GTK 3** bố cục 2 ngăn (Local/Remote) giống FileZilla, tách biệt luồng giao diện (UI Thread) và luồng mạng (Worker Thread qua `pthread` + `g_idle_add`), tích hợp hộp thoại Phân quyền kiểu Google Drive, hộp thoại Cây thư mục đích (**Folder Picker** + `+ New Folder` + xử lý trùng tên **Keep Both / Overwrite**) cho Copy/Move, và song ngữ EN/VI trực tiếp.
 * **Hạ tầng CI/CD Chuẩn Công nghiệp**: Tự động hóa kiểm tra định dạng code (`clang-format`), biên dịch CMake, kiểm tra an toàn bộ nhớ (`AddressSanitizer`, `UBSan`) và chạy bộ kiểm thử tự động (`CTest`).
 
 ---
@@ -35,11 +35,11 @@ file-sharing-project/
 ├── README.md                     # Hướng dẫn dự án, setup môi trường & Git workflow
 ├── docs/                         # BỘ TÀI LIỆU CHUẨN MỰC CỦA DỰ ÁN
 │   ├── README.md                 # [BẮT BUỘC ĐỌC ĐẦU TIÊN] Hướng dẫn đọc tài liệu & Bàn giao nhiệm vụ
-│   ├── WBS.md                    # Phân rã Công việc & Checklist 4 thành viên (v2.1)
+│   ├── WBS.md                    # Phân rã Công việc & Checklist 4 thành viên (v2.3)
 │   ├── pdf-document/             # Tài liệu đặc tả & thiết kế chính thức
-│   │   ├── SRS.md                # Bản Đặc tả Yêu cầu Phần mềm (v3.1 - Nguồn sự thật duy nhất)
-│   │   └── SDD.md                # Bản Thiết kế Phần mềm (v2.1 - HLD + LLD)
-│   ├── uc-details/               # Đặc tả chi tiết 13 UC (v1.0) + UC-CHECKLIST.md + NFR-CHECKLIST.md
+│   │   ├── SRS.md                # Bản Đặc tả Yêu cầu Phần mềm (v3.4 - Nguồn sự thật duy nhất)
+│   │   └── SDD.md                # Bản Thiết kế Phần mềm (v2.3 - HLD + LLD As-Built)
+│   ├── uc-details/               # Đặc tả chi tiết 13 UC + UC-CHECKLIST.md + NFR-CHECKLIST.md (28 NFR)
 │   ├── reviews/                  # Biên bản code review các PR
 │   ├── archive/                  # Tài liệu lưu trữ (LEARNING-ROADMAP, CICD, PRESENTATION-SLIDES)
 │   └── TDD/                      # Quy chuẩn Kiểm thử Đối kháng (6 Adversarial Probes) & mẫu test C11
@@ -51,7 +51,7 @@ file-sharing-project/
 │   └── client/                   # Headers dành riêng cho Client (SDK, CLI, client_net & GTK GUI)
 ├── src/                          # MÃ NGUỒN THỰC THI
 │   ├── common/                   # Thư viện cốt lõi dùng chung (Socket, Framing, CRC32, JSON, SHA-256)
-│   ├── server/                   # FSP Server Daemon (1 thread/client, Dispatcher, Auth, Perm, VFS, Transfer; Folder Manifest & Search còn ở M3.4–M3.5)
+│   ├── server/                   # FSP Server Daemon (1 thread/client, Dispatcher, Auth, Perm, VFS + Copy/Move, Transfer, Folder Manifest & Search)
 │   ├── client_api/               # Client SDK dùng chung cho CLI và GTK GUI (`fsp_client_api.c`)
 │   ├── client_cli/               # Công cụ dòng lệnh CLI phục vụ kiểm thử tự động/thủ công
 │   ├── client_net.c              # Tầng mạng đa luồng Client (FIFO queue + worker pthread + callback seam)
@@ -69,8 +69,8 @@ file-sharing-project/
 | Thành viên | MSSV | Phụ trách chính | Module cốt lõi (C11) | Checklist & Báo cáo SDD |
 | :--- | :---: | :--- | :--- | :--- |
 | **Trần Sỹ Nguyên** | 20235985 | **M1: Core Network Engine** | Raw POSIX TCP Socket, Framing 42-byte, `send_exact`/`recv_exact`, Event Dispatcher, Server 1 thread/client, Heartbeat | [docs/WBS.md](docs/WBS.md) (M1) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 4) |
-| **Bùi Đức Hiếu** | 20235931 | **M2: Auth & Permissions** | Quản lý User, Salted SHA-256, Session Token, Thuật toán phân quyền Linux 9-bit bước 0–7, `PERM_GET`/`PERM_SET` đệ quy | [docs/WBS.md](docs/WBS.md) (M2) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 5) |
-| **Vũ Nhật Minh Dương** | 20235925 | **M3: Filesystem & Transfer** | Virtual Sandbox (`realpath`), Lệnh FTP, Chunking 64KB, Truyền Folder đệ quy qua Manifest, Tìm kiếm lọc theo quyền | [docs/WBS.md](docs/WBS.md) (M3) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 6) |
+| **Bùi Đức Hiếu** | 20235931 | **M2: Auth & Permissions** | Quản lý User, Salted SHA-256, Session Token, Thuật toán phân quyền Linux 9-bit 7 bước 0–6, `PERM_GET`/`PERM_SET` đệ quy | [docs/WBS.md](docs/WBS.md) (M2) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 5) |
+| **Vũ Nhật Minh Dương** | 20235925 | **M3: Filesystem & Transfer** | Virtual Sandbox (`realpath`), Lệnh FTP + Copy/Move (`conflict` modes), Chunking 64KB, Truyền Folder đệ quy qua Manifest, Tìm kiếm lọc theo quyền | [docs/WBS.md](docs/WBS.md) (M3) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 6) |
 | **Hà Đức Dương** | 20235923 | **M4: Client GUI & Integration** | GTK 3 Desktop Client (C11), Đa luồng UI (`pthread` + `g_idle_add`), Transfer Manager, Permission UI, CLI test client | [docs/WBS.md](docs/WBS.md) (M4) & [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) (Chương 7) |
 
 ---
@@ -152,7 +152,7 @@ Dự án tích hợp sẵn hệ thống CI/CD tự động bằng **GitHub Actio
 
 ## 7. TÀI LIỆU QUAN TRỌNG CẦN ĐỌC TRƯỚC KHI CODE
 1. 🧭 **Hướng dẫn Bàn giao & Đọc Tài liệu**: Đọc [docs/README.md](docs/README.md) **đầu tiên** để nắm bản đồ tài liệu, 6 nguyên tắc cứng và bảng phân công cá nhân.
-2. 📄 **Đặc tả Yêu cầu Phần mềm**: Đọc [docs/pdf-document/SRS.md](docs/pdf-document/SRS.md) v3.1 để nắm chắc 7 yêu cầu chức năng bắt buộc, 27 NFR và bảng truy vết.
+2. 📄 **Đặc tả Yêu cầu Phần mềm**: Đọc [docs/pdf-document/SRS.md](docs/pdf-document/SRS.md) v3.4 để nắm chắc 7 yêu cầu chức năng bắt buộc, 28 NFR và bảng truy vết.
 3. 🎓 **Lộ trình Kiến thức & Kế hoạch 2 tuần**: Đọc [docs/archive/LEARNING-ROADMAP.md](docs/archive/LEARNING-ROADMAP.md) để tự kiểm tra kiến thức và chuẩn bị 11 câu hỏi phản biện.
 4. 📋 **Checklist Nhiệm vụ 4 Thành viên**: Đọc [docs/WBS.md](docs/WBS.md) để theo dõi tiến độ theo từng mốc.
 5. 📘 **Bản Thiết kế Phần mềm (HLD + LLD)**: Xem [docs/pdf-document/SDD.md](docs/pdf-document/SDD.md) và tự hoàn thiện chương được phân công.

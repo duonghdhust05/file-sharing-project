@@ -1,12 +1,12 @@
 # CHECKLIST USE CASE CHÍNH THỨC & RÀ SOÁT TIẾN ĐỘ DỰ ÁN
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.3
+* **Nguồn sự thật yêu cầu:** [SRS.md](../pdf-document/SRS.md) v3.4
 * **Checklist NFR chính thức (28 NFR):** [NFR-CHECKLIST.md](NFR-CHECKLIST.md)
 * **Quyết định kiến trúc (ADR):** [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)
-* **Đặc tả chi tiết từng UC (v1.0):** [uc-details/README.md](README.md)
-* **Phân công & WBS:** [WBS.md](../WBS.md) v2.1
-* **Ngày rà soát hiện trạng repo:** `2026-12-18` (nhánh `develop` — hoàn tất **13/13 UC** `UC01`–`UC13`, **28/28 NFR** gồm **11 mục Wave 2 C11 Hardening**, **ADR-0001 (`NFR-D4` Resilience & Failover)** và **ADR-0002 (Multi-User Hardening & Split-Brain Lock)**; kiểm chứng **16/16 CTest** nhanh + `FSP_M3_Transfer_Large` 500 MB qua `clang-format` 18.1.3, `Release` + GTK 3, `Debug ASan+UBSan`, `TSan` và `scripts/check_docs_governance.py`)
+* **Đặc tả chi tiết từng UC (v1.5–1.6 As-Built):** [uc-details/README.md](README.md)
+* **Phân công & WBS:** [WBS.md](../WBS.md) v2.3
+* **Ngày rà soát hiện trạng repo:** `2026-12-21` (nhánh `develop` — hoàn tất **13/13 UC** `UC01`–`UC13` gồm `FS_COPY`/`FS_MOVE` + conflict modes + Folder Picker `+ New Folder` + giao diện Phân quyền kiểu Google Drive, **28/28 NFR** gồm **11 mục Wave 2 C11 Hardening**, **ADR-0001 (`NFR-D4` Resilience & Failover)** và **ADR-0002 (Multi-User Hardening & Split-Brain Lock)**; kiểm chứng **17/17 CTest** qua `clang-format` 18.1.3, `Release` + GTK 3, `Debug ASan+UBSan`, `TSan` và `scripts/check_docs_governance.py`)
 
 > **Quy ước trạng thái:**
 > `[x]` Hoàn thành ở tầng tương ứng · `[~]` Đã có một phần / còn thiếu chi tiết tích hợp · `[ ]` Chưa triển khai
@@ -23,13 +23,13 @@
 | **UC04** | [Liệt kê nội dung thư mục (`ls`)](UC04-liet-ke-thu-muc.md) | R2 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`vfs_resolve`, `DIR_LIST` TSV `username`, ẩn `.part`/symlink)* |
 | **UC05** | [Đổi thư mục hiện tại (`cd`, `pwd`)](UC05-doi-thu-muc-hien-tai.md) | R2 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`DIR_PWD`/`DIR_CHANGE` khóa `"path"`, Probe 5)* |
 | **UC06** | [Tạo thư mục (`mkdir`)](UC06-tao-thu-muc.md) | R2 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`DIR_MKDIR` trả `201`, quyền `0755` `PRIVATE`)* |
-| **UC07** | [Xóa (`rm`) / Đổi tên (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`FS_DELETE`/`FS_RENAME` kèm rollback nguyên tử)* |
+| **UC07** | [Xóa (`rm`), Đổi tên (`mv`), Sao chép (`cp`) & Di chuyển (`mv`)](UC07-xoa-doi-ten.md) | R2 | SHOULD | M3 + M4 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`FS_DELETE`/`FS_RENAME`/`FS_MOVE`/`FS_COPY` + `conflict` `fail`/`rename`/`overwrite`, rollback nguyên tử, Folder Picker + `+ New Folder`)* |
 | **UC08** | [Upload một file](UC08-upload-file.md) | R3 | MUST | M3 + M1 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(64 KB, `.part` + `linkat`, Probe 4, 500 MB O(1) RAM)* |
 | **UC09** | [Download một file](UC09-download-file.md) | R3 | MUST | M3 + M1 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(64 KB + CRC32, kiểm tra `READ`/phiên từng chunk)* |
 | **UC10** | [Upload cả thư mục](UC10-upload-thu-muc.md) | R4 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(Manifest 2 pha + rollback, bỏ symlink, test 3 cấp 20 file + 0-byte + `409`)* |
 | **UC11** | [Download cả thư mục](UC11-download-thu-muc.md) | R4 | MUST | M3 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(Manifest lọc `READ`, báo `skipped`, Zero-Leak file `PRIVATE` `0666`)* |
 | **UC12** | [Tìm kiếm file theo tên + tải từ kết quả](UC12-tim-kiem-file.md) | R5 | MUST | M3 + M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`fsp_search.c`, lọc `READ` Zero-Leak, `<= 100`, TSV `username`, include `UC09`)* |
-| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c`)* |
+| **UC13** | [Xem / đặt quyền và mức chia sẻ](UC13-phan-quyen-chia-se.md) | R6 | MUST | M2 | [x] | [x] | [x] | [x] | [x] | **Hoàn thành** *(`PERM_GET`/`PERM_SET` đủ `perm_bits`, `level`, `recursive`, `share_list` TSV `username\tmask`, CLI `share`/`unshare`, GTK `gui_dialogs.c` kiểu Google Drive + Owner-only bits)* |
 
 ### Ghi chú kỹ thuật phát hiện khi rà soát mã nguồn (`Wave 1 + Wave 2 + ADR-0001 + ADR-0002` đã hoàn tất)
 1. **Wave 2 — Tier 2 C11 Hardening (11/11 mục `[x]` trong [NFR-CHECKLIST.md](NFR-CHECKLIST.md)):** Đã hoàn tất đầy đủ `NFR-A5b..d`, `NFR-C2b..d`, `NFR-D3b`, `NFR-E3b`, `NFR-E4b`, `NFR-G5`, `NFR-G6`.
@@ -79,11 +79,11 @@
   - [x] Client API `fsp_client_mkdir` + CLI (`mkdir`) + `client_net` (`CMD_MKDIR`)
   - [x] Server handler `DIR_MKDIR` (`WRITE` trên cha, `mkdirat`, `fsp_perm_register` `0755` `PRIVATE`)
   - [x] Nút `[Thư mục mới]` trên GTK GUI (`gui_main.c` — M4.4)
-- **UC07 — Xóa / Đổi tên (`FS_DELETE`, `FS_RENAME` — SHOULD)**
+- **UC07 — Xóa / Đổi tên / Sao chép / Di chuyển (`FS_DELETE`, `FS_RENAME`, `FS_COPY`, `FS_MOVE` — SHOULD)**
   - [x] Đặc tả chuẩn tại [UC07-xoa-doi-ten.md](UC07-xoa-doi-ten.md)
-  - [x] Client API `fsp_client_delete` & `fsp_client_rename` + CLI (`rm`, `mv`) + `client_net` (`CMD_DELETE`, `CMD_RENAME`)
-  - [x] Server handler `FS_DELETE` (file / thư mục rỗng + `fsp_perm_remove`) & `FS_RENAME` (cùng thư mục + `fsp_perm_rename` rollback nguyên tử)
-  - [x] Nút thao tác `[Đổi tên]` / `[Xóa]` trên GTK GUI (`gui_main.c` — M4.4)
+  - [x] Client API `fsp_client_delete`, `fsp_client_rename`, `fsp_client_copy_ex`, `fsp_client_move_ex` + CLI (`rm`, `mv [-f|-r]`, `cp [-f|-r]`) + `client_net` (`CMD_DELETE`, `CMD_RENAME`, `CMD_COPY`, `CMD_MOVE`)
+  - [x] Server handler `FS_DELETE`, `FS_RENAME`, `FS_COPY` (streaming 64 KB + Zero-Leak), `FS_MOVE` (xuyên thư mục) + chế độ trùng tên `fail`/`rename`/`overwrite` kèm rollback nguyên tử
+  - [x] Nút thao tác `[Đổi tên]` / `[Sao chép]` / `[Di chuyển]` / `[Xóa]`, hộp thoại **Folder Picker** (`+ New Folder`) và hộp thoại **Duplicate Name** trên GTK GUI (`gui_main.c`, `gui_dialogs.c`)
 
 ### Nhóm R3 — Upload / Download một file (`UC08`–`UC09`)
 - **UC08 — Upload một file (`FILE_UPLOAD_REQ`, `FILE_CHUNK`, `FILE_UPLOAD_FINISH` — MUST)**
@@ -123,7 +123,7 @@
   - [x] Test Probe 3 phủ bước 0–6 và `PRIVATE` bit `0666` (`tests/test_auth_permissions.c`)
   - [x] Đồng bộ `PERM_GET`/`PERM_SET` qua mạng: ràng buộc `ctx->token`, chuẩn hóa path ảo `fsp_vfs_normalize_virtual()`, thống nhất `"perm_bits"`, `"owner"`, `share_list` TSV (`username\tmask`), `grant_user`+`grant_mask` / `revoke_user` (`404` khi user không tồn tại, `413` khi đầy 32 ACL, `recursive=true` qua `fsp_client_grant_perm()`/`fsp_client_revoke_perm()`; test loopback `tests/test_client_api.c`, `test_client_net.c`)
   - [x] CLI (`chmod`, `share`, `unshare`, `getperm`) + `client_net` (`CMD_PERM_GET`, `CMD_PERM_SET`, `CMD_PERM_GRANT`, `CMD_PERM_REVOKE`)
-  - [x] Hộp thoại Phân quyền GTK (`gui_dialogs.c` — M4.6, `FR-7.6`: `r/w/s`, mức chia sẻ, danh sách chia sẻ `Thêm`/`Xóa` theo `username`, đệ quy)
+  - [x] Hộp thoại Phân quyền GTK kiểu Google Drive (`gui_dialogs.c` — M4.6, `FR-7.6`: `Private`/`Shared`/`Public` kèm mô tả động, `Read-only protection` sinh Owner-only bits, dropdown vai trò `Viewer`/`Editor`, nút `Add` nguyên tử qua `fsp_client_grant_perm_ex`, đệ quy mặc định bật cho thư mục)
 
 ### Nhóm Nền tảng & Tích hợp cuối (`R7` + NFR)
 - [x] **M1 Core:** Socket `send_exact`/`recv_exact`, Frame 42B + CRC32, Dispatcher, Server `1 thread/client`, `PING`/`PONG` (`tests/test_packet.c`, `tests/test_network_core.c`)

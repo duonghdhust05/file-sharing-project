@@ -1,12 +1,12 @@
 # BẢN THIẾT KẾ PHẦN MỀM (SOFTWARE DESIGN DOCUMENT - SDD)
 ## Dự án: Ứng dụng chia sẻ file Client-Server qua Socket (Topic 6 — Group 7)
 
-* **Phiên bản:** 2.1 (Đồng bộ [SRS.md](SRS.md) v3.1, 13 Use Case v1.0 & 27 NFR chính thức)
+* **Phiên bản:** 2.3 (Đồng bộ As-Built [SRS.md](SRS.md) v3.4, 13 Use Case, 28 NFR chính thức, `FS_COPY`/`FS_MOVE` + conflict modes, Folder Picker & Google Drive Permissions UI)
 * **Công nghệ:** C11, POSIX TCP socket, `pthread`, GTK 3, CMake
 * **Nhóm 7:** Trần Sỹ Nguyên (20235985), Bùi Đức Hiếu (20235931), Vũ Nhật Minh Dương (20235925), Hà Đức Dương (20235923)
 * **Tài liệu liên kết:** [UC-CHECKLIST.md](../uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](../uc-details/NFR-CHECKLIST.md) · [uc-details/](../uc-details/README.md)
 
-> SRS trả lời câu hỏi **"làm gì"**; SDD trả lời **"làm thế nào"**. Mọi mã yêu cầu (`FR-x`, `NFR-A..H`, `UC01`–`UC13`) tham chiếu tới SRS v3.3 (28 NFR chính thức = 20 MUST + 8 SHOULD, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md), [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). §1–§4 đồng bộ As-Built theo `develop` (Wave 1 — M1).
+> SRS trả lời câu hỏi **"làm gì"**; SDD trả lời **"làm thế nào"**. Mọi mã yêu cầu (`FR-x`, `NFR-A..H`, `UC01`–`UC13`) tham chiếu tới SRS v3.4 (28 NFR chính thức = 20 MUST + 8 SHOULD, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md), [ADR-0002](../adrs/0002-multi-user-session-cap-and-storage-lock.md)). Toàn bộ §1–§9 đã đồng bộ As-Built theo `develop`.
 
 ---
 
@@ -232,6 +232,8 @@ Các trường số nguyên trong `FileChunkHeader` cũng gửi dạng **big-end
 | `DIR_MKDIR` | `token`, `path` | 201 | 401, 403, 409 | M3 |
 | `FS_DELETE` | `token`, `path` | 200 | 401, 403, 404, 409 (thư mục không rỗng) | M3 |
 | `FS_RENAME` | `token`, `path`, `new_name` | 200 | 401, 403, 404, 409 | M3 |
+| `FS_COPY` | `token`, `path`, `dest_path`, `conflict`? (`"fail"` \| `"rename"` \| `"overwrite"`, mặc định `"fail"`) | 201 `{"path":…,"copied":N,"skipped":K}` | 400 (tự lồng / conflict sai), 401, 403, 404, 409 (trùng đích / khác kiểu / đang truyền), 413 | M3 |
+| `FS_MOVE` | `token`, `path`, `dest_path`, `conflict`? (`"fail"` \| `"rename"` \| `"overwrite"`, mặc định `"fail"`) | 200 `{"path":…}` | 400 (tự lồng / conflict sai), 401, 403, 404, 409 (trùng đích / khác kiểu / đang truyền), 500 | M3 |
 | `FILE_UPLOAD_REQ` | `token`, `path` (đích, gồm tên file), `size` (≥ 0) | 200 `{"transfer_id":…,"chunk_size":65536,"total_chunks":N}` | 400, 401, 403 (thiếu `WRITE`, `/`, đuôi `.part`), 409 (đã tồn tại, đang upload trùng đích, kết nối đã có upload), 500 | M3 |
 | *(client → server)* `FILE_CHUNK` | frame `type=3`, payload = `FileChunkHeader` + dữ liệu | *(không phản hồi từng chunk)* | `ERROR_RESP` 400 (sai id/thứ tự/độ dài/CRC), 401 (mất phiên), 403 (mất `WRITE`), 500 (ghi đĩa) → phiên bị hủy, xóa `.part` | M3 |
 | `FILE_UPLOAD_FINISH` | `token`, `transfer_id` | 201 `{"path":…}` (commit `linkat`) | 400 (thiếu chunk/sai id), 401, 403, 409 (đích xuất hiện trước `linkat`), 500 | M3 |
@@ -243,7 +245,7 @@ Các trường số nguyên trong `FileChunkHeader` cũng gửi dạng **big-end
 | `PERM_SET` | `token`, `path`, và các trường tùy chọn: `perm_bits` hoặc `perm`, `level`, `grant_user`+`grant_mask` (1–7), `revoke_user`, `recursive` (`true`/`false`) | 200 (không có trường bổ sung) | 400, 401, 403, 404, 413, 500 | M2 |
 | `PING` / `PONG` | frame `type=6/7`, không payload | — | — | M1 |
 
-> `FOLDER_UPLOAD_REQ` là yêu cầu duy nhất có nhiều dòng; dòng đầu vẫn là JSON phẳng. Tất cả tên sự kiện đã có sẵn trong `FSPProtocol.h` — **không cần thêm sự kiện mới**.
+> `FOLDER_UPLOAD_REQ` là yêu cầu duy nhất có nhiều dòng; dòng đầu vẫn là JSON phẳng. Toàn bộ tên sự kiện (bao gồm `FS_COPY`, `FS_MOVE`) nằm cố định trong `include/common/FSPProtocol.h` với `FSPHeader` 42 byte và `FileChunkHeader` 88 byte bất biến.
 
 ### 3.5 Trình tự upload một file (UC08)
 
@@ -478,8 +480,10 @@ vfs_resolve(cwd, input, must_exist, out_vpath, out_realpath):
 | `DIR_LIST` | `opendir/readdir/stat`, bỏ `.`/`..` và file `*.part`; mỗi mục lấy metadata quyền từ M2 | `READ` trên thư mục |
 | `DIR_CHANGE` | `vfs_resolve(must_exist)`, phải là thư mục | `READ` trên thư mục đích |
 | `DIR_MKDIR` | `mkdir(real, 0755)` + `perm_register` | `WRITE` trên thư mục cha |
-| `FS_DELETE` | `unlink` hoặc `rmdir` (chỉ thư mục rỗng) + `perm_unregister` | `WRITE` trên mục bị xóa |
-| `FS_RENAME` | `rename` trong cùng thư mục + `perm_rename` | `WRITE` trên mục bị đổi tên |
+| `FS_DELETE` | `unlinkat` hoặc `unlinkat(..., AT_REMOVEDIR)` (chỉ thư mục rỗng) + `fsp_perm_remove` (chặn gốc bảo vệ) | `WRITE` trên mục bị xóa |
+| `FS_RENAME` | `renameat` trong cùng thư mục + `fsp_perm_rename` rollback nguyên tử | `WRITE` trên mục bị đổi tên |
+| `FS_COPY` | Streaming 64 KB (`.part` + `linkat`/`renameat`), đệ quy thư mục Zero-Leak (giới hạn 64 cấp, `fsp_perm_register_inherit`), hỗ trợ `"conflict": "fail"\|"rename"\|"overwrite"` (kiểm quyền `WRITE` toàn cây đích + backup `.fsp_bak.part` rollback) | `READ` nguồn + `WRITE` cha đích (+ `WRITE` cây đích nếu ghi đè) |
+| `FS_MOVE` | `renameat` xuyên thư mục + `fsp_perm_rename` / `fsp_perm_remove_subtree`, chặn tự lồng (`400`) & gốc bảo vệ (`403`), hỗ trợ `"conflict": "fail"\|"rename"\|"overwrite"` với backup `.fsp_bak.part` rollback | `WRITE` nguồn + `WRITE` cha đích (+ `WRITE` cây đích nếu ghi đè) |
 
 ### 6.3 Truyền file
 ```c
@@ -522,7 +526,7 @@ Kiến trúc phía Client tách thành **4 lớp độc lập** (`CMakeLists.txt
 
 | Lớp | Thư viện / Binary | File nguồn chính | Vai trò |
 | :--- | :--- | :--- | :--- |
-| **1. Client SDK & i18n** | `libfsp_client_api.a` | `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c` | Đóng gói giao thức FSP (21 thao tác mạng), streaming 64 KB + mở `.part` trước `FILE_DOWNLOAD_REQ` (chống desync TCP) + CRC32, kiểm tra fail-closed tràn JSON/đường dẫn & `mode` octal trong `fsp_client_set_perm()` (giữ nguyên `sharing_level` nếu bỏ qua `level`), từ điển song ngữ **EN (mặc định) / VI (tùy chọn)** & định dạng lỗi theo ngữ cảnh (gồm `413` giới hạn 32 user ACL). |
+| **1. Client SDK & i18n** | `libfsp_client_api.a` | `src/client_api/fsp_client_api.c`, `src/client_api/fsp_i18n.c` | Đóng gói giao thức FSP (23 thao tác mạng gồm `fsp_client_copy_ex`, `fsp_client_move_ex`, `fsp_client_grant_perm_ex`), streaming 64 KB + mở `.part` trước `FILE_DOWNLOAD_REQ` (chống desync TCP) + CRC32, kiểm tra fail-closed tràn JSON/đường dẫn & `mode` octal trong `fsp_client_set_perm()` (giữ nguyên `sharing_level` nếu bỏ qua `level`), từ điển song ngữ **EN (mặc định) / VI (tùy chọn)** & định dạng lỗi theo ngữ cảnh (gồm `413` giới hạn 32 user ACL). |
 | **2. Luồng mạng & Resilience** | `libfsp_client_net.a` | `src/client_net.c` ([client_net.h](../../include/client/client_net.h)) | Worker `pthread` + hàng đợi FIFO + Keepalive/Reconnect Mode 2 + Active-Standby failover (`NFR-D4`, [ADR-0001](../adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md)). |
 | **3. Sans-IO UI Logic** | `libfsp_gui_login_logic.a`, `libfsp_gui_main_logic.a` | `src/client_gui/gui_login_logic.c`, `src/client_gui/gui_main_logic.c` | Kiểm tra hợp lệ form đăng nhập/đăng ký, máy trạng thái khóa `busy` theo `req_id`, hàng đợi truyền tải `%`, chuẩn hóa tham số tìm kiếm & phân quyền — tách hẳn GTK 3 để chạy `FSP_M4_GUI_Login` & `FSP_M4_GUI_Main`. |
 | **4. Giao diện GTK 3 & CLI** | `fsp_client_gui`, `fsp_client_cli` | `src/client_gui/gui_main.c`, `gui_login.c`, `gui_dialogs.c`; `src/client_cli/cli_cmd.c`, `cli_main.c` | Desktop GUI 2 ngăn kiểu FileZilla (build có điều kiện qua `pkg-config gtk+-3.0`) và CLI chạy độc lập không cần X11 (`NFR-H2`). |
@@ -532,7 +536,7 @@ Kiến trúc phía Client tách thành **4 lớp độc lập** (`CMakeLists.txt
 typedef enum {
     CMD_CONNECT = 0, CMD_DISCONNECT, CMD_PING,
     CMD_REGISTER, CMD_LOGIN, CMD_LOGOUT,
-    CMD_PWD, CMD_LIST, CMD_CD, CMD_MKDIR, CMD_DELETE, CMD_RENAME,
+    CMD_PWD, CMD_LIST, CMD_CD, CMD_MKDIR, CMD_DELETE, CMD_RENAME, CMD_COPY, CMD_MOVE,
     CMD_UPLOAD, CMD_DOWNLOAD, CMD_UPLOAD_DIR, CMD_DOWNLOAD_DIR,
     CMD_SEARCH, CMD_PERM_GET, CMD_PERM_SET, CMD_PERM_GRANT, CMD_PERM_REVOKE
 } client_cmd_type_t;
@@ -555,13 +559,14 @@ void          client_net_event_free(client_net_event_t *ev);
 | Màn hình / Hộp thoại | Widget chính & Ràng buộc an toàn UI |
 | :--- | :--- |
 | **Đăng nhập / Đăng ký** (`gui_login.c`) | `GtkGrid` (Server, Port, Username, Password max 128B), chọn ngôn ngữ `English` / `Tiếng Việt`, nút `[Sign In]` / `[Register]`, `GtkLabel` lỗi định dạng qua `fsp_i18n` (gồm cả `409` giới hạn 8 phiên PA1 và `401` lockout 5 phút). Khóa nút theo `req_id` chống double-submit (`NFR-F3`). |
-| **Màn hình chính** (`gui_main.c`) | Khởi động nhận `--lang en|vi` và `--backup host:port`; top-bar hiện `user@host:port \| Remote CWD` + trạng thái reconnect + chuyển đổi `EN ↔ VI` trực tiếp; `GtkPaned` 2 ngăn Local (`opendir`/`readdir` trực tiếp) và Remote (`GtkTreeView`/`GtkListStore`); `COMMAND LOG` (`GtkTextView`); `TRANSFER QUEUE` (`GtkCellRendererProgress`). Tự quay về màn hình đăng nhập khi `401` hoặc cạn reconnect. |
-| **Hộp thoại Phân quyền** (`gui_dialogs.c`) | Lưới 3×3 `GtkCheckButton` (`r`/`w`/`s` cho Owner/Group/Others), 3 `GtkRadioButton` (`Private`/`Shared`/`Public`), danh sách `share_list` theo `username` + `[Add]`/`[Remove]` (cắt khoảng trắng đầu/cuối `username` trước khi gửi, sao chép an toàn tránh overlap `perm_target_path`), checkbox đệ quy, `[Save]`/`[Cancel]`. |
+| **Màn hình chính** (`gui_main.c`) | Khởi động nhận `--lang en|vi` và `--backup host:port`; top-bar hiện `user@host:port \| Remote CWD` + trạng thái reconnect + chuyển đổi `EN ↔ VI` trực tiếp; `GtkPaned` 2 ngăn Local (`opendir`/`readdir` trực tiếp) và Remote (`GtkTreeView`/`GtkListStore`, click vùng trống hoặc nhấn `Esc` để hủy chọn, tự bật/tắt nút theo trạng thái chọn, thanh công cụ gồm Download / New Folder / Rename / Copy / Move / Delete / Permissions); `COMMAND LOG` (`GtkTextView`); `TRANSFER QUEUE` (`GtkCellRendererProgress`). Tự quay về màn hình đăng nhập khi `401` hoặc cạn reconnect. |
+| **Hộp thoại Phân quyền** (`gui_dialogs.c`) | Thiết kế tối giản kiểu Google Drive: 3 `GtkRadioButton` (`Private`/`Shared`/`Public`) kèm nhãn mô tả động, checkbox `Read-only protection` (tính Owner-only bits `0600`/`0700` hoặc `0400`/`0500`, xóa sạch `0077` chống lộ quyền nhóm), khung `Shared with` chỉ hiện khi chọn `Shared` với dropdown vai trò (`Viewer (Read)` / `Editor (Read & Write)`) + `[Add]` (gửi nguyên tử `fsp_client_grant_perm_ex` kèm `level="SHARED"` & `perm_bits`) / `[Remove]`, checkbox đệ quy (mặc định bật cho thư mục), `[Save]`/`[Cancel]`. |
+| **Hộp thoại Cây thư mục & Trùng tên** (`gui_dialogs.c`) | **Folder Picker** cho Copy/Move: `GtkTreeView` + `GtkTreeStore` lazy-load qua `CMD_LIST` (tuân thủ Zero-Leak, 2 gốc `Home` mở sẵn & `Server Root /`), ô sửa tên đích, nút **`+ New Folder`** tạo thư mục trực tiếp trên cây; khi server báo `409 Conflict` bật hộp thoại xác nhận **Keep Both (Auto-rename) / Overwrite / Cancel** (tự ẩn `Overwrite` nếu trùng nguồn & đích khi Copy). |
 | **Hộp thoại Tìm kiếm** (`gui_dialogs.c`) | `GtkEntry` từ khóa + đuôi file, `GtkTreeView` kết quả (`Path`, `Size`, `Owner` dạng `username`), nút `[Download Selected]` gọi trực tiếp `CMD_DOWNLOAD` (`UC09`). |
 
 ### 7.3 CLI Client (`fsp_client_cli` — `NFR-H2`)
 * Dùng chung `libfsp_client_api` + `libfsp_cli_core` + `libfsp_client_net`, không phụ thuộc GTK/X11; hỗ trợ cờ `--host`, `--port`, `--backup <host:port>` (tối đa 3 backup), `--lang en|vi` (mặc định `en`).
-* Đủ **22 lệnh** (`src/client_cli/cli_cmd.c`): `register`, `login`, `logout`, `ping`, `pwd`, `cd`, `ls`, `mkdir`, `rm`, `mv`, `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit | exit`. `chmod <path> <mode>` bỏ qua `[level]` giữ nguyên `sharing_level` hiện tại; `cd` hiển thị `cli->current_dir` đã chuẩn hóa từ server.
+* Đủ **23 lệnh** (`src/client_cli/cli_cmd.c`): `register`, `login`, `logout`, `ping`, `pwd`, `cd`, `ls`, `mkdir`, `rm`, `mv [-f|-r]` (đổi tên hoặc di chuyển xuyên thư mục), `cp [-f|-r]` (sao chép trên server), `put`, `get`, `putdir`, `getdir`, `find`, `chmod`, `share`, `unshare`, `getperm`, `lang`, `help`, `quit | exit`. `chmod <path> <mode>` bỏ qua `[level]` giữ nguyên `sharing_level` hiện tại; `cd` hiển thị `cli->current_dir` đã chuẩn hóa từ server.
 
 ### 7.4 Giới hạn đã biết phía Client (Rà soát Đợt 2 M4)
 * **Failover trên CLI (`RT-M4-11`):** `fsp_client_cli` (`cli_main.c`) sử dụng `--backup` để xoay vòng endpoint **tại thời điểm kết nối khởi đầu**; cơ chế tự kết nối lại giữa phiên (Chế độ 2) và Heartbeat chạy trong worker `client_net` của `fsp_client_gui`, không áp dụng cho vòng lặp đồng bộ của CLI.

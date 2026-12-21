@@ -12,20 +12,20 @@ Bộ tài liệu dự án được tổ chức theo cấp bậc chặt chẽ. Đ
 
 ```mermaid
 flowchart TD
-    A["1. docs/README.md<br><i>(Bạn đang đọc ở đây - Bản đồ & Bàn giao)</i>"] --> B["2. docs/pdf-document/SRS.md (v3.3)<br><i>(Nguồn sự thật duy nhất: Yêu cầu & Use Case)</i>"]
+    A["1. docs/README.md<br><i>(Bạn đang đọc ở đây - Bản đồ & Bàn giao)</i>"] --> B["2. docs/pdf-document/SRS.md (v3.4)<br><i>(Nguồn sự thật duy nhất: Yêu cầu & Use Case)</i>"]
     B --> C["3. docs/archive/LEARNING-ROADMAP.md<br><i>(Kiến thức nền, 6 nguyên tắc cứng & Ôn vấn đáp)</i>"]
-    C --> D["4. docs/WBS.md (v2.2)<br><i>(Checklist nhiệm vụ, Wave 1–3 & Kế hoạch 2 Đợt chốt dự án)</i>"]
-    C --> E["5. docs/pdf-document/SDD.md<br><i>(Thiết kế kỹ thuật: Cấu trúc hàm, frame, luồng)</i>"]
+    C --> D["4. docs/WBS.md (v2.3)<br><i>(Checklist nhiệm vụ, Wave 1–3 & Kế hoạch 2 Đợt chốt dự án)</i>"]
+    C --> E["5. docs/pdf-document/SDD.md (v2.3)<br><i>(Thiết kế kỹ thuật: Cấu trúc hàm, frame, luồng)</i>"]
     E --> F["6. AGENTS.md, docs/adrs/* & docs/TDD/*<br><i>(Contract-First TDD, tdd-refactor A–F, ADR-0001/0002, 6 Probes)</i>"]
 ```
 
 | Thứ tự đọc | Tập tin | Mục đích & Nội dung chính | Đối tượng cần đọc |
 |:---:|:---|:---|:---:|
 | **1** | [docs/README.md](README.md) *(file này)* | Lộ trình đọc, phân công tóm tắt, nguyên tắc phối hợp | **Cả 4 thành viên** |
-| **2** | [docs/pdf-document/SRS.md](pdf-document/SRS.md) *(v3.3)* | **Nguồn sự thật:** 7 yêu cầu gốc, phần mềm tham chiếu FileZilla, 13 use case, 28 NFR, bảng quyền bước 0–7 | **Cả 4 thành viên** (Bắt buộc) |
+| **2** | [docs/pdf-document/SRS.md](pdf-document/SRS.md) *(v3.4)* | **Nguồn sự thật:** 7 yêu cầu gốc, phần mềm tham chiếu FileZilla, 13 use case, 28 NFR, bảng quyền 7 bước 0–6 | **Cả 4 thành viên** (Bắt buộc) |
 | **3** | [docs/archive/LEARNING-ROADMAP.md](archive/LEARNING-ROADMAP.md) | 6 nguyên tắc kỹ thuật cứng, lộ trình tự học của từng người, kế hoạch 2 tuần, 11 câu hỏi giảng viên hay vặn | **Cả 4 thành viên** (Bắt buộc) |
-| **4** | [docs/WBS.md](WBS.md) *(v2.2)* | Checklist nhiệm vụ M1–M4, Wave 1–3 & **Kế hoạch 2 Đợt Đồng bộ + Red-Team (§6)** | **Cả 4 thành viên** |
-| **5** | [docs/pdf-document/SDD.md](pdf-document/SDD.md) | Thiết kế chi tiết hàm, struct, bảng sự kiện FSP, kiến trúc M1–M4 & quyết định chốt (§9) | Đọc kỹ chương module của mình |
+| **4** | [docs/WBS.md](WBS.md) *(v2.3)* | Checklist nhiệm vụ M1–M4, Wave 1–3 & **Kế hoạch 2 Đợt Đồng bộ + Red-Team (§6)** | **Cả 4 thành viên** |
+| **5** | [docs/pdf-document/SDD.md](pdf-document/SDD.md) *(v2.3)* | Thiết kế chi tiết hàm, struct, bảng sự kiện FSP, kiến trúc M1–M4 & quyết định chốt (§9) | Đọc kỹ chương module của mình |
 | **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", chu trình TDD (`plan-drift` → `adversarial-tdd` → `tdd-refactor` chuẩn A–F → `preflight-audit` + `check_docs_governance.py`), 6 Probes, ASan/TSan | Khi bắt đầu viết mã & test |
 | **7** | [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) · [ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](uc-details/README.md) | Tiến độ 13 UC, 28 NFR + Bản đồ Khái niệm + Quyết định kiến trúc & quy chuẩn Red-Team UC v2.0 | **Cả 4 thành viên** |
 | **8** | [CHECKPOINT-DEMO-GUIDE.md](CHECKPOINT-DEMO-GUIDE.md) | Sổ tay chạy Demo trực tiếp (13/13 UC + Failover + Multi-User QA + Slide & Speak Notes) | **Cả 4 thành viên** (Trước bảo vệ) |
@@ -81,7 +81,7 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
 
 ### 👨‍💻 THÀNH VIÊN 2: BÙI ĐỨC HIẾU (M2) — XÁC THỰC, PHIÊN & PHÂN QUYỀN
 > **Nhánh Git:** `feat/m2-auth-permissions`  
-> **Mục tiêu:** Quản lý tài khoản, mã hóa Salted SHA-256, Session Token, thuật toán kiểm tra quyền `can_access` (bước 0–7) và các lệnh `PERM_GET`/`PERM_SET` đệ quy.
+> **Mục tiêu:** Quản lý tài khoản, mã hóa Salted SHA-256, Session Token, thuật toán kiểm tra quyền `can_access` (7 bước 0–6) và các lệnh `PERM_GET`/`PERM_SET` đệ quy.
 
 #### 1. Tài liệu bắt buộc đọc theo thứ tự:
 1. [docs/SRS.md](pdf-document/SRS.md) Mục FR-1 (Quản lý User) và FR-6 (Phân quyền Linux 9-bit + Sharing Level).
@@ -104,12 +104,12 @@ Trước khi viết bất kỳ dòng mã nào, cả 4 thành viên phải thốn
   - Sinh token ngẫu nhiên 32 bytes (64 hex). Quản lý bảng phiên trong RAM có `pthread_mutex_t`.
   - Cung cấp `fsp_session_validate(token, &out_session)` trả về `-1` (`401`) nếu sai/hết hạn.
 * Module Permission (`fsp_perm.c`):
-  - Cài đặt hàm `fsp_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng bước 0–7** trong SRS FR-6.
-  - Cung cấp `fsp_perm_register()`, `fsp_perm_remove()`, `fsp_perm_rename()`.
+  - Cài đặt hàm `fsp_can_access(user_id, vpath, action)` chuẩn xác theo **Bảng 7 bước 0–6** trong SRS FR-6.
+  - Cung cấp `fsp_perm_register()`, `fsp_perm_remove()`, `fsp_perm_remove_subtree()`, `fsp_perm_rename()`.
   - Cung cấp `fsp_perm_set_recursive()` hỗ trợ cờ `recursive=true` để chia sẻ cả cây thư mục cho user khác trong 1 thao tác.
 * **Tiêu chí nghiệm thu:**
   - Vượt qua **Probe 2**: Token rỗng, token giả, token đã logout đều bị trả về `401`.
-  - Vượt qua **Probe 3**: Mỗi bước 0–7 có ít nhất 1 test case; file `PRIVATE` có bit `0666` vẫn chặn đứng người ngoài (`403`).
+  - Vượt qua **Probe 3**: Mỗi bước 0–6 có ít nhất 1 test case; file `PRIVATE` có bit `0666` vẫn chặn đứng người ngoài (`403`).
 
 ---
 
