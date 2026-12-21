@@ -29,6 +29,7 @@ flowchart TD
 | **6** | [AGENTS.md](../AGENTS.md) & [docs/TDD/](TDD/README.md) | 6 quy tắc "Cấm tuyệt đối", chu trình TDD (`plan-drift` → `adversarial-tdd` → `tdd-refactor` chuẩn A–F → `preflight-audit` + `check_docs_governance.py`), 6 Probes, ASan/TSan | Khi bắt đầu viết mã & test |
 | **7** | [UC-CHECKLIST.md](uc-details/UC-CHECKLIST.md) · [NFR-CHECKLIST.md](uc-details/NFR-CHECKLIST.md) · [ADR-0001](adrs/0001-nfr-d4-resilience-auto-reconnect-failover.md) · [ADR-0002](adrs/0002-multi-user-session-cap-and-storage-lock.md) · [uc-details/](uc-details/README.md) | Tiến độ 13 UC, 28 NFR + Bản đồ Khái niệm + Quyết định kiến trúc & quy chuẩn Red-Team UC v2.0 | **Cả 4 thành viên** |
 | **8** | [CHECKPOINT-DEMO-GUIDE.md](CHECKPOINT-DEMO-GUIDE.md) | Sổ tay chạy Demo trực tiếp (13/13 UC + Failover + Multi-User QA + Slide & Speak Notes) | **Cả 4 thành viên** (Trước bảo vệ) |
+| **9** | [docs/handbooks/README.md](handbooks/README.md) · [Onboarding & Setup](handbooks/common/onboarding-setup-guide.md) | Bộ Sổ tay Kỹ thuật Chuyên sâu 4 thành viên (2 tài liệu chung + 12/12 tài liệu Core Knowledge / HLD / LLD cho đủ M1–M4) | **Cả 4 thành viên** (Học sâu & Config) |
 
 ---
 
