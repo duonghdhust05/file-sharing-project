@@ -322,6 +322,66 @@ void gui_path_basename(const char *path, char *out, size_t out_size) {
     snprintf(out, out_size, "%s", slash ? (slash + 1) : tmp);
 }
 
+static void trim_trailing_slashes(const char *in, char *out, size_t out_size) {
+    snprintf(out, out_size, "%s", (in && in[0]) ? in : "/");
+    size_t len = strlen(out);
+    while (len > 1 && out[len - 1] == '/') {
+        out[--len] = '\0';
+    }
+}
+
+bool gui_path_is_same_or_descendant(const char *parent, const char *candidate) {
+    if (!parent || !candidate || parent[0] == '\0' || candidate[0] == '\0')
+        return false;
+    char p[GUI_PATH_MAX], c[GUI_PATH_MAX];
+    trim_trailing_slashes(parent, p, sizeof(p));
+    trim_trailing_slashes(candidate, c, sizeof(c));
+    if (strcmp(p, "/") == 0)
+        return c[0] == '/';
+    size_t plen = strlen(p);
+    return strncmp(c, p, plen) == 0 && (c[plen] == '\0' || c[plen] == '/');
+}
+
+gui_picker_check_t gui_picker_validate_dest(const char *src_path, bool src_is_dir,
+                                            const char *dest_dir, const char *dest_name,
+                                            bool is_move, char *out_full_dest, size_t out_size,
+                                            bool *out_same_path) {
+    if (out_full_dest && out_size > 0)
+        out_full_dest[0] = '\0';
+    if (out_same_path)
+        *out_same_path = false;
+    if (!src_path || !dest_dir || !dest_name || dest_name[0] == '\0')
+        return GUI_PICKER_ERR_INVALID_NAME;
+
+    size_t nlen = strlen(dest_name);
+    if (strcmp(dest_name, ".") == 0 || strcmp(dest_name, "..") == 0 ||
+        strchr(dest_name, '/') != NULL || strchr(dest_name, '\\') != NULL) {
+        return GUI_PICKER_ERR_INVALID_NAME;
+    }
+    if (nlen >= 5 && strcmp(dest_name + nlen - 5, ".part") == 0) {
+        return GUI_PICKER_ERR_INVALID_NAME;
+    }
+
+    char clean_src[GUI_PATH_MAX], clean_dir[GUI_PATH_MAX], joined[GUI_PATH_MAX * 2];
+    trim_trailing_slashes(src_path, clean_src, sizeof(clean_src));
+    trim_trailing_slashes(dest_dir, clean_dir, sizeof(clean_dir));
+    gui_path_join(clean_dir, dest_name, joined, sizeof(joined));
+    if (strlen(joined) >= GUI_PATH_MAX)
+        return GUI_PICKER_ERR_INVALID_NAME;
+    if (out_full_dest && out_size > 0)
+        snprintf(out_full_dest, out_size, "%s", joined);
+
+    bool same = (strcmp(clean_src, joined) == 0);
+    if (out_same_path)
+        *out_same_path = same;
+
+    if (src_is_dir && !same && gui_path_is_same_or_descendant(clean_src, joined))
+        return GUI_PICKER_ERR_SELF_SUBTREE;
+    if (is_move && same)
+        return GUI_PICKER_ERR_SAME_LOCATION;
+    return GUI_PICKER_OK;
+}
+
 void gui_format_size(bool is_dir, uint64_t size, char *out, size_t out_size) {
     if (!out || out_size == 0)
         return;
@@ -402,6 +462,10 @@ static const char *cmd_label(client_cmd_type_t t) {
             return "DELETE";
         case CMD_RENAME:
             return "RENAME";
+        case CMD_COPY:
+            return "COPY";
+        case CMD_MOVE:
+            return "MOVE";
         case CMD_UPLOAD:
             return "UPLOAD";
         case CMD_DOWNLOAD:
@@ -472,9 +536,14 @@ void gui_format_log_line_lang(const client_net_event_t *ev, char *out, size_t ou
         } else if (ev->cmd_type == CMD_SEARCH) {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_SEARCH_OK_FMT), label, ev->status,
                      ev->search_count);
-        } else if (ev->cmd_type == CMD_DOWNLOAD_DIR && ev->skipped > 0) {
+        } else if ((ev->cmd_type == CMD_DOWNLOAD_DIR || ev->cmd_type == CMD_COPY) &&
+                   ev->skipped > 0) {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_DL_DIR_SKIP_FMT), label,
                      ev->status, ev->skipped);
+        } else if ((ev->cmd_type == CMD_COPY || ev->cmd_type == CMD_MOVE) && ev->path[0] != '\0') {
+            char tagged[GUI_PATH_MAX + 16];
+            snprintf(tagged, sizeof(tagged), "%s %s", label, ev->path);
+            snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_OK_FMT), tagged, ev->status);
         } else {
             snprintf(out, out_size, fsp_i18n_tr(lang, FSP_MSG_LOG_OK_FMT), label, ev->status);
         }

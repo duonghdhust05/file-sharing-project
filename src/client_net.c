@@ -489,6 +489,16 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
         case CMD_RENAME:
             ev->status = fsp_client_rename(cli, cmd->arg1, cmd->arg2);
             break;
+        case CMD_COPY: {
+            size_t copied = 0;
+            ev->status = fsp_client_copy_ex(cli, cmd->arg1, cmd->arg2, cmd->conflict_mode, &copied,
+                                            &ev->skipped, ev->path, sizeof(ev->path));
+            break;
+        }
+        case CMD_MOVE:
+            ev->status = fsp_client_move_ex(cli, cmd->arg1, cmd->arg2, cmd->conflict_mode, ev->path,
+                                            sizeof(ev->path));
+            break;
         case CMD_UPLOAD:
             ev->status = fsp_client_upload_file(cli, cmd->arg1, cmd->arg2, on_net_progress, &pctx);
             break;
@@ -532,9 +542,9 @@ static void exec_cmd_on_worker(client_net_t *net, const client_cmd_t *cmd, clien
                                              cmd->arg3[0] ? cmd->arg3 : "PRIVATE", cmd->recursive);
             break;
         case CMD_PERM_GRANT:
-            ev->status =
-                fsp_client_grant_perm_with_level(cli, cmd->arg1, cmd->arg2, cmd->perm_mask,
-                                                 cmd->arg3[0] ? cmd->arg3 : NULL, cmd->recursive);
+            ev->status = fsp_client_grant_perm_ex(
+                cli, cmd->arg1, cmd->arg2, cmd->perm_mask, cmd->arg3[0] ? cmd->arg3 : NULL,
+                cmd->set_perm_bits ? (int)cmd->perm_bits : -1, cmd->recursive);
             break;
         case CMD_PERM_REVOKE:
             ev->status = fsp_client_revoke_perm(cli, cmd->arg1, cmd->arg2, cmd->recursive);

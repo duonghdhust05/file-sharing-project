@@ -1,3 +1,4 @@
+#include <gdk/gdkkeysyms.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,11 +172,20 @@ static void update_header_label(fsp_gui_app_t *app) {
     gtk_label_set_text(GTK_LABEL(app->lbl_conn_info), header);
 }
 
+static bool tree_has_selection(GtkWidget *tree) {
+    if (!tree)
+        return false;
+    GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(tree));
+    return sel && gtk_tree_selection_get_selected(sel, NULL, NULL);
+}
+
 static void sync_buttons_sensitivity(fsp_gui_app_t *app) {
     if (!app)
         return;
     gboolean nav_en = !app->main_state.nav_busy && app->logout_req_id == 0;
     gboolean op_en = !app->main_state.op_busy && app->logout_req_id == 0;
+    gboolean local_sel = tree_has_selection(app->tree_local);
+    gboolean remote_sel = tree_has_selection(app->tree_remote);
 
     if (app->btn_refresh)
         gtk_widget_set_sensitive(app->btn_refresh, nav_en);
@@ -183,26 +193,58 @@ static void sync_buttons_sensitivity(fsp_gui_app_t *app) {
         gtk_widget_set_sensitive(app->btn_remote_up, nav_en);
     if (app->btn_remote_home)
         gtk_widget_set_sensitive(app->btn_remote_home, nav_en);
-    if (app->btn_remote_group)
-        gtk_widget_set_sensitive(app->btn_remote_group,
-                                 nav_en && gui_main_has_group_workspace(&app->main_state));
     if (app->entry_remote_path)
         gtk_widget_set_sensitive(app->entry_remote_path, nav_en);
 
     if (app->btn_upload)
-        gtk_widget_set_sensitive(app->btn_upload, op_en);
+        gtk_widget_set_sensitive(app->btn_upload, op_en && local_sel);
     if (app->btn_download)
-        gtk_widget_set_sensitive(app->btn_download, op_en);
+        gtk_widget_set_sensitive(app->btn_download, op_en && remote_sel);
     if (app->btn_mkdir)
         gtk_widget_set_sensitive(app->btn_mkdir, op_en);
     if (app->btn_rename)
-        gtk_widget_set_sensitive(app->btn_rename, op_en);
+        gtk_widget_set_sensitive(app->btn_rename, op_en && remote_sel);
+    if (app->btn_copy)
+        gtk_widget_set_sensitive(app->btn_copy, op_en && remote_sel);
+    if (app->btn_move)
+        gtk_widget_set_sensitive(app->btn_move, op_en && remote_sel);
     if (app->btn_delete)
-        gtk_widget_set_sensitive(app->btn_delete, op_en);
+        gtk_widget_set_sensitive(app->btn_delete, op_en && remote_sel);
     if (app->btn_perm)
-        gtk_widget_set_sensitive(app->btn_perm, op_en && app->perm_get_req_id == 0);
+        gtk_widget_set_sensitive(app->btn_perm, op_en && app->perm_get_req_id == 0 && remote_sel);
     if (app->btn_search)
         gtk_widget_set_sensitive(app->btn_search, app->logout_req_id == 0);
+}
+
+static gboolean on_tree_button_press(GtkWidget *widget, GdkEventButton *event, gpointer user_data) {
+    (void)user_data;
+    if (!widget || !event || event->type != GDK_BUTTON_PRESS || event->button != 1)
+        return FALSE;
+    GtkTreePath *path = NULL;
+    if (!gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(widget), (gint)event->x, (gint)event->y, &path,
+                                       NULL, NULL, NULL)) {
+        GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
+        if (sel)
+            gtk_tree_selection_unselect_all(sel);
+        return FALSE;
+    }
+    gtk_tree_path_free(path);
+    return FALSE;
+}
+
+static gboolean on_tree_key_press(GtkWidget *widget, GdkEventKey *event, gpointer user_data) {
+    (void)user_data;
+    if (!widget || !event || event->keyval != GDK_KEY_Escape)
+        return FALSE;
+    GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(widget));
+    if (sel)
+        gtk_tree_selection_unselect_all(sel);
+    return TRUE;
+}
+
+static void on_tree_selection_changed(GtkTreeSelection *sel, gpointer user_data) {
+    (void)sel;
+    sync_buttons_sensitivity((fsp_gui_app_t *)user_data);
 }
 
 static void refresh_local_pane(fsp_gui_app_t *app) {
@@ -575,14 +617,6 @@ static void on_remote_home_clicked(GtkButton *button, gpointer user_data) {
     request_remote_cd(app, app->main_state.remote_home);
 }
 
-static void on_remote_group_clicked(GtkButton *button, gpointer user_data) {
-    (void)button;
-    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
-    if (!app || !gui_main_has_group_workspace(&app->main_state))
-        return;
-    request_remote_cd(app, app->main_state.remote_group);
-}
-
 static void on_remote_row_activated(GtkTreeView *tree, GtkTreePath *path, GtkTreeViewColumn *col,
                                     gpointer user_data) {
     (void)col;
@@ -694,6 +728,46 @@ static void on_rename_clicked(GtkButton *button, gpointer user_data) {
                               fsp_i18n_tr(app->lang, FSP_MSG_DLG_ERROR_TITLE),
                               fsp_i18n_tr(app->lang, FSP_MSG_DLG_NET_RENAME_ERR));
     }
+}
+
+static void on_copy_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing || app->main_state.op_busy)
+        return;
+
+    char name[GUI_NAME_MAX];
+    bool is_dir = false;
+    if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_COPY));
+        return;
+    }
+
+    char src_path[GUI_PATH_MAX];
+    gui_path_join(app->main_state.remote_cwd, name, src_path, sizeof(src_path));
+    gui_dialog_picker_open(app, false, src_path, name, is_dir);
+}
+
+static void on_move_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    fsp_gui_app_t *app = (fsp_gui_app_t *)user_data;
+    if (!app || app->closing || app->main_state.op_busy)
+        return;
+
+    char name[GUI_NAME_MAX];
+    bool is_dir = false;
+    if (!get_selected_remote(app, name, sizeof(name), &is_dir)) {
+        gui_dialog_show_error(GTK_WINDOW(app->main_window),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_NOTICE_TITLE),
+                              fsp_i18n_tr(app->lang, FSP_MSG_DLG_SELECT_MOVE));
+        return;
+    }
+
+    char src_path[GUI_PATH_MAX];
+    gui_path_join(app->main_state.remote_cwd, name, src_path, sizeof(src_path));
+    gui_dialog_picker_open(app, true, src_path, name, is_dir);
 }
 
 static void on_delete_clicked(GtkButton *button, gpointer user_data) {
@@ -825,6 +899,10 @@ static GtkWidget *create_local_pane(fsp_gui_app_t *app) {
     g_signal_connect(app->entry_local_path, "activate", G_CALLBACK(on_local_path_activate), app);
     g_signal_connect(app->btn_local_up, "clicked", G_CALLBACK(on_local_up_clicked), app);
     g_signal_connect(app->tree_local, "row-activated", G_CALLBACK(on_local_row_activated), app);
+    g_signal_connect(app->tree_local, "button-press-event", G_CALLBACK(on_tree_button_press), app);
+    g_signal_connect(app->tree_local, "key-press-event", G_CALLBACK(on_tree_key_press), app);
+    g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_local)), "changed",
+                     G_CALLBACK(on_tree_selection_changed), app);
     g_signal_connect(app->btn_upload, "clicked", G_CALLBACK(on_upload_clicked), app);
 
     return vbox;
@@ -843,8 +921,7 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_up, FALSE, FALSE, 0);
     app->btn_remote_home = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_HOME));
     gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_home, FALSE, FALSE, 0);
-    app->btn_remote_group = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_GROUP));
-    gtk_box_pack_start(GTK_BOX(addr), app->btn_remote_group, FALSE, FALSE, 0);
+    app->btn_remote_group = NULL;
     gtk_box_pack_start(GTK_BOX(vbox), addr, FALSE, FALSE, 0);
 
     app->store_remote =
@@ -884,12 +961,16 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     app->btn_download = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_DOWNLOAD));
     app->btn_mkdir = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_MKDIR));
     app->btn_rename = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_RENAME));
+    app->btn_copy = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_COPY));
+    app->btn_move = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_MOVE));
     app->btn_delete = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_DELETE));
     app->btn_perm = gtk_button_new_with_label(fsp_i18n_tr(app->lang, FSP_MSG_BTN_PERM));
 
     gtk_box_pack_start(GTK_BOX(bar), app->btn_download, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_mkdir, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_rename, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), app->btn_copy, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), app->btn_move, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_delete, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), app->btn_perm, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
@@ -897,11 +978,16 @@ static GtkWidget *create_remote_pane(fsp_gui_app_t *app) {
     g_signal_connect(app->entry_remote_path, "activate", G_CALLBACK(on_remote_path_activate), app);
     g_signal_connect(app->btn_remote_up, "clicked", G_CALLBACK(on_remote_up_clicked), app);
     g_signal_connect(app->btn_remote_home, "clicked", G_CALLBACK(on_remote_home_clicked), app);
-    g_signal_connect(app->btn_remote_group, "clicked", G_CALLBACK(on_remote_group_clicked), app);
     g_signal_connect(app->tree_remote, "row-activated", G_CALLBACK(on_remote_row_activated), app);
+    g_signal_connect(app->tree_remote, "button-press-event", G_CALLBACK(on_tree_button_press), app);
+    g_signal_connect(app->tree_remote, "key-press-event", G_CALLBACK(on_tree_key_press), app);
+    g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_remote)), "changed",
+                     G_CALLBACK(on_tree_selection_changed), app);
     g_signal_connect(app->btn_download, "clicked", G_CALLBACK(on_download_clicked), app);
     g_signal_connect(app->btn_mkdir, "clicked", G_CALLBACK(on_mkdir_clicked), app);
     g_signal_connect(app->btn_rename, "clicked", G_CALLBACK(on_rename_clicked), app);
+    g_signal_connect(app->btn_copy, "clicked", G_CALLBACK(on_copy_clicked), app);
+    g_signal_connect(app->btn_move, "clicked", G_CALLBACK(on_move_clicked), app);
     g_signal_connect(app->btn_delete, "clicked", G_CALLBACK(on_delete_clicked), app);
     g_signal_connect(app->btn_perm, "clicked", G_CALLBACK(on_perm_clicked), app);
 
@@ -1110,6 +1196,10 @@ void gui_apply_language(fsp_gui_app_t *app, fsp_lang_t lang) {
         gtk_button_set_label(GTK_BUTTON(app->btn_mkdir), fsp_i18n_tr(lang, FSP_MSG_BTN_MKDIR));
     if (app->btn_rename)
         gtk_button_set_label(GTK_BUTTON(app->btn_rename), fsp_i18n_tr(lang, FSP_MSG_BTN_RENAME));
+    if (app->btn_copy)
+        gtk_button_set_label(GTK_BUTTON(app->btn_copy), fsp_i18n_tr(lang, FSP_MSG_BTN_COPY));
+    if (app->btn_move)
+        gtk_button_set_label(GTK_BUTTON(app->btn_move), fsp_i18n_tr(lang, FSP_MSG_BTN_MOVE));
     if (app->btn_delete)
         gtk_button_set_label(GTK_BUTTON(app->btn_delete), fsp_i18n_tr(lang, FSP_MSG_BTN_DELETE));
     if (app->btn_perm)
@@ -1307,6 +1397,54 @@ void gui_main_on_net_event(fsp_gui_app_t *app, const client_net_event_t *ev) {
             handle_session_expired(app, err_msg);
         } else {
             gui_dialog_search_on_result(app, ev);
+        }
+        return;
+    }
+
+    if (ev->cmd_type == CMD_LIST && app->picker_list_req_id != 0 &&
+        ev->req_id == app->picker_list_req_id) {
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
+            handle_session_expired(app, err_msg);
+        } else {
+            gui_dialog_picker_on_list_result(app, ev);
+        }
+        return;
+    }
+
+    if (ev->cmd_type == CMD_MKDIR && app->picker_mkdir_req_id != 0 &&
+        ev->req_id == app->picker_mkdir_req_id) {
+        char log_line[GUI_PATH_MAX + 256];
+        gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
+        append_log(app, log_line);
+
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
+            handle_session_expired(app, err_msg);
+        } else {
+            gui_dialog_picker_on_mkdir_result(app, ev);
+        }
+        return;
+    }
+
+    if ((ev->cmd_type == CMD_COPY || ev->cmd_type == CMD_MOVE) && app->picker_op_req_id != 0 &&
+        ev->req_id == app->picker_op_req_id) {
+        if (ev->status != (int)FSP_STATUS_CONFLICT) {
+            char log_line[GUI_PATH_MAX + 256];
+            gui_format_log_line_lang(ev, log_line, sizeof(log_line), app->lang);
+            append_log(app, log_line);
+        }
+        if (ev->status == (int)FSP_STATUS_UNAUTHORIZED) {
+            char err_msg[GUI_MSG_MAX];
+            gui_main_format_error_lang(ev->cmd_type, ev->status, ev->message, err_msg,
+                                       sizeof(err_msg), app->lang);
+            handle_session_expired(app, err_msg);
+        } else {
+            gui_dialog_picker_on_op_result(app, ev);
         }
         return;
     }

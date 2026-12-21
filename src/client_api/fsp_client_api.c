@@ -671,6 +671,115 @@ int fsp_client_rename(fsp_client_t *cli, const char *path, const char *new_name)
     return status;
 }
 
+static const char *conflict_mode_str(fsp_conflict_mode_t conflict) {
+    switch (conflict) {
+        case FSP_CONFLICT_OVERWRITE:
+            return "overwrite";
+        case FSP_CONFLICT_RENAME:
+            return "rename";
+        case FSP_CONFLICT_FAIL:
+        default:
+            return NULL;
+    }
+}
+
+static int build_src_dst_payload(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                                 fsp_conflict_mode_t conflict, char *payload, size_t payload_size) {
+    char s_esc[512], d_esc[512];
+    if (json_escape_checked(cli, src_path, s_esc, sizeof(s_esc), "Source path too long") != 0 ||
+        json_escape_checked(cli, dest_path, d_esc, sizeof(d_esc), "Destination path too long") != 0)
+        return -1;
+    const char *cf = conflict_mode_str(conflict);
+    int n;
+    if (cf) {
+        n = snprintf(payload, payload_size,
+                     "{\"token\":\"%s\",\"path\":\"%s\",\"dest_path\":\"%s\",\"conflict\":\"%s\"}",
+                     cli->token, s_esc, d_esc, cf);
+    } else {
+        n = snprintf(payload, payload_size,
+                     "{\"token\":\"%s\",\"path\":\"%s\",\"dest_path\":\"%s\"}", cli->token, s_esc,
+                     d_esc);
+    }
+    if (n < 0 || (size_t)n >= payload_size) {
+        snprintf(cli->last_error, sizeof(cli->last_error), "Request payload too large");
+        return -1;
+    }
+    return 0;
+}
+
+int fsp_client_move_ex(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                       fsp_conflict_mode_t conflict, char *out_path, size_t out_path_size) {
+    if (out_path && out_path_size > 0)
+        out_path[0] = '\0';
+    if (!cli || !cli->is_connected || !src_path || !dest_path)
+        return -1;
+
+    char payload[1344];
+    if (build_src_dst_payload(cli, src_path, dest_path, conflict, payload, sizeof(payload)) != 0)
+        return -1;
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FS_MOVE, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    if (status == (int)FSP_STATUS_OK && out_path && out_path_size > 0) {
+        if (!resp.payload ||
+            fsp_json_get_str((const char *)resp.payload, "path", out_path, out_path_size) != 0) {
+            snprintf(out_path, out_path_size, "%s", dest_path);
+        }
+    }
+    fsp_frame_free(&resp);
+    return status;
+}
+
+int fsp_client_move(fsp_client_t *cli, const char *src_path, const char *dest_path) {
+    return fsp_client_move_ex(cli, src_path, dest_path, FSP_CONFLICT_FAIL, NULL, 0);
+}
+
+int fsp_client_copy_ex(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                       fsp_conflict_mode_t conflict, size_t *out_copied, size_t *out_skipped,
+                       char *out_path, size_t out_path_size) {
+    if (out_copied)
+        *out_copied = 0;
+    if (out_skipped)
+        *out_skipped = 0;
+    if (out_path && out_path_size > 0)
+        out_path[0] = '\0';
+    if (!cli || !cli->is_connected || !src_path || !dest_path)
+        return -1;
+
+    char payload[1344];
+    if (build_src_dst_payload(cli, src_path, dest_path, conflict, payload, sizeof(payload)) != 0)
+        return -1;
+
+    fsp_frame_t resp;
+    if (send_and_recv(cli, FSP_EV_FS_COPY, payload, &resp) != 0)
+        return -1;
+
+    int status = parse_status_and_error(cli, &resp);
+    if ((status == (int)FSP_STATUS_CREATED || status == (int)FSP_STATUS_OK) && resp.payload) {
+        long long v = 0;
+        if (out_copied && fsp_json_get_int((const char *)resp.payload, "copied", &v) == 0 && v >= 0)
+            *out_copied = (size_t)v;
+        if (out_skipped && fsp_json_get_int((const char *)resp.payload, "skipped", &v) == 0 &&
+            v >= 0)
+            *out_skipped = (size_t)v;
+        if (out_path && out_path_size > 0 &&
+            fsp_json_get_str((const char *)resp.payload, "path", out_path, out_path_size) != 0) {
+            snprintf(out_path, out_path_size, "%s", dest_path);
+        }
+    }
+    fsp_frame_free(&resp);
+    return status;
+}
+
+int fsp_client_copy(fsp_client_t *cli, const char *src_path, const char *dest_path,
+                    size_t *out_copied, size_t *out_skipped) {
+    return fsp_client_copy_ex(cli, src_path, dest_path, FSP_CONFLICT_FAIL, out_copied, out_skipped,
+                              NULL, 0);
+}
+
 /* ============================================================================
  * 4. Truyền Tệp 64 KB (Upload / Download + CRC32 + .part Hygiene)
  * ============================================================================ */
@@ -1409,34 +1518,41 @@ int fsp_client_parse_share_list_tsv(const char *tsv, fsp_share_entry_t *out, siz
     return 0;
 }
 
-int fsp_client_grant_perm_with_level(fsp_client_t *cli, const char *path, const char *username,
-                                     uint8_t mask, const char *level, bool recursive) {
+int fsp_client_grant_perm_ex(fsp_client_t *cli, const char *path, const char *username,
+                             uint8_t mask, const char *level, int perm_bits, bool recursive) {
     if (!cli || !cli->is_connected || !path || !username || username[0] == '\0' || mask == 0 ||
-        mask > 7u)
+        mask > 7u || perm_bits > 0777)
         return -1;
 
-    char payload[960];
-    char p_esc[512], u_esc[128];
+    char payload[1024];
+    char p_esc[512], u_esc[128], extra[96] = {0};
     if (json_escape_checked(cli, path, p_esc, sizeof(p_esc), "Path too long") != 0 ||
         json_escape_checked(cli, username, u_esc, sizeof(u_esc), "Username too long") != 0)
         return -1;
-    int pn;
+
+    size_t used = 0;
     if (level && level[0] != '\0') {
         char lvl_esc[32];
         if (json_escape_checked(cli, level, lvl_esc, sizeof(lvl_esc), "Sharing level too long") !=
             0)
             return -1;
-        pn = snprintf(payload, sizeof(payload),
-                      "{\"token\":\"%s\",\"path\":\"%s\",\"level\":\"%s\",\"grant_user\":\"%s\","
-                      "\"grant_mask\":%u,\"recursive\":%s}",
-                      cli->token, p_esc, lvl_esc, u_esc, (unsigned int)mask,
-                      recursive ? "true" : "false");
-    } else {
-        pn = snprintf(payload, sizeof(payload),
-                      "{\"token\":\"%s\",\"path\":\"%s\",\"grant_user\":\"%s\",\"grant_mask\":%u,"
-                      "\"recursive\":%s}",
-                      cli->token, p_esc, u_esc, (unsigned int)mask, recursive ? "true" : "false");
+        int n = snprintf(extra + used, sizeof(extra) - used, "\"level\":\"%s\",", lvl_esc);
+        if (n < 0 || (size_t)n >= sizeof(extra) - used)
+            return -1;
+        used += (size_t)n;
     }
+    if (perm_bits >= 0) {
+        int n = snprintf(extra + used, sizeof(extra) - used, "\"perm_bits\":%u,",
+                         (unsigned int)perm_bits);
+        if (n < 0 || (size_t)n >= sizeof(extra) - used)
+            return -1;
+    }
+
+    int pn =
+        snprintf(payload, sizeof(payload),
+                 "{\"token\":\"%s\",\"path\":\"%s\",%s\"grant_user\":\"%s\","
+                 "\"grant_mask\":%u,\"recursive\":%s}",
+                 cli->token, p_esc, extra, u_esc, (unsigned int)mask, recursive ? "true" : "false");
     if (pn < 0 || (size_t)pn >= sizeof(payload)) {
         snprintf(cli->last_error, sizeof(cli->last_error), "Grant payload too large");
         return -1;
@@ -1449,6 +1565,11 @@ int fsp_client_grant_perm_with_level(fsp_client_t *cli, const char *path, const 
     int status = parse_status_and_error(cli, &resp);
     fsp_frame_free(&resp);
     return status;
+}
+
+int fsp_client_grant_perm_with_level(fsp_client_t *cli, const char *path, const char *username,
+                                     uint8_t mask, const char *level, bool recursive) {
+    return fsp_client_grant_perm_ex(cli, path, username, mask, level, -1, recursive);
 }
 
 int fsp_client_grant_perm(fsp_client_t *cli, const char *path, const char *username, uint8_t mask,

@@ -133,6 +133,25 @@ void gui_path_join(const char *base, const char *name, char *out, size_t out_siz
 /** Lấy tên thành phần cuối của path ("/a/b.txt" -> "b.txt", "/" -> "/"). */
 void gui_path_basename(const char *path, char *out, size_t out_size);
 
+/** Kiểm tra candidate có trùng hoặc nằm bên trong cây thư mục parent hay không. */
+bool gui_path_is_same_or_descendant(const char *parent, const char *candidate);
+
+typedef enum {
+    GUI_PICKER_OK = 0,
+    GUI_PICKER_ERR_INVALID_NAME = 1,
+    GUI_PICKER_ERR_SELF_SUBTREE = 2,
+    GUI_PICKER_ERR_SAME_LOCATION = 3
+} gui_picker_check_t;
+
+/**
+ * Kiểm tra đường dẫn đích hợp lệ trong hộp thoại Folder Picker (Copy / Move).
+ * Ghép dest_dir + dest_name vào out_full_dest; đặt *out_same_path = true nếu src == dst.
+ */
+gui_picker_check_t gui_picker_validate_dest(const char *src_path, bool src_is_dir,
+                                            const char *dest_dir, const char *dest_name,
+                                            bool is_move, char *out_full_dest, size_t out_size,
+                                            bool *out_same_path);
+
 /** Định dạng kích thước hiển thị ("--" cho thư mục, "B", "KB", "MB", "GB"). */
 void gui_format_size(bool is_dir, uint64_t size, char *out, size_t out_size);
 

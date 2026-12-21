@@ -74,6 +74,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_BTN_DOWNLOAD] = {"← Download", "← Tải về"},
     [FSP_MSG_BTN_MKDIR] = {"New Folder", "Thư mục mới"},
     [FSP_MSG_BTN_RENAME] = {"Rename", "Đổi tên"},
+    [FSP_MSG_BTN_COPY] = {"Copy", "Sao chép"},
+    [FSP_MSG_BTN_MOVE] = {"Move", "Di chuyển"},
     [FSP_MSG_BTN_DELETE] = {"Delete", "Xóa"},
     [FSP_MSG_BTN_PERM] = {"Permissions", "Quyền"},
     [FSP_MSG_FRAME_QUEUE] = {"TRANSFER QUEUE", "HÀNG ĐỢI TRUYỀN TẢI"},
@@ -119,6 +121,46 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_DLG_RENAME_PROMPT] = {"Enter new name:", "Nhập tên mới:"},
     [FSP_MSG_DLG_SELECT_RENAME] = {"Please select an item to rename in the Remote pane.",
                                    "Vui lòng chọn mục cần đổi tên ở ngăn Máy chủ."},
+    [FSP_MSG_DLG_COPY_TITLE] = {"Copy", "Sao chép"},
+    [FSP_MSG_DLG_COPY_PROMPT] = {"Enter destination path (e.g. /home/user/folder/name):",
+                                 "Nhập đường dẫn đích (VD: /home/user/folder/ten):"},
+    [FSP_MSG_DLG_SELECT_COPY] = {"Please select an item to copy in the Remote pane.",
+                                 "Vui lòng chọn mục cần sao chép ở ngăn Máy chủ."},
+    [FSP_MSG_DLG_MOVE_TITLE] = {"Move", "Di chuyển"},
+    [FSP_MSG_DLG_MOVE_PROMPT] = {"Enter destination path (e.g. /home/user/folder/name):",
+                                 "Nhập đường dẫn đích (VD: /home/user/folder/ten):"},
+    [FSP_MSG_DLG_SELECT_MOVE] = {"Please select an item to move in the Remote pane.",
+                                 "Vui lòng chọn mục cần di chuyển ở ngăn Máy chủ."},
+    [FSP_MSG_PICKER_COPY_TITLE] = {"Copy to...", "Sao chép tới..."},
+    [FSP_MSG_PICKER_MOVE_TITLE] = {"Move to...", "Di chuyển tới..."},
+    [FSP_MSG_PICKER_HEADER_FMT] = {"Item: %s", "Mục đang chọn: %s"},
+    [FSP_MSG_PICKER_LBL_TREE] = {"Select destination folder:", "Chọn thư mục đích:"},
+    [FSP_MSG_PICKER_ROOT_HOME_FMT] = {"Home (%s)", "Cá nhân (%s)"},
+    [FSP_MSG_PICKER_ROOT_SERVER] = {"Server Root (/)", "Thư mục gốc (/)"},
+    [FSP_MSG_PICKER_LOADING] = {"Loading...", "Đang tải..."},
+    [FSP_MSG_PICKER_LBL_DEST] = {"Destination:", "Thư mục đích:"},
+    [FSP_MSG_PICKER_LBL_NAME] = {"Name:", "Tên mới:"},
+    [FSP_MSG_PICKER_BTN_NEW_FOLDER] = {"+ New Folder", "+ Thư mục mới"},
+    [FSP_MSG_PICKER_BTN_COPY_HERE] = {"Copy Here", "Sao chép vào đây"},
+    [FSP_MSG_PICKER_BTN_MOVE_HERE] = {"Move Here", "Di chuyển vào đây"},
+    [FSP_MSG_PICKER_ERR_NAME] =
+        {"Please enter a valid name (no '/', '\\', '.', '..', or '.part').",
+         "Vui lòng nhập tên hợp lệ (không chứa '/', '\\', '.', '..' hoặc đuôi '.part')."},
+    [FSP_MSG_PICKER_ERR_SUBTREE] =
+        {"Cannot copy or move a folder into itself or its subfolder.",
+         "Không thể sao chép hoặc di chuyển thư mục vào chính nó hoặc thư mục con."},
+    [FSP_MSG_PICKER_ERR_SAME_LOC] = {"This item is already at the selected destination.",
+                                     "Mục này đã nằm đúng tại đường dẫn đích đã chọn."},
+    [FSP_MSG_CONFLICT_TITLE] = {"Duplicate Name", "Trùng tên tệp / thư mục"},
+    [FSP_MSG_CONFLICT_MSG_FMT] = {"'%s' already exists in '%s'.\nHow would you like to proceed?",
+                                  "'%s' đã tồn tại trong '%s'.\nBạn muốn xử lý như thế nào?"},
+    [FSP_MSG_CONFLICT_MSG_SAME_FMT] =
+        {"'%s' already exists here (same source and destination).\nCreate a copy with an automatic "
+         "suffix?",
+         "'%s' đã tồn tại tại đây (trùng nguồn và đích).\nTạo bản sao khác tên với hậu tố tự "
+         "động?"},
+    [FSP_MSG_CONFLICT_BTN_RENAME] = {"Keep Both (Auto-rename)", "Tạo bản sao khác tên"},
+    [FSP_MSG_CONFLICT_BTN_OVERWRITE] = {"Overwrite", "Ghi đè"},
     [FSP_MSG_DLG_DELETE_TITLE] = {"Confirm Delete", "Xác nhận xóa"},
     [FSP_MSG_DLG_DELETE_CONFIRM_FMT] = {"Are you sure you want to delete '%s'?",
                                         "Bạn có chắc chắn muốn xóa '%s'?"},
@@ -135,6 +177,10 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
                                    "Không thể gửi yêu cầu tạo thư mục."},
     [FSP_MSG_DLG_NET_RENAME_ERR] = {"Unable to send rename request.",
                                     "Không thể gửi yêu cầu đổi tên."},
+    [FSP_MSG_DLG_NET_COPY_ERR] = {"Unable to send copy request.",
+                                  "Không thể gửi yêu cầu sao chép."},
+    [FSP_MSG_DLG_NET_MOVE_ERR] = {"Unable to send move request.",
+                                  "Không thể gửi yêu cầu di chuyển."},
     [FSP_MSG_DLG_NET_DELETE_ERR] = {"Unable to send delete request.", "Không thể gửi yêu cầu xóa."},
     [FSP_MSG_DLG_NET_PERM_GET_ERR] = {"Unable to send permission lookup request.",
                                       "Không thể gửi yêu cầu xem phân quyền."},
@@ -173,6 +219,18 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
         {"Others access is controlled by Sharing Level (Public = read-only) or Share list.",
          "Người ngoài được điều khiển qua Mức chia sẻ (Công khai = chỉ đọc) hoặc Danh sách chia "
          "sẻ."},
+    [FSP_MSG_PERM_CHK_READONLY] = {"Read-only protection (lock edit/delete by owner)",
+                                   "Bảo vệ chỉ đọc (chặn tự sửa hoặc xóa nhầm)"},
+    [FSP_MSG_PERM_DESC_PRIVATE] = {"Only you (the owner) can access this item.",
+                                   "Chỉ mình bạn (chủ sở hữu) mới truy cập được mục này."},
+    [FSP_MSG_PERM_DESC_SHARED] = {"Only people added to the list below can access this item.",
+                                  "Chỉ những người trong danh sách bên dưới mới truy cập được."},
+    [FSP_MSG_PERM_DESC_PUBLIC] =
+        {"Anyone signed in on this server can view and download (read-only).",
+         "Mọi người dùng trên máy chủ đều xem và tải về được (chỉ đọc)."},
+    [FSP_MSG_PERM_ROLE_VIEWER] = {"Viewer (Read)", "Người xem (Đọc)"},
+    [FSP_MSG_PERM_ROLE_EDITOR] = {"Editor (Read & Write)", "Người chỉnh sửa (Đọc & Ghi)"},
+    [FSP_MSG_PERM_ROLE_MANAGER] = {"Manager (Full)", "Quản lý (Đầy đủ)"},
     [FSP_MSG_PERM_BTN_SAVE] = {"Save", "Lưu"},
     [FSP_MSG_PERM_BTN_CANCEL] = {"Cancel", "Hủy"},
     [FSP_MSG_PERM_ERR_TITLE] = {"Permission Error", "Lỗi phân quyền"},
@@ -239,7 +297,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
          "  ls [path]                          List directory contents\n"
          "  mkdir <path>                       Create a new directory\n"
          "  rm <path>                          Delete file or empty directory\n"
-         "  mv <path> <new_name>               Rename file or directory\n"
+         "  mv [-f|-r] <src> <name|dest>       Rename/move (-f overwrite, -r auto-rename)\n"
+         "  cp [-f|-r] <src> <dest>            Copy on server (-f overwrite, -r auto-rename)\n"
          "  put <local_path> <remote_path>     Upload file (64KB/chunk)\n"
          "  get <remote_path> <local_path>     Download file\n"
          "  putdir <local_dir> <remote_dir>    Upload directory\n"
@@ -262,7 +321,8 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
          "  ls [path]                          Liệt kê thư mục\n"
          "  mkdir <path>                       Tạo thư mục mới\n"
          "  rm <path>                          Xóa tệp hoặc thư mục rỗng\n"
-         "  mv <path> <new_name>               Đổi tên tệp/thư mục\n"
+         "  mv [-f|-r] <nguon> <ten|dich>      Đổi tên/di chuyển (-f ghi đè, -r thêm hậu tố)\n"
+         "  cp [-f|-r] <nguon> <dich>          Sao chép trên máy chủ (-f ghi đè, -r thêm hậu tố)\n"
          "  put <local_path> <remote_path>     Tải tệp lên máy chủ (64 KB/khối)\n"
          "  get <remote_path> <local_path>     Tải tệp từ máy chủ về máy\n"
          "  putdir <local_dir> <remote_dir>    Tải thư mục lên máy chủ\n"
@@ -295,6 +355,9 @@ static const i18n_pair_t g_dict[FSP_MSG_COUNT] = {
     [FSP_MSG_CLI_MKDIR_OK_FMT] = {"Created directory: %s\n", "Đã tạo thư mục: %s\n"},
     [FSP_MSG_CLI_RM_OK_FMT] = {"Deleted: %s\n", "Đã xóa: %s\n"},
     [FSP_MSG_CLI_MV_OK_FMT] = {"Renamed: %s -> %s\n", "Đã đổi tên: %s -> %s\n"},
+    [FSP_MSG_CLI_MOVE_OK_FMT] = {"Moved: %s -> %s\n", "Đã di chuyển: %s -> %s\n"},
+    [FSP_MSG_CLI_CP_OK_FMT] = {"Copied: %s -> %s (copied=%zu, skipped=%zu)\n",
+                               "Đã sao chép: %s -> %s (đã chép=%zu, bỏ qua=%zu)\n"},
     [FSP_MSG_CLI_PUT_OK_FMT] = {"Uploaded successfully: %s\n", "Tải lên thành công: %s\n"},
     [FSP_MSG_CLI_GET_OK_FMT] = {"Downloaded successfully: %s\n", "Tải về thành công: %s\n"},
     [FSP_MSG_CLI_PUTDIR_OK_FMT] = {"Uploaded folder successfully: %s\n",

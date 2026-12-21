@@ -2416,6 +2416,107 @@ static int test_tier3_login_group_workspace_and_cd(void) {
         goto cleanup;
     }
 
+    /* Regression: same-group binh granted Viewer (READ) via grant_perm_ex(SHARED, 0700, recursive)
+     * sees child dir immediately AND CANNOT re-share to solo_gw (no 0755 GROUP_SHARE leak!) */
+    if (fsp_client_mkdir(&cli_a, "/home/an_gw/docs_box") != 201 ||
+        fsp_client_mkdir(&cli_a, "/home/an_gw/docs_box/inner") != 201 ||
+        fsp_client_grant_perm_ex(&cli_a, "/home/an_gw/docs_box", "binh_gw", FSP_ACCESS_READ,
+                                 "SHARED", 0700, true) != 200) {
+        fprintf(stderr, "[FAIL] atomic grant_perm_ex SHARED 0700 recursive failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    fsp_perm_info_t pi_binh;
+    if (fsp_client_cd(&cli_b, "/home/an_gw/docs_box/inner") != 200 ||
+        fsp_client_get_perm(&cli_b, "/home/an_gw/docs_box", &pi_binh) != 200 || pi_binh.can_share ||
+        fsp_client_grant_perm(&cli_b, "/home/an_gw/docs_box", "solo_gw", FSP_ACCESS_READ, false) !=
+            403) {
+        fprintf(stderr,
+                "[FAIL] viewer binh must see child immediately and be denied 403 re-share\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Slice 3: Client SDK fsp_client_copy & fsp_client_move (real server E2E) */
+    if (fsp_client_mkdir(&cli_a, "/home/an_gw/src_dir") != 201 ||
+        fsp_client_mkdir(&cli_a, "/home/an_gw/dst_dir") != 201) {
+        fprintf(stderr, "[FAIL] mkdir src_dir/dst_dir failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    char local_tmp[160];
+    snprintf(local_tmp, sizeof(local_tmp), "%s/copy_sample.txt", tmp_dir);
+    if (write_file_bytes(local_tmp, "COPY-MOVE-PAYLOAD", 17) != 0 ||
+        fsp_client_upload_file(&cli_a, local_tmp, "/home/an_gw/src_dir/item.txt", NULL, NULL) !=
+            201) {
+        fprintf(stderr, "[FAIL] upload sample file for copy/move failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    size_t copied = 0, skipped = 99;
+    if (fsp_client_copy(&cli_a, "/home/an_gw/src_dir/item.txt", "/home/an_gw/dst_dir/item_cp.txt",
+                        &copied, &skipped) != 201 ||
+        copied != 1 || skipped != 0) {
+        fprintf(stderr, "[FAIL] fsp_client_copy file failed (copied=%zu skipped=%zu)\n", copied,
+                skipped);
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_copy(&cli_a, "/home/an_gw/src_dir/item.txt", "/home/an_gw/dst_dir/item_cp.txt",
+                        &copied, &skipped) != 409) {
+        fprintf(stderr, "[FAIL] fsp_client_copy conflict must return 409\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_move(&cli_a, "/home/an_gw/src_dir/item.txt",
+                        "/home/an_gw/dst_dir/item_mv.txt") != 200) {
+        fprintf(stderr, "[FAIL] fsp_client_move cross-directory failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_move(&cli_a, "/home/an_gw/dst_dir/item_mv.txt",
+                        "/home/an_gw/dst_dir/item_cp.txt") != 409) {
+        fprintf(stderr, "[FAIL] fsp_client_move conflict must return 409\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_copy(&cli_solo, "/home/an_gw/dst_dir/item_cp.txt", "/home/solo_gw/stolen.txt",
+                        &copied, &skipped) != 403 ||
+        fsp_client_move(&cli_solo, "/home/an_gw/dst_dir/item_mv.txt",
+                        "/home/solo_gw/stolen_mv.txt") != 403) {
+        fprintf(stderr, "[FAIL] unauthorized copy/move must return 403\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Slice 2 (conflict modes): copy_ex(RENAME) auto-suffixes, copy_ex(OVERWRITE) replaces,
+     * move_ex(RENAME) auto-suffixes and returns resolved path */
+    char resolved_dst[512] = {0};
+    if (fsp_client_copy_ex(&cli_a, "/home/an_gw/dst_dir/item_cp.txt",
+                           "/home/an_gw/dst_dir/item_cp.txt", FSP_CONFLICT_RENAME, &copied,
+                           &skipped, resolved_dst, sizeof(resolved_dst)) != 201 ||
+        strcmp(resolved_dst, "/home/an_gw/dst_dir/item_cp (1).txt") != 0 || copied != 1) {
+        fprintf(stderr, "[FAIL] fsp_client_copy_ex(RENAME) failed (resolved=%s)\n", resolved_dst);
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_copy_ex(&cli_a, "/home/an_gw/dst_dir/item_mv.txt",
+                           "/home/an_gw/dst_dir/item_cp.txt", FSP_CONFLICT_OVERWRITE, &copied,
+                           &skipped, resolved_dst, sizeof(resolved_dst)) != 201 ||
+        strcmp(resolved_dst, "/home/an_gw/dst_dir/item_cp.txt") != 0) {
+        fprintf(stderr, "[FAIL] fsp_client_copy_ex(OVERWRITE) failed\n");
+        rc = 1;
+        goto cleanup;
+    }
+    if (fsp_client_move_ex(&cli_a, "/home/an_gw/dst_dir/item_mv.txt",
+                           "/home/an_gw/dst_dir/item_cp.txt", FSP_CONFLICT_RENAME, resolved_dst,
+                           sizeof(resolved_dst)) != 200 ||
+        strcmp(resolved_dst, "/home/an_gw/dst_dir/item_cp (2).txt") != 0) {
+        fprintf(stderr, "[FAIL] fsp_client_move_ex(RENAME) failed (resolved=%s)\n", resolved_dst);
+        rc = 1;
+        goto cleanup;
+    }
+
     /* Logout clears user_id, group_dir and home_dir */
     if (fsp_client_logout(&cli_a) != 0 || cli_a.user_id != 0 || cli_a.group_dir[0] != '\0' ||
         cli_a.home_dir[0] != '\0') {

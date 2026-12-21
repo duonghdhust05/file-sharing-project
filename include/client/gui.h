@@ -85,6 +85,8 @@ typedef struct fsp_gui_app {
     GtkWidget *btn_download;
     GtkWidget *btn_mkdir;
     GtkWidget *btn_rename;
+    GtkWidget *btn_copy;
+    GtkWidget *btn_move;
     GtkWidget *btn_delete;
     GtkWidget *btn_perm; /* Dành cho M4.6 */
 
@@ -98,18 +100,11 @@ typedef struct fsp_gui_app {
     GtkListStore *store_queue;
     gui_transfer_queue_t transfer_queue;
 
-    /* Hộp thoại Phân quyền (M4.6 - UC13) */
+    /* Hộp thoại Phân quyền (M4.6 - UC13 - kiểu Google Drive) */
     GtkWidget *perm_dialog;
     GtkWidget *perm_lbl_path;
-    GtkWidget *perm_chk_ow_r;
-    GtkWidget *perm_chk_ow_w;
-    GtkWidget *perm_chk_ow_s;
-    GtkWidget *perm_chk_gr_r;
-    GtkWidget *perm_chk_gr_w;
-    GtkWidget *perm_chk_gr_s;
-    GtkWidget *perm_chk_ot_r;
-    GtkWidget *perm_chk_ot_w;
-    GtkWidget *perm_chk_ot_s;
+    GtkWidget *perm_lbl_level_desc;
+    GtkWidget *perm_chk_readonly;
     GtkWidget *perm_rb_private;
     GtkWidget *perm_rb_shared;
     GtkWidget *perm_rb_public;
@@ -119,9 +114,7 @@ typedef struct fsp_gui_app {
     GtkWidget *perm_share_tree;
     GtkListStore *perm_share_store;
     GtkWidget *perm_entry_user;
-    GtkWidget *perm_chk_share_r;
-    GtkWidget *perm_chk_share_w;
-    GtkWidget *perm_chk_share_s;
+    GtkWidget *perm_combo_role;
     GtkWidget *perm_btn_add;
     GtkWidget *perm_btn_remove;
     char perm_pending_user[64];
@@ -144,6 +137,29 @@ typedef struct fsp_gui_app {
     GtkWidget *search_tree;
     GtkListStore *search_store;
     uint64_t search_req_id;
+
+    /* Hộp thoại Cây thư mục Đích (Copy / Move kiểu Google Drive / WinRAR) */
+    GtkWidget *picker_dialog;
+    GtkWidget *picker_tree;
+    GtkTreeStore *picker_store;
+    GtkWidget *picker_lbl_dest;
+    GtkWidget *picker_entry_name;
+    GtkWidget *picker_btn_mkdir;
+    GtkWidget *picker_btn_ok;
+    bool picker_is_move;
+    bool picker_src_is_dir;
+    bool picker_pending_same_path;
+    char picker_src_path[GUI_PATH_MAX];
+    char picker_src_name[GUI_NAME_MAX];
+    char picker_dest_dir[GUI_PATH_MAX];
+    char picker_pending_dest[GUI_PATH_MAX];
+    char picker_list_path[GUI_PATH_MAX];
+    char picker_list_tree_path[128];
+    char picker_mkdir_parent_tree_path[128];
+    char picker_mkdir_parent_dir[GUI_PATH_MAX];
+    uint64_t picker_list_req_id;
+    uint64_t picker_mkdir_req_id;
+    uint64_t picker_op_req_id;
 
     gui_main_state_t main_state;
     uint64_t logout_req_id;
@@ -192,6 +208,11 @@ void gui_dialog_perm_open(fsp_gui_app_t *app, const char *remote_path, const fsp
 void gui_dialog_perm_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
 void gui_dialog_search_open(fsp_gui_app_t *app);
 void gui_dialog_search_on_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialog_picker_open(fsp_gui_app_t *app, bool is_move, const char *src_path,
+                            const char *src_name, bool src_is_dir);
+void gui_dialog_picker_on_list_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialog_picker_on_mkdir_result(fsp_gui_app_t *app, const client_net_event_t *ev);
+void gui_dialog_picker_on_op_result(fsp_gui_app_t *app, const client_net_event_t *ev);
 void gui_dialogs_close_all(fsp_gui_app_t *app);
 
 /** Áp dụng ngôn ngữ hiển thị (FSP_LANG_EN hoặc FSP_LANG_VI) cho toàn bộ cửa sổ GTK 3. */

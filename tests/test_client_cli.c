@@ -168,6 +168,28 @@ static void *peer_cli_fs_server(void *arg) {
         fsp_frame_free(&req);
     }
 
+    /* 2b. mv cross-dir (FS_MOVE) & cp (FS_COPY) */
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_MOVE) == 0) {
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_MOVE, FSP_STATUS_OK, "\"path\":\"/home/an/sub/a.txt\"",
+                          NULL);
+    }
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_COPY) == 0) {
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_COPY, FSP_STATUS_CREATED,
+                          "\"path\":\"/home/an/sub/copy.txt\",\"copied\":2,\"skipped\":1", NULL);
+    }
+    if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FS_COPY) == 0) {
+        char cf[32] = {0};
+        if (req.payload)
+            (void)fsp_json_get_str((const char *)req.payload, "conflict", cf, sizeof(cf));
+        fsp_frame_free(&req);
+        fsp_send_response(a->fd, FSP_EV_FS_COPY,
+                          strcmp(cf, "rename") == 0 ? FSP_STATUS_CREATED : FSP_STATUS_BAD_REQUEST,
+                          "\"path\":\"/home/an/sub/copy (1).txt\",\"copied\":1,\"skipped\":0",
+                          NULL);
+    }
+
     /* 3. put src.bin -> /home/an/src.bin */
     if (fsp_recv_frame(a->fd, &req) == 0 && strcmp(req.event, FSP_EV_FILE_UPLOAD_REQ) == 0) {
         fsp_frame_free(&req);
@@ -327,6 +349,29 @@ static int test_tier2_cli_fs_transfer_search_wire(void) {
 
     CHECK(fsp_cli_exec_line(&cli, "mv /home/an/a.txt b.txt", out, err) == FSP_CLI_OK,
           "mv -> FSP_CLI_OK");
+
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "mv /home/an/a.txt /home/an/sub/a.txt", out, err) == FSP_CLI_OK,
+          "mv cross-dir -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/a.txt") != NULL, "mv cross-dir prints dest path");
+
+    reset_stream(out);
+    CHECK(
+        fsp_cli_exec_line(&cli, "cp /home/an/a.txt /home/an/sub/copy.txt", out, err) == FSP_CLI_OK,
+        "cp -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/copy.txt") != NULL && strstr(out_buf, "2") != NULL &&
+              strstr(out_buf, "1") != NULL,
+          "cp prints dest path and copied/skipped counts");
+
+    reset_stream(out);
+    CHECK(fsp_cli_exec_line(&cli, "cp --rename /home/an/a.txt /home/an/sub/copy.txt", out, err) ==
+              FSP_CLI_OK,
+          "cp --rename -> FSP_CLI_OK");
+    read_stream(out, out_buf, sizeof(out_buf));
+    CHECK(strstr(out_buf, "/home/an/sub/copy (1).txt") != NULL,
+          "cp --rename prints server-resolved auto-suffixed path");
 
     reset_stream(out);
     snprintf(cmd, sizeof(cmd), "put \"%s\" /home/an/src.bin", src_path);

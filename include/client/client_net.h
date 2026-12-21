@@ -34,6 +34,8 @@ typedef enum {
     CMD_MKDIR,
     CMD_DELETE,
     CMD_RENAME,
+    CMD_COPY,
+    CMD_MOVE,
     CMD_UPLOAD,
     CMD_DOWNLOAD,
     CMD_UPLOAD_DIR,
@@ -53,7 +55,10 @@ typedef struct {
     char arg3[64];  /* level: PRIVATE / SHARED / PUBLIC */
     uint16_t port;
     uint8_t perm_mask; /* FSP_ACCESS_READ | WRITE | SHARE cho CMD_PERM_GRANT */
+    bool set_perm_bits;
+    uint16_t perm_bits; /* Tùy chọn cho CMD_PERM_GRANT để đồng bộ perm_bits nguyên tử */
     bool recursive;
+    fsp_conflict_mode_t conflict_mode; /* Dùng cho CMD_COPY / CMD_MOVE */
 } client_cmd_t;
 
 #define FSP_MAX_ENDPOINTS 4

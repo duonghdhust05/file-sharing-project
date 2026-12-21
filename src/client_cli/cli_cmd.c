@@ -320,10 +320,64 @@ fsp_cli_status_t fsp_cli_exec_line(fsp_client_t *cli, const char *line, FILE *ou
         print_api_error(cli, st, err);
         return FSP_CLI_ERR;
     }
-    if (strcmp(cmd, "mv") == 0 && argc == 3) {
-        int st = fsp_client_rename(cli, argv[1], argv[2]);
+    if (strcmp(cmd, "mv") == 0 && (argc == 3 || argc == 4)) {
+        fsp_conflict_mode_t cf = FSP_CONFLICT_FAIL;
+        int idx = 1;
+        if (argc == 4) {
+            if (strcmp(argv[1], "-f") == 0 || strcmp(argv[1], "--overwrite") == 0) {
+                cf = FSP_CONFLICT_OVERWRITE;
+                idx = 2;
+            } else if (strcmp(argv[1], "-r") == 0 || strcmp(argv[1], "--rename") == 0) {
+                cf = FSP_CONFLICT_RENAME;
+                idx = 2;
+            } else {
+                fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_BAD_CMD_FMT), cmd);
+                return FSP_CLI_ERR;
+            }
+        }
+        const char *src = argv[idx];
+        const char *dst = argv[idx + 1];
+        if (cf != FSP_CONFLICT_FAIL || strchr(dst, '/') != NULL) {
+            char resolved[512] = {0};
+            int st = fsp_client_move_ex(cli, src, dst, cf, resolved, sizeof(resolved));
+            if (st == (int)FSP_STATUS_OK) {
+                fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_MOVE_OK_FMT), src,
+                        resolved[0] ? resolved : dst);
+                return FSP_CLI_OK;
+            }
+            print_api_error(cli, st, err);
+            return FSP_CLI_ERR;
+        }
+        int st = fsp_client_rename(cli, src, dst);
         if (st == (int)FSP_STATUS_OK) {
-            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_MV_OK_FMT), argv[1], argv[2]);
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_MV_OK_FMT), src, dst);
+            return FSP_CLI_OK;
+        }
+        print_api_error(cli, st, err);
+        return FSP_CLI_ERR;
+    }
+    if (strcmp(cmd, "cp") == 0 && (argc == 3 || argc == 4)) {
+        fsp_conflict_mode_t cf = FSP_CONFLICT_FAIL;
+        int idx = 1;
+        if (argc == 4) {
+            if (strcmp(argv[1], "-f") == 0 || strcmp(argv[1], "--overwrite") == 0) {
+                cf = FSP_CONFLICT_OVERWRITE;
+                idx = 2;
+            } else if (strcmp(argv[1], "-r") == 0 || strcmp(argv[1], "--rename") == 0) {
+                cf = FSP_CONFLICT_RENAME;
+                idx = 2;
+            } else {
+                fprintf(err, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_BAD_CMD_FMT), cmd);
+                return FSP_CLI_ERR;
+            }
+        }
+        size_t copied = 0, skipped = 0;
+        char resolved[512] = {0};
+        int st = fsp_client_copy_ex(cli, argv[idx], argv[idx + 1], cf, &copied, &skipped, resolved,
+                                    sizeof(resolved));
+        if (st == (int)FSP_STATUS_CREATED || st == (int)FSP_STATUS_OK) {
+            fprintf(out, fsp_i18n_tr(g_cli_lang, FSP_MSG_CLI_CP_OK_FMT), argv[idx],
+                    resolved[0] ? resolved : argv[idx + 1], copied, skipped);
             return FSP_CLI_OK;
         }
         print_api_error(cli, st, err);

@@ -645,6 +645,111 @@ static int test_gui_main_workspace_shortcuts(void) {
     return 0;
 }
 
+/* @covers: UC09, NFR-F2, NFR-F4 */
+static int test_gui_main_copy_and_move_events(void) {
+    gui_main_state_t st;
+    gui_main_state_init(&st, "/tmp", "/home/an");
+
+    client_net_event_t ev;
+    char err[256];
+    char log_line[256];
+
+    CHECK(gui_main_begin_op(&st, 81), "begin COPY op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_COPY;
+    ev.req_id = 81;
+    ev.status = FSP_STATUS_CREATED;
+    ev.skipped = 2;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_EN) ==
+              GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+          "CMD_COPY 201 triggers remote refresh");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "COPY") != NULL && strstr(log_line, "skipped 2") != NULL,
+          "EN COPY log includes skipped count");
+
+    CHECK(gui_main_begin_op(&st, 82), "begin MOVE op");
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_MOVE;
+    ev.req_id = 82;
+    ev.status = FSP_STATUS_OK;
+    CHECK(gui_main_handle_event_lang(&st, &ev, err, sizeof(err), FSP_LANG_VI) ==
+              GUI_MAIN_EV_OP_OK_REFRESH_REMOTE,
+          "CMD_MOVE 200 triggers remote refresh");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_VI);
+    CHECK(strstr(log_line, "MOVE") != NULL && strstr(log_line, "200 OK") != NULL,
+          "VI MOVE log includes MOVE 200 OK");
+
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_COPY), "Copy") == 0, "EN Copy button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_EN, FSP_MSG_BTN_MOVE), "Move") == 0, "EN Move button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_COPY), "Sao chép") == 0, "VI Copy button");
+    CHECK(strcmp(fsp_i18n_tr(FSP_LANG_VI, FSP_MSG_BTN_MOVE), "Di chuyển") == 0, "VI Move button");
+    return 0;
+}
+
+/* @covers: UC09, NFR-F2, NFR-F4 */
+static int test_gui_picker_validation_and_conflict_i18n(void) {
+    CHECK(gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs"), "exact match");
+    CHECK(gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs/sub/a"),
+          "descendant match");
+    CHECK(!gui_path_is_same_or_descendant("/home/an/docs", "/home/an/docs2"),
+          "sibling prefix must NOT match");
+    CHECK(gui_path_is_same_or_descendant("/", "/home/an"), "root is ancestor of all");
+
+    char full[GUI_PATH_MAX];
+    bool same = false;
+
+    /* Valid move to another folder */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an/archive", "a.txt", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_OK &&
+              strcmp(full, "/home/an/archive/a.txt") == 0 && !same,
+          "valid move to archive");
+
+    /* Move to same location rejected */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "a.txt", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SAME_LOCATION &&
+              same,
+          "move to exact same location rejected");
+
+    /* Copy to same location allowed with same_path=true (so UI disables Overwrite -> Keep Both) */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "a.txt", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_OK &&
+              same && strcmp(full, "/home/an/a.txt") == 0,
+          "copy to same location allowed with same_path=true");
+
+    /* Directory into its own subtree rejected for both move & copy */
+    CHECK(gui_picker_validate_dest("/home/an/docs", true, "/home/an/docs/sub", "docs", true, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SELF_SUBTREE,
+          "move dir into own subtree rejected");
+    CHECK(gui_picker_validate_dest("/home/an/docs", true, "/home/an/docs", "subcopy", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_SELF_SUBTREE,
+          "copy dir into itself rejected");
+
+    /* Invalid names rejected */
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "bad/name", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          "slash in name rejected");
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "..", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          "dotdot name rejected");
+    CHECK(gui_picker_validate_dest("/home/an/a.txt", false, "/home/an", "tmp.part", false, full,
+                                   sizeof(full), &same) == GUI_PICKER_ERR_INVALID_NAME,
+          ".part name rejected");
+
+    /* Resolved path displayed in COPY/MOVE log lines */
+    client_net_event_t ev;
+    char log_line[512];
+    memset(&ev, 0, sizeof(ev));
+    ev.ev_type = CLIENT_EV_RESULT;
+    ev.cmd_type = CMD_COPY;
+    ev.status = FSP_STATUS_CREATED;
+    snprintf(ev.path, sizeof(ev.path), "/home/an/a (1).txt");
+    gui_format_log_line_lang(&ev, log_line, sizeof(log_line), FSP_LANG_EN);
+    CHECK(strstr(log_line, "/home/an/a (1).txt") != NULL, "COPY log includes resolved dest path");
+    return 0;
+}
+
 int main(void) {
     int passed = 0;
     RUN_TEST(test_local_list_dir_sorting_and_fd_hygiene, passed);
@@ -660,6 +765,8 @@ int main(void) {
     RUN_TEST(test_nfr_d4_conn_state_events_and_i18n, passed);
     RUN_TEST(test_m4_slice3_reset_pending_blocks_stale_responses, passed);
     RUN_TEST(test_gui_main_workspace_shortcuts, passed);
+    RUN_TEST(test_gui_main_copy_and_move_events, passed);
+    RUN_TEST(test_gui_picker_validation_and_conflict_i18n, passed);
     printf("All %d M4.4-M4.6 GUI main logic tests passed!\n", passed);
     return 0;
 }

@@ -64,6 +64,9 @@ int fsp_perm_register_inherit(const char *path, uint32_t owner_id, uint16_t defa
 /** Xóa thông tin phân quyền của đường dẫn */
 int fsp_perm_remove(const char *path);
 
+/** Xóa nguyên tử thông tin phân quyền của đường dẫn và toàn bộ cây con bên dưới */
+int fsp_perm_remove_subtree(const char *path);
+
 /** Đổi tên đường dẫn (đồng thời di chuyển metadata của toàn bộ con bên dưới) */
 int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_path);
 

@@ -431,6 +431,54 @@ int fsp_perm_remove(const char *path) {
     return -1;
 }
 
+int fsp_perm_remove_subtree(const char *path) {
+    if (!path || path[0] == '\0')
+        return -1;
+
+    char prefix[520];
+    int pn = snprintf(prefix, sizeof(prefix), "%s/", path);
+    if (pn < 0 || (size_t)pn >= sizeof(prefix))
+        return -1;
+    size_t prefix_len = (size_t)pn;
+
+    pthread_mutex_lock(&g_perm_lock);
+    if (g_meta_count == 0) {
+        pthread_mutex_unlock(&g_perm_lock);
+        return 0;
+    }
+    fsp_path_meta_t *backup = malloc(g_meta_count * sizeof(*backup));
+    if (!backup) {
+        pthread_mutex_unlock(&g_perm_lock);
+        return -1;
+    }
+    size_t old_count = g_meta_count;
+    memcpy(backup, g_metas, old_count * sizeof(*backup));
+
+    size_t kept = 0;
+    for (size_t i = 0; i < old_count; ++i) {
+        if (strcmp(g_metas[i].path, path) == 0 ||
+            strncmp(g_metas[i].path, prefix, prefix_len) == 0) {
+            continue;
+        }
+        if (kept != i)
+            g_metas[kept] = g_metas[i];
+        ++kept;
+    }
+    g_meta_count = kept;
+
+    if (kept != old_count && save_db_locked() != 0) {
+        memcpy(g_metas, backup, old_count * sizeof(*backup));
+        g_meta_count = old_count;
+        free(backup);
+        pthread_mutex_unlock(&g_perm_lock);
+        return -1;
+    }
+
+    free(backup);
+    pthread_mutex_unlock(&g_perm_lock);
+    return 0;
+}
+
 int fsp_perm_rename(uint32_t actor_id, const char *old_path, const char *new_path) {
     if (!old_path || !new_path)
         return (int)FSP_STATUS_BAD_REQUEST;
